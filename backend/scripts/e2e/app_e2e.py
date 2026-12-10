@@ -2,6 +2,7 @@
 """
 顾客侧 app-api（moozu-module-app）端到端验收：微信小程序登录 / 手机号授权（模拟）、小程序码短码、扫码进包房的顾客会话令牌、
 顾客版地图与定位码、点歌、我的权益（券 / 积分 / 次卡 / 储值 / 存酒）、绑定会员、只读账单、加钟确认码与预览、
+超时转加钟与顾客自助结账（E4，需调试时钟 moozu.debug.clock-enabled=true）、
 订阅消息（经营销触达通道 MINI_APP，模拟通道）、用券、小程序支付（收银模块统一支付通道 JSAPI → 模拟回调 → 入账；
 账单已被现金结清时原路自动退款）、越权与隔离。
 
@@ -41,6 +42,11 @@ PAY_NOTHING_DUE = 1_114_003_001
 NOT_MY_SESSION = 1_114_000_007
 SESSION_MEMBER_TAKEN = 1_114_000_008
 EXT_NOT_EXISTS = 1_103_003_000
+BILL_NOT_OPEN = 1_101_001_001
+SELF_CHECKOUT_DISABLED = 1_114_005_000
+SELF_CHECKOUT_CLOCK_ACTIVE = 1_114_005_001
+SELF_CHECKOUT_EXTENSION_PENDING = 1_114_005_002
+SELF_CHECKOUT_ORDER_UNDELIVERED = 1_114_005_003
 
 TECH_MENUS = [900300, 900330]
 BASE_MENUS_EXTRA = {900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 900020, 900021, 900022, 900023,
@@ -408,6 +414,126 @@ def main():
           res["result"] == "REJECTED" and order_a["applyStatus"] == "REJECTED" and (order_a["autoRefundNo"] or "").startswith("AR")
           and not [p for p in detail2["payments"] if p["method"] == "WECHAT"]
           and detail2["bill"]["paidAmount"] == detail2["bill"]["amountDue"], str(order_a))
+
+    # ==================== E4：超时转加钟 + 顾客自助结账 ====================
+    print("== E4 超时转加钟（clock.overtime.offerExtension）：系统邀请 → 订阅消息 + 确认码 → 顾客确认按加钟计费；不确认不收费")
+
+    def clock_advance(minutes):
+        call("POST", f"/admin-api/trade/debug/clock/advance?minutes={minutes}", admin, 1)
+
+    r4 = [r for r in rooms if r["roomType"] == "KTV_MEDIUM"][0]
+    s4 = adm("POST", "/app/scene/room", {"roomId": r4["id"]}, store=store)
+    adm("POST", "/trade/session/open", {"roomId": r4["id"], "guestCount": 1, "idempotencyKey": key()}, store=store)
+    H1b = {"room-token": call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s4["scene"]})["roomToken"]}
+    sess3 = adm("POST", "/trade/session/open", {"roomId": r2["id"], "guestCount": 2, "idempotencyKey": key()}, store=store)
+    rt3 = call("POST", "/app-api/customer/room/enter", tenant=T, headers={"member-token": mt}, body={"scene": s2["scene"]})["roomToken"]
+    H3 = {"room-token": rt3}
+    call("POST", "/app-api/wx/subscribe/accept", tenant=T, headers={"member-token": mt},
+         body={"templateKeys": ["CLOCK_EXTENSION_PENDING"]})
+    seats3 = adm("GET", f"/clock/session/seats?sessionId={sess3}", store=store)
+    o3 = adm("POST", "/clock/order/dispatch", {"sessionId": sess3, "seatId": seats3[0]["id"], "itemId": item["id"],
+                                               "technicianId": tech, "idempotencyKey": key()}, store=store)
+    call("POST", f"/admin-api/clock/tech/report-start?orderId={o3['id']}", tech_token, T, store)
+    clock_advance(66)
+    check("E4 默认不开启：超时也不发起邀请", adm("POST", "/clock/overtime/scan", store=store) == [])
+    seen_msgs = {m["msgId"] for m in adm("GET", "/marketing/mock-channel/messages")}
+    adm("POST", "/store/config/set", {"key": "clock.overtime.offerExtension", "level": "STORE", "value": "true"}, store=store)
+    # 定时扫描（每分钟）也可能先发起：以邀请结果为准，两次手动扫描合计最多 1 个
+    offers = adm("POST", "/clock/overtime/scan", store=store)
+    again = adm("POST", "/clock/overtime/scan", store=store)
+    pending = call("GET", "/app-api/customer/clock/overtime/pending", tenant=T, headers=H3)
+    check("E4 开启后：超时（超过计划下钟 + 5 分钟容差）发起 1 个加钟邀请，重复扫描不重复邀请",
+          len(offers) + len(again) <= 1 and len(pending) == 1 and str(pending[0]["orderId"]) == str(o3["id"])
+          and pending[0]["units"] == 1 and pending[0]["amount"] == 19800 and again == [], str(offers))
+    offers = pending
+    check("E4 顾客包房页看到超时加钟邀请（项目、技师工号、金额、门店时区）", len(pending) == 1
+          and pending[0]["techNo"] == tech_no and pending[0]["amount"] == 19800 and pending[0]["timezone"] == "Asia/Shanghai")
+    check("E4 别的包房看不到", call("GET", "/app-api/customer/clock/overtime/pending", tenant=T, headers=H1b) == [])
+    outbox = adm("GET", "/marketing/mock-channel/messages")
+    ot_msgs = [m for m in outbox if "服务已超时" in (m["content"] or "") and m["msgId"] not in seen_msgs]
+    check("E4 给授权过订阅的顾客发了\"是否加钟\"订阅消息（经营销触达通道 MINI_APP），消息带加钟确认码",
+          len(ot_msgs) == 1 and ot_msgs[0]["channel"] == "MINI_APP" and "scene=" in ot_msgs[0]["content"], str(ot_msgs))
+    ot_scene = json.loads(ot_msgs[0]["content"])["page"].split("scene=")[1]
+    res3 = call("GET", f"/app-api/customer/scene/resolve?scene={ot_scene}", tenant=T)
+    check("E4 扫消息里的确认码：CLOCK_EXT 预览待确认、加 1 个钟", res3["sceneType"] == "CLOCK_EXT"
+          and res3["extension"]["status"] == "PENDING" and res3["extension"]["units"] == 1)
+    # 自助结账前置检查（顺带）：未开启 / 待确认加钟
+    call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3, expect_code=SELF_CHECKOUT_DISABLED)
+    check("E4 自助结账默认关闭：拒绝；账单页 selfCheckoutEnabled=false",
+          call("GET", "/app-api/trade/bill/my", tenant=T, headers=H3)["selfCheckoutEnabled"] is False)
+    adm("POST", "/store/config/set", {"key": "trade.selfCheckout.enabled", "level": "STORE", "value": "true"}, store=store)
+    call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3, expect_code=SELF_CHECKOUT_EXTENSION_PENDING)
+    check("E4 有待确认的加钟：不能自助结账", True)
+    call("POST", "/app-api/customer/clock/overtime/confirm", tenant=T, headers=H1b, body={"extensionId": offers[0]["extensionId"]},
+         expect_code=EXT_NOT_EXISTS)
+    check("E4 别的包房的令牌不能确认本包房的邀请", True)
+    c3 = call("POST", "/app-api/customer/clock/overtime/confirm", tenant=T, headers=H3, body={"extensionId": offers[0]["extensionId"]})
+    c3b = call("POST", "/app-api/customer/clock/overtime/confirm", tenant=T, headers=H3, body={"extensionId": offers[0]["extensionId"]})
+    check("E4 顾客在包房页确认超时加钟（重复确认幂等），计划下钟顺延一个钟", c3["status"] == "CONFIRMED"
+          and c3b["extensionId"] == c3["extensionId"] and call("GET", "/app-api/customer/clock/overtime/pending", tenant=T, headers=H3) == [])
+    call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3, expect_code=SELF_CHECKOUT_CLOCK_ACTIVE)
+    check("E4 有进行中的钟：不能自助结账", True)
+    clock_advance(66)  # 132 分钟 > 已确认 120 分钟 + 5：再次超时
+    adm("POST", "/clock/overtime/scan", store=store)
+    offers2 = call("GET", "/app-api/customer/clock/overtime/pending", tenant=T, headers=H3)
+    check("E4 确认后再次超时：新的超时区间再邀请一次", len(offers2) == 1 and offers2[0]["extensionId"] != offers[0]["extensionId"])
+    fin = adm("POST", f"/clock/order/finish?orderId={o3['id']}", store=store)
+    bill3 = call("GET", "/app-api/trade/bill/my", tenant=T, headers=H3)
+    svc3 = [i for i in bill3["items"] if i["itemType"] == "SERVICE"]
+    audits = adm("GET", f"/clock/audit/list?businessDate={o3['businessDate']}", store=store)
+    mine = [a for a in audits if str(a["orderId"]) == str(o3["id"])]
+    check("E4 下钟：确认的超时加钟按加钟计费（2 个钟 396 元）；第二次没确认的超时部分不收费并写审计",
+          fin["billedUnits"] == 2 and len(svc3) == 1 and svc3[0]["amount"] == 39600
+          and sum(1 for a in mine if a["eventType"] == "OVERTIME_OFFERED") == 2
+          and any(a["eventType"] == "OVERTIME_UNCONFIRMED" for a in mine)
+          and any(a["eventType"] == "EXTENSION_EXPIRED" or a["eventType"] == "EXTENSION_CANCELLED" for a in mine), str(mine))
+
+    print("== E4 顾客自助结账（trade.selfCheckout.enabled）：未出品拒绝、与店员并发互斥、只计价一次、小程序支付结清")
+    cat = adm("POST", "/service/menu/category/save", {"name": "E4 小吃" + SUFFIX, "sort": 9, "status": 0})
+    fruit = adm("POST", "/service/menu/product/save", {"categoryId": cat["id"], "code": "E4F" + SUFFIX, "name": "E4 果盘",
+                                                       "station": "KITCHEN", "currency": "CNY",
+                                                       "specs": [{"specName": "标准", "price": 6800}]})
+    placed = adm("POST", "/service/order/place", {"sessionId": sess3, "lines": [{"skuId": fruit["skus"][0]["id"], "quantity": 1}],
+                                                  "idempotencyKey": key()}, store=store)
+    call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3, expect_code=SELF_CHECKOUT_ORDER_UNDELIVERED)
+    check("E4 有未出品的点单：不能自助结账", True)
+    for tk in placed["tickets"]:
+        adm("POST", f"/service/ticket/done?id={tk['id']}", store=store)
+    check("E4 账单页显示自助结账按钮（门店已开启）",
+          call("GET", "/app-api/trade/bill/my", tenant=T, headers=H3)["selfCheckoutEnabled"] is True)
+    results = []
+
+    def customer(i):
+        return raw("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3)
+
+    def staff(i):
+        return raw("POST", f"/admin-api/trade/bill/start-settle?sessionId={sess3}", admin, T, store)
+
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        futs = [pool.submit(customer, i) for i in range(6)] + [pool.submit(staff, 0)]
+        results = [f.result() for f in futs]
+    cust = results[:6]
+    staff_r = results[6]
+    detail3 = adm("GET", f"/trade/session/get?id={sess3}", store=store)
+    fee_lines = [i for i in detail3["items"] if i["itemType"] == "ROOM_FEE"]
+    due3 = detail3["bill"]["amountDue"] - detail3["bill"]["paidAmount"]
+    check("E4 6 个顾客请求 + 店员同时开始结账：全部成功或幂等返回，房费只计一次，待付一致",
+          all(r[0] == 0 for r in cust) and staff_r[0] in (0, BILL_NOT_OPEN) and len(fee_lines) == 1
+          and detail3["bill"]["status"] == "SETTLING" and all(r[1]["toPay"] == due3 for r in cust)
+          and sum(1 for r in cust if r[1]["started"]) == (0 if staff_r[0] == 0 else 1), str([r[:1] for r in results]))
+    again3 = call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3)
+    check("E4 结账中再次点自助结账：幂等返回同一应收，不重复计价", again3["started"] is False and again3["toPay"] == due3
+          and len([i for i in adm("GET", f"/trade/session/get?id={sess3}", store=store)["items"] if i["itemType"] == "ROOM_FEE"]) == 1)
+    pay3 = call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H3, body={"idempotencyKey": key()})
+    done3 = call("POST", "/app-api/wx-pay/mock/notify", tenant=T, headers=H3, body={"orderNo": pay3["orderNo"]})
+    final3 = adm("GET", f"/trade/session/get?id={sess3}", store=store)
+    check("E4 自助结账后小程序支付：金额 = 待付，入账后账单结清", pay3["amount"] == due3 and done3["applied"]
+          and final3["bill"]["status"] == "PAID")
+    call("POST", "/app-api/trade/bill/self-checkout", tenant=T, headers=H3, expect_code=ROOM_TOKEN_SESSION_ENDED)
+    check("E4 结清后会话令牌失效，不能再自助结账", True)
+    adm("DELETE", "/store/config/delete?key=trade.selfCheckout.enabled&level=STORE", store=store)
+    adm("DELETE", "/store/config/delete?key=clock.overtime.offerExtension&level=STORE", store=store)
+    call("POST", "/admin-api/trade/debug/clock/reset", admin, 1)
 
     # ==================== 吊销 / 过期 ====================
     print("== 吊销包房码、会话外操作")

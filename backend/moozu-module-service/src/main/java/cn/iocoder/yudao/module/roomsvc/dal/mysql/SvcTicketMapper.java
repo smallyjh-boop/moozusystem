@@ -21,6 +21,12 @@ public interface SvcTicketMapper extends BaseMapperX<SvcTicketDO> {
                 .in(SvcTicketDO::getStatus, statuses).orderByAsc(SvcTicketDO::getCreatedAtUtc));
     }
 
+    /** 这些点单里还没出品完成的出品单数 */
+    default long selectCountUndeliveredByOrderIds(Collection<Long> orderIds) {
+        return selectCount(new LambdaQueryWrapperX<SvcTicketDO>().in(SvcTicketDO::getOrderId, orderIds)
+                .in(SvcTicketDO::getStatus, List.of(SvcTicketDO.PENDING, SvcTicketDO.PRINTED)));
+    }
+
     default List<SvcTicketDO> selectListByOrderId(Long orderId) {
         return selectList(SvcTicketDO::getOrderId, orderId);
     }

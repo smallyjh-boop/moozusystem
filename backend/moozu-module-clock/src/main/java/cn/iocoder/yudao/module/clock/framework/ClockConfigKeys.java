@@ -35,6 +35,8 @@ public class ClockConfigKeys implements ConfigDefinitionProvider {
     public static final String REST_RETURN_POSITION = "clock.rest.returnPosition";
     /** 超过计划下钟时间多少分钟仍未下钟（且没有已确认加钟）时，下钟写"超时未确认"审计 */
     public static final String OVERTIME_GRACE_MINUTES = "clock.finish.overtimeGraceMinutes";
+    /** 超时未下钟时是否向顾客发起"是否加钟"（顾客确认后按加钟计费；不确认仍不收费；E4） */
+    public static final String OVERTIME_OFFER_EXTENSION = "clock.overtime.offerExtension";
     /** 比计划下钟时间提前多少分钟以上下钟时，写"提前下钟"审计（防偷钟） */
     public static final String EARLY_TOLERANCE_MINUTES = "clock.finish.earlyToleranceMinutes";
     /** 提前下钟的计费方式 */
@@ -103,6 +105,12 @@ public class ClockConfigKeys implements ConfigDefinitionProvider {
                 ConfigDefinition.ofInt(OVERTIME_GRACE_MINUTES, 5, 0, 240, BRAND_STORE, OWNER,
                                 "超过计划下钟时间该分钟数仍未下钟：超出部分不计费，下钟时写 OVERTIME_UNCONFIRMED 审计")
                         .withMeta(CLOCK, "超时未确认审计容差（分钟）", "4"),
+                bool(OVERTIME_OFFER_EXTENSION, false,
+                        "超时转加钟：true 技师超过计划下钟时间（加上容差 clock.finish.overtimeGraceMinutes）仍未下钟时，系统给顾客推送\"是否加钟\""
+                                + "（加钟确认码 + 订阅消息，小程序包房页也会提示），顾客确认后按加钟计费；不确认仍按\"超时部分不收费\"。"
+                                + "不论 clock.extension.requireCustomerConfirm 如何设置，超时加钟一律须顾客确认")
+                        .withMeta(CLOCK, "超时后向顾客发起加钟确认", "4")
+                        .withOptions("false", "不发起（超时部分不收费）", "true", "发起，顾客确认后按加钟计费"),
                 ConfigDefinition.ofInt(EARLY_TOLERANCE_MINUTES, 5, 0, 240, BRAND_STORE, OWNER,
                                 "比计划下钟时间提前超过该分钟数下钟：算提前下钟，写 EARLY_FINISH 审计（防偷钟），计费按 clock.finish.earlyChargeMode")
                         .withMeta(CLOCK, "提前下钟判定容差（分钟）", "3"),

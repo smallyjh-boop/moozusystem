@@ -129,6 +129,13 @@ public class PlatformAgentService {
         return agent;
     }
 
+    /** 该品牌在当前代理商名下（只读查询用，不要求实施权限），否则抛错 */
+    public void checkMyBrand(Long brandTenantId) {
+        if (brandTenantId == null || !myBrandIds().contains(brandTenantId)) {
+            throw exception(AGENT_BRAND_FORBIDDEN);
+        }
+    }
+
     /** 当前代理商名下（生效中）的品牌 */
     public Set<Long> myBrandIds() {
         Set<Long> ids = new LinkedHashSet<>();
@@ -145,7 +152,8 @@ public class PlatformAgentService {
         return commissionMapper.selectListByAgent(currentAgent().getId());
     }
 
-    private void checkImplement(Long brandTenantId) {
+    /** 当前代理商有实施权限且该品牌在名下，否则抛错（设备模块"代理商登记设备"也用它；E4） */
+    public void checkImplement(Long brandTenantId) {
         AgentDO agent = currentAgent();
         if (!Boolean.TRUE.equals(agent.getCanImplement())) {
             throw exception(AGENT_NO_IMPLEMENT);

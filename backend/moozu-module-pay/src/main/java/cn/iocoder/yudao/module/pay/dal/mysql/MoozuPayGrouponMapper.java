@@ -33,6 +33,12 @@ public interface MoozuPayGrouponMapper extends BaseMapperX<MoozuPayGrouponDO> {
         return selectList(MoozuPayGrouponDO::getBusinessDate, date);
     }
 
+    /** 按平台核销流水号查（对账跨零点归属，E4） */
+    default MoozuPayGrouponDO selectByPlatformVerifyId(String platform, String verifyId) {
+        return selectFirstOne(new LambdaQueryWrapperX<MoozuPayGrouponDO>().eq(MoozuPayGrouponDO::getPlatform, platform)
+                .eq(MoozuPayGrouponDO::getPlatformVerifyId, verifyId));
+    }
+
     default List<MoozuPayGrouponDO> selectListByBusinessDateAndPlatform(LocalDate date, String platform) {
         return selectList(new LambdaQueryWrapperX<MoozuPayGrouponDO>().eq(MoozuPayGrouponDO::getBusinessDate, date)
                 .eq(MoozuPayGrouponDO::getPlatform, platform));

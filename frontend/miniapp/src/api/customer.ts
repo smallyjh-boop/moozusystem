@@ -307,6 +307,32 @@ export function previewExtension(tenantId: Id, extToken: string) {
   })
 }
 
+/** 系统发起的超时加钟邀请（不含令牌） */
+export interface OvertimeOffer {
+  extensionId: Id
+  orderId: Id
+  itemName: string
+  techNo?: string | null
+  units: number
+  minutes: number
+  amount: number
+  currency: string
+  expiresAtUtc: number
+  plannedEndAtUtc?: number | null
+  timezone?: string | null
+}
+
+export const overtimeOffers = () =>
+  request<OvertimeOffer[]>('/customer/clock/overtime/pending', { auth: roomAuth(), api: 'app' })
+
+export const confirmOvertime = (extensionId: Id) =>
+  request<ConfirmResult>('/customer/clock/overtime/confirm', {
+    method: 'POST',
+    body: { extensionId },
+    auth: roomAuth(),
+    api: 'app'
+  })
+
 export function confirmExtension(tenantId: Id, extToken: string) {
   return request<ConfirmResult>('/customer/clock/extension/confirm', {
     method: 'POST',
@@ -381,9 +407,23 @@ export interface MyBill {
   memberBound: boolean
   items: BillItem[]
   paymentCount: number
+  /** 门店开启了顾客自助结账（trade.selfCheckout.enabled） */
+  selfCheckoutEnabled?: boolean
 }
 
 export const myBill = () => request<MyBill>('/trade/bill/my', { auth: roomAuth(), api: 'app' })
+
+export interface SelfCheckoutResult {
+  /** true = 本次开始了结账；false = 已在结账中（幂等） */
+  started: boolean
+  /** 待付 = 应收 − 已付 */
+  toPay: number
+  bill: MyBill
+}
+
+/** 顾客自助结账：与店员开始结账同一套计价，之后用 prepay 付款（门店须开启） */
+export const selfCheckout = () =>
+  request<SelfCheckoutResult>('/trade/bill/self-checkout', { method: 'POST', auth: roomAuth(), api: 'app' })
 
 export interface PrepayResult {
   orderNo: string

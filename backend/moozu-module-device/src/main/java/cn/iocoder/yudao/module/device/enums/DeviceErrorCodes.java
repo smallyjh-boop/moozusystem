@@ -29,4 +29,7 @@ public interface DeviceErrorCodes {
     ErrorCode UPGRADE_BATCH_INVALID = new ErrorCode(1_131_003_002, "升级批次参数不正确：{}");
     ErrorCode UPGRADE_BATCH_PAUSED = new ErrorCode(1_131_003_003, "升级批次已暂停");
 
+    // ========== 代理商登记设备 1-131-009-xxx（E4） ==========
+    ErrorCode AGENT_STORE_INVALID = new ErrorCode(1_131_009_000, "门店不存在或不属于该品牌");
+
 }

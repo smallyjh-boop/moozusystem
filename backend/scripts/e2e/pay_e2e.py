@@ -22,6 +22,7 @@
 """
 import hashlib
 import hmac
+import datetime
 import json
 import os
 import random
@@ -151,6 +152,9 @@ def main():
     def debug(path, body, expect_code=0):
         return call("POST", "/pay/debug/mock/" + path, platform, 1, body=body, expect_code=expect_code)
 
+    def debug_get(path):
+        return call("GET", path, platform, 1)
+
     def open_bill(goods):
         """开台 → 加单 → 开始结账，返回 (账单, 会话编号)"""
         sid = api("POST", "/trade/session/open", {"roomId": next(room_iter), "guestCount": 2, "idempotencyKey": key()})
@@ -242,6 +246,22 @@ def main():
     check("迟到的回调应答成功但不重复入账", late == "SUCCESS" and len(payments(s2)) == 1)
     diff = api("GET", f"/pay/reconcile/statement?channel=WECHAT&businessDate={business_date}")
     check("补单后微信对账单一致", diff["diffs"] == [], str(diff["diffs"]))
+
+    print("== 2b. 对账跨零点（E4）：通道账单按自然日、本地按营业日，合并相邻两天比对")
+    nd = (datetime.date.fromisoformat(business_date) + datetime.timedelta(days=1)).isoformat()
+    check("E4 营业日（06:00 切换）覆盖两个通道自然日：当天和次日", diff["statementDates"] == [business_date, nd],
+          str(diff["statementDates"]))
+    # 模拟凌晨 01:00 付款：营业日仍是 D，但通道把这笔记在次日 D+1 的账单里
+    debug("statement-date", {"channel": "WECHAT", "subMchId": diff["subMchId"], "orderNo": o2["orderNo"], "statementDate": nd})
+    raw_d = debug_get(f"/pay/debug/mock/statement?channel=WECHAT&subMchId={diff['subMchId']}&businessDate={business_date}")
+    raw_n = debug_get(f"/pay/debug/mock/statement?channel=WECHAT&subMchId={diff['subMchId']}&businessDate={nd}")
+    check("E4 模拟通道：跨零点的单出现在次日自然日账单、不在当天", not any(l["refNo"] == o2["orderNo"] for l in raw_d)
+          and any(l["refNo"] == o2["orderNo"] for l in raw_n))
+    diff = api("GET", f"/pay/reconcile/statement?channel=WECHAT&businessDate={business_date}")
+    check("E4 营业日 D 对账：合并 D 与 D+1 两天通道账单，跨零点的单不再误报\"本地有通道无\"", diff["diffs"] == [], str(diff["diffs"]))
+    nxt = api("GET", f"/pay/reconcile/statement?channel=WECHAT&businessDate={nd}")
+    check("E4 营业日 D+1 对账：通道账单里属于营业日 D 的单不计入、不误报\"通道有本地无\"",
+          nxt["diffs"] == [] and nxt["crossDayExcluded"] >= 1 and nxt["localLines"] == 0, str(nxt))
 
     print("== 3. 支付宝被扫（门店专属子商户）+ 现金")
     b3, s3 = open_bill(5000)

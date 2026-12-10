@@ -31,6 +31,8 @@ public class MockPayPlatform {
         String status; // PAYING / SUCCESS / CLOSED / FAILED
         String tradeNo;
         LocalDate businessDate;
+        /** 出现在哪个自然日的对账单（默认 = 营业日；调试接口可改，模拟跨零点，E4） */
+        LocalDate statementDate;
         final Map<String, Long> refunds = new LinkedHashMap<>();
         final Map<String, Long> shares = new LinkedHashMap<>();
     }
@@ -181,10 +183,20 @@ public class MockPayPlatform {
         }
     }
 
+    /** 调试：把订单放到另一个自然日的对账单里（模拟营业日跨零点：凌晨付款的单出现在次日通道账单，E4） */
+    public synchronized boolean setStatementDate(String channel, String subMchId, String orderNo, LocalDate date) {
+        Order o = orders.get(okey(channel, subMchId, orderNo));
+        if (o == null) {
+            return false;
+        }
+        o.statementDate = date;
+        return true;
+    }
+
     public synchronized List<StatementLine> payStatement(String channel, String subMchId, LocalDate date) {
         List<StatementLine> lines = new ArrayList<>();
         for (Order o : orders.values()) {
-            if (!o.channel.equals(channel) || !o.subMchId.equals(subMchId) || !date.equals(o.businessDate)
+            if (!o.channel.equals(channel) || !o.subMchId.equals(subMchId) || !date.equals(o.statementDate != null ? o.statementDate : o.businessDate)
                     || !"SUCCESS".equals(o.status)) {
                 continue;
             }

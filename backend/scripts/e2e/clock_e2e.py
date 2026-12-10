@@ -352,6 +352,22 @@ def main():
 
     print("== 7. 下钟写账单、提成按规则；技师回到队尾")
     clock_advance(110)  # 001 上钟约 121 分钟（已确认 120）；002 约 121 分钟（只有 60）
+    # E4 超时转加钟（clock.overtime.offerExtension，默认关）：开启后系统向顾客发起待确认加钟；顾客不确认，下钟仍只收已确认的钟
+    check("E4 超时转加钟默认关闭：扫描不发起邀请", api("POST", "/clock/overtime/scan", token=clerk) == [])
+    api("POST", "/store/config/set", {"key": "clock.overtime.offerExtension", "level": "STORE", "value": "true"})
+    # 定时扫描（每分钟）也可能先发起：以钟单上的邀请为准
+    ot = api("POST", "/clock/overtime/scan", token=clerk)
+    ot_again = api("POST", "/clock/overtime/scan", token=clerk)
+
+    def overtime_offers(o):
+        return [e for e in order_detail(o["id"])["extensions"] if e["idempotencyKey"].startswith("overtime:")]
+    check("E4 开启后：002 超时（只有 60 分钟）收到加钟邀请；001 未超过已确认时长 + 容差不邀请",
+          len(overtime_offers(o2)) == 1 and overtime_offers(o1) == [], str(ot))
+    check("E4 重复扫描不重复邀请", ot_again == [] and len(overtime_offers(o2)) == 1)
+    o2_ext = [e for e in order_detail(o2["id"])["extensions"] if e["status"] == "PENDING"]
+    check("E4 邀请是待确认的加钟（加 1 个钟、系统发起、幂等键 overtime:钟单:0）", len(o2_ext) == 1 and o2_ext[0]["units"] == 1
+          and o2_ext[0]["idempotencyKey"] == f"overtime:{o2['id']}:0" and o2_ext[0]["requestedByUserId"] is None, str(o2_ext))
+    call("DELETE", "/store/config/delete?key=clock.overtime.offerExtension&level=STORE", boss, tenant, store)
     f1 = api("POST", f"/clock/tech/report-finish?orderId={o1['id']}", token=TOKEN["001"])
     clock_advance(1)
     api("POST", f"/clock/tech/report-finish?orderId={o2['id']}", token=TOKEN["001"], expect_code=NOT_MY_ORDER)
@@ -386,6 +402,9 @@ def main():
     audits = order_detail(o2["id"])["audits"]
     check("002 超时未确认加钟：写 OVERTIME_UNCONFIRMED 审计且只收 1 个钟",
           any(a["eventType"] == "OVERTIME_UNCONFIRMED" for a in audits))
+    check("E4 002 收到超时加钟邀请但顾客没确认：写 OVERTIME_OFFERED 审计，下钟作废邀请、不计费",
+          any(a["eventType"] == "OVERTIME_OFFERED" for a in audits)
+          and [e["status"] for e in order_detail(o2["id"])["extensions"]] == ["CANCELLED"])
     check("下钟后队列：004、005、001、002、006、003（按下钟先后排到队尾）",
           queue() == ["004", "005", "001", "002", "006", "003"], str(queue()))
 

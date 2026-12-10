@@ -40,7 +40,11 @@ export default {
     loginHint: 'Sign in to earn member credit for this visit',
     subscribe: 'Get extension & bill notifications',
     subscribed: 'Notifications on',
-    subscribeDenied: 'Notifications not enabled'
+    subscribeDenied: 'Notifications not enabled',
+    overtimeTitle: 'Your session has run over. Extend?',
+    overtimeDetail: '{item} (therapist #{tech}): add {units} session(s) for {amount}, confirm before {expires}; overtime is free if you do not confirm',
+    overtimeConfirm: 'Confirm extension',
+    overtimeConfirmed: 'Extended'
   },
   map: {
     myRoom: 'My room',
@@ -184,7 +188,11 @@ export default {
     amountDue: 'Amount due',
     mockPay: 'Dev only: simulated payment (no charge)',
     payPending: 'Confirming payment, please refresh shortly',
-    payRefunded: 'The bill was settled another way; your payment has been refunded'
+    payRefunded: 'The bill was settled another way; your payment has been refunded',
+    selfCheckout: 'Check out myself',
+    selfCheckoutHint: 'Room charges are calculated per store rules and the bill is locked; no more orders after this. Staff can cancel checkout before payment',
+    selfCheckoutConfirm: 'Check out now? You will not be able to order or add services afterwards.',
+    selfCheckoutStarted: 'Checkout started, please pay'
   },
   errors: {
     roomTokenMissing: 'Please scan the QR code in your room',
@@ -205,7 +213,11 @@ export default {
     soldOut: 'Sold out',
     unavailable: 'Item no longer available',
     couponNotMine: 'This coupon does not belong to the member on this bill',
-    couponMinSpend: 'Minimum spend not reached'
+    couponMinSpend: 'Minimum spend not reached',
+    selfCheckoutDisabled: 'Self checkout is not available here, please ask staff',
+    selfCheckoutClock: 'A service is still in progress; check out after it ends',
+    selfCheckoutExtension: 'An extension is waiting for confirmation; confirm it or wait until it expires',
+    selfCheckoutOrder: 'Some orders have not been served yet; please wait or ask staff'
   },
   tech: {
     login: {

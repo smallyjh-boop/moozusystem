@@ -17,7 +17,7 @@
 | 1 | 退钟后技师排队位置 | 未上钟退钟回原位置；上钟后退钟排队尾 | 品牌、门店 | `clock.refund.queuePosition`：RESTORE_IF_NOT_STARTED（默认）/ ALWAYS_RESTORE 一律回原位 / ALWAYS_TAIL 一律排队尾 |
 | 2 | 休息回来排队位置 | 排队尾 | 品牌、门店 | `clock.rest.returnPosition`：TAIL（默认）/ KEEP 回到休息前的位置 |
 | 3 | 提前下钟 | 仍收整钟，写提前下钟审计（容差 5 分钟） | 品牌、门店 | `clock.finish.earlyChargeMode`：FULL（默认）/ HALF_CLOCK 按实际时长每半钟一档、不足半钟按半钟；容差 `clock.finish.earlyToleranceMinutes`（5） |
-| 4 | 超时部分 | 没有顾客确认就不收费，写审计（容差 5 分钟） | 容差：品牌、门店；"未确认不收费"不可调整 | `clock.finish.overtimeGraceMinutes`（5）。超时收费必须走顾客确认加钟，这是防飞单底线，不做开关 |
+| 4 | 超时部分 | 没有顾客确认就不收费，写审计（容差 5 分钟） | 容差、超时转加钟：品牌、门店；"未确认不收费"不可调整 | `clock.finish.overtimeGraceMinutes`（5）。超时收费必须走顾客确认加钟，这是防飞单底线，不做开关。**E4 已做**：`clock.overtime.offerExtension`（false）开启后，超过计划下钟 + 容差仍未下钟时，系统给顾客发"是否加钟"（加钟确认码 + 订阅消息，小程序包房页也提示），顾客确认后按加钟计费；不确认仍不收费。超时加钟一律须顾客确认（不受 `clock.extension.requireCustomerConfirm` 影响）；同一超时区间只邀请一次 |
 | 5 | 加钟 | 按整钟加；须顾客确认；同一个钟同时只能有一个待确认加钟；确认有效期 10 分钟 | 品牌、门店（确认开关、有效期） | `clock.extension.requireCustomerConfirm`（true）、`clock.extension.confirmTtlMinutes`（10）。半钟加钟可另建 30 分钟服务项目；"同时只一个待确认"不可调整（防重复计费） |
 | 6 | 退钟免授权宽限 | 上钟 10 分钟内退钟免授权、不计费 | 品牌、门店 | `clock.refund.graceMinutes`（10） |
 | 7 | 提成基数 | 写入账单的金额（含加钟、提前下钟减收后按实收）；点钟奖励每个钟只算一次 | 品牌（提成规则） | 在提成规则（规则引擎 COMMISSION，`/trade/rule/publish`）里调整系数和奖励；技师等级 `clock.technician.levels`（品牌） |
@@ -69,7 +69,7 @@
 | 33 | 储值部分退款 | 按原消费的本金 / 赠送比例退回，赠送金向下取整 | 不可调整 | 退款必须原路冲回原拆分，否则储值账本对不上；消费时的拆分策略可调：`trade.sv.splitStrategy`（品牌） |
 | 34 | 分账上限 | 30% | 不可调整（平台设置） | 微信 / 支付宝服务商的通道限制，`moozu.pay.profit-share-max-bps` |
 | 35 | 团购券撤销 | 只能整张撤销 | 不可调整 | 美团 / 抖音平台只支持整券撤销 |
-| 36 | 顾客在线自助付款 | 店员先"开始结账"算出房费后，顾客才能按应收付款 | 不可调整（本期） | 顾客自助结账是新功能，列入以后 |
+| 36 | 顾客在线自助付款 | 店员先"开始结账"算出房费后，顾客才能按应收付款 | 品牌、门店（自助结账开关） | **E4 已做**：`trade.selfCheckout.enabled`（false）开启后，顾客可在小程序账单页"自助结账"：与店员开始结账同一套计价（房费、折扣、低消），冻结应收后直接小程序支付；有进行中的钟、待确认加钟、未出品点单时拒绝；重复点 / 与店员同时操作幂等互斥（账单行锁）；未付款前店员仍可取消结账 |
 | — | 误开台取消宽限 | 开台 5 分钟内且无明细可直接取消 | 品牌、门店 | `trade.session.cancelGraceMinutes`（5） |
 
 ## 六、包房服务、预订、挂账

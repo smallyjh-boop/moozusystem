@@ -26,6 +26,13 @@
       <text v-if="bill.status === 'OPEN'" class="muted">{{ t('bill.roomFeeHint') }}</text>
     </view>
 
+    <view v-if="bill && bill.status === 'OPEN' && bill.selfCheckoutEnabled" class="card" data-testid="bill-self-checkout">
+      <text class="muted">{{ t('bill.selfCheckoutHint') }}</text>
+      <view :class="['btn', { 'btn-disabled': checkingOut }]" data-testid="bill-self-checkout-btn" @click="doSelfCheckout">
+        {{ checkingOut ? t('common.loading') : t('bill.selfCheckout') }}
+      </view>
+    </view>
+
     <view v-if="bill && bill.status === 'SETTLING' && due > 0 && !paid && coupons.length" class="card" data-testid="bill-coupons">
       <text class="card-title">{{ t('bill.useCoupon') }}</text>
       <view v-for="c in coupons" :key="c.id" class="row">
@@ -60,6 +67,7 @@ import {
   payOrder,
   prepay,
   redeemCoupon,
+  selfCheckout,
   type MemberAssets,
   type MyBill,
   type PayOrder
@@ -77,6 +85,7 @@ const paid = ref(false)
 const paying = ref(false)
 const mockPay = ref(false)
 const coupons = ref<MemberAssets['coupons']>([])
+const checkingOut = ref(false)
 /** 同一次付款（含失败重试）复用同一幂等键；付款成功后换新 */
 let payKey = newIdempotencyKey('pay').slice(0, 40)
 const due = computed(() => (bill.value && bill.value.amountDue !== null ? bill.value.amountDue - bill.value.paidAmount : 0))
@@ -98,6 +107,26 @@ async function load() {
 }
 
 onShow(load)
+
+/** 顾客自助结账：后端按门店规则算房费并冻结应收（与店员开始结账相同，重复点幂等），之后在本页付款 */
+async function doSelfCheckout() {
+  if (checkingOut.value) return
+  const ok = await new Promise<boolean>((resolve) =>
+    uni.showModal({ content: t('bill.selfCheckoutConfirm'), success: (r) => resolve(!!r.confirm), fail: () => resolve(false) })
+  )
+  if (!ok) return
+  checkingOut.value = true
+  error.value = ''
+  try {
+    await selfCheckout()
+    uni.showToast({ title: t('bill.selfCheckoutStarted'), icon: 'none' })
+    await load()
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    checkingOut.value = false
+  }
+}
 
 /** 同一张券（含失败重试）复用同一幂等键 */
 const couponKeys: Record<string, string> = {}
