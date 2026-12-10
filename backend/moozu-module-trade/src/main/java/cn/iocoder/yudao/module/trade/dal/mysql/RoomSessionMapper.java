@@ -24,6 +24,10 @@ public interface RoomSessionMapper extends BaseMapperX<RoomSessionDO> {
     @Update("UPDATE moozu_room_session SET status = #{to} WHERE id = #{id} AND status = #{from}")
     int updateStatus(@Param("id") Long id, @Param("from") String from, @Param("to") String to);
 
+    /** 绑定 / 解绑会员：只有消费中的会话可以改（结账计价时读取） */
+    @Update("UPDATE moozu_room_session SET member_id = #{memberId} WHERE id = #{id} AND status = 'OPEN'")
+    int updateMember(@Param("id") Long id, @Param("memberId") Long memberId);
+
     @Update("UPDATE moozu_room_session SET status = 'MERGED', merged_into_session_id = #{targetId} "
             + "WHERE id = #{id} AND status = 'OPEN'")
     int markMerged(@Param("id") Long id, @Param("targetId") Long targetId);

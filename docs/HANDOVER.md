@@ -22,7 +22,15 @@
     - 规则 `minChargePolicy`：MAX（默认）/ LAST，Java、Go 同步实现；共享用例加 R32–R35（共 49 条），唯一权威副本在 `backend/moozu-framework-rules/src/test/resources/rules-poc`，Go 默认读它；`rules-poc/java` 原型源码与 `rules-poc/{rules,cases}` 副本已删除
     - 储值拆分改为读品牌配置（`SvSplitStrategy`）
     - Flyway 只写了 PG 版 `postgresql/V2.5.0__moozu_config_and_cancel.sql`（菜单 900140–900144）；端到端 `backend/scripts/e2e/config_cancel_e2e.py` 42 项在本地 PG 16 上通过（见下方"已知问题"的 PG 本地跑法）
-  - MVP 钟房与技师 `moozu-module-clock`（T10）：
+  - T10 会员档案 `moozu-module-member`（MVP 第一批之一）：
+    - 表（全部品牌级、带 tenant_id、开 RLS）：`moozu_member`（account_id 关联平台全局账号，(tenant_id, account_id) 唯一；昵称、性别、生日月日、等级、来源、开卡门店 home_store_id、状态、到店次数/累计消费/最近到店营业日/常用门店）、`moozu_member_level`（编码、名称、高低、门槛、币种、折扣万分比）、`moozu_member_tag`、`moozu_member_visit`（到店记录，(tenant_id, bill_id) 唯一）、`moozu_member_store_stat`（分店统计）、`moozu_member_pii_audit`（明文查看审计）；交易表扩列 `moozu_room_session.member_id`、`moozu_bill_payment.sv_member_id / proxy_pay`。Flyway 只写 PG：`postgresql/V2.7.0__moozu_member.sql`，菜单 900400–900407
+    - 个人信息：会员表不存手机号任何形式（连脱敏值也不存），只经全局账号的 AES-GCM 密文 + 盲索引；接口默认返回脱敏号（138****0000），不返回 accountId（防跨品牌关联）；明文 `POST /member/mobile/view` 需 member:mobile:view 且必填原因，每次写审计（`GET /member/mobile-audit/list`，member:mobile:audit）；全局账号存在但本品牌无档案时按"查不到"处理
+    - 接口 `/member/open`（需 store-id，记开卡门店；找不到全局账号则建，再建本品牌档案并 linkIdentity；并发靠两级唯一键 + 冲突重读）、`find-by-mobile`、`page`（手机号盲索引精确查、标签、等级、状态）、`get`（脱敏 + 分店统计）、`update`、`tags`、`tag/list`、`level/list|save`、`level/discount-expression`（按等级表生成 discountBps 表达式，发布规则时用）；微信绑定只预留服务方法 `bindWechat / findByWechat`
+    - 交易接入（交易依赖会员，入口 `BrandMemberTradeApi`）：开台可带 memberId，`POST /trade/session/bind-member`（消费中才可绑/解绑，先锁账单头与结账互斥；并房时会员随并入方带到主会话）；结账 `RoomPricingService` 把 `member.isMember / member.level` 传给规则引擎（引擎读的是 `in.member.*`，原来顶层 isMember=false 其实没被读），计价过程 JSON 加 `member` 段（memberId、判定、OUT_OF_SCOPE 等原因）；储值收款校验账户在本店可用、会话已绑会员时账户必须属于该会员，否则需 `proxyPay=true` 并记录
+    - 到店统计：**结账同一事务内调用**（不用发件箱），账单 `markPaidIfFull` 成功（每单仅一次、持账单行锁）后 `recordMemberVisit` → 按 bill_id 查重 → 会员行原子累加（锁会员行，串行化同一会员）→ 写到店记录（唯一键兜底）→ 分店统计"先更新、无则插入" → 常用门店（次数最多，平局取最近）→ 按门槛自动升级（只升不降）
+    - 配置项 `member.scope`（BRAND 默认 / HOME_STORE，仅品牌层）：HOME_STORE 时非开卡门店按散客计价、不能用/充该会员储值，但仍计到店
+    - 测试：`MemberRulesTest`（脱敏、生日、标签、来源、折扣表达式用 CEL 实际编译执行）、`BrandMemberTradeApiTest`、H2 `MemberCrossTenantIsolationTest`（同手机号两品牌独立、A 查/改/删/标/看不到 B、并发开卡一条、到店按账单幂等、无租户上下文报错）；隔离扫描、建表规范、ArchUnit 全过；端到端 `member_e2e.py` 74 项 + 原有五套在 PG 16（库 moozu_i、48085）上全部通过
+  - MVP 钟房与技师 `moozu-module-clock`（T11）：
     - 品牌级：服务项目 `moozu_clock_service_item`（时长、价格+币种、类别 FOOT/MASSAGE/EAR/SPA/OTHER、提成规则编号）；技师档案 `moozu_clock_technician`（关联芋道后台用户、工号、等级）+ 技能 `moozu_clock_technician_skill`；接口 `/clock/item/*`、`/clock/technician/*`
     - 门店级：技师在店工作状态与排队 `moozu_clock_rotation`（IDLE/BUSY/RESTING/OFF；上班须是本店有效 TECHNICIAN 岗位员工；部分唯一索引保证同一技师同一时刻只在一家店上班）；派钟锁行 `moozu_clock_queue`（每店一行，派钟先条件更新它 → 同店派钟串行）；钟单 `moozu_clock_order`；加钟请求 `moozu_clock_extension`；提成存档 `moozu_clock_commission`；防飞单审计 `moozu_clock_audit`
     - 同一技师同一时段一个钟：钟单 `slot_start_utc`（派钟时间）/`slot_end_utc`（下钟或退钟时间，进行中为空 = 无穷）上的排他约束 `EXCLUDE USING gist (tenant_id =, technician_id =, tsrange &&) WHERE status <> 'CANCELLED' AND deleted = 0` 兜底；应用层靠技师状态 IDLE → BUSY 条件更新
@@ -37,7 +45,7 @@
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. MVP 第一批：会员档案、统一点歌层（模拟曲库）、收银台与房态地图前端（钟房与技师端后端已完成，见 T10；待做小程序确认加钟页）
+  1. MVP 第一批：统一点歌层（模拟曲库）、收银台与房态地图前端（会员档案见 T10；钟房与技师端后端见 T11，待做小程序确认加钟页）
   2. 业务侧：申请全民K歌开放平台测试账号；走访 2–3 家融合店签种子门店意向
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
@@ -86,12 +94,22 @@
 
 - 我们的类名避开芋道已有 bean 名（如 ConfigController/ConfigService → StoreConfigController/MoozuConfigService）
 
+- 会员（T10）：
+  - 门店迁移（StoreMigrationService）还不搬会员档案：迁走门店的 `moozu_room_session.member_id`、专属会员储值账户的 member_id 在新品牌里没有对应档案（储值收款对"没有档案的 member_id"不做范围校验，保持可用）；迁移管线要补"按在该店有消费/储值切分会员 + 新品牌建档（复用全局账号）"
+  - 同一幂等键的并发收款重放：先到的入账，在其提交前进入的同键请求可能返回 BILL_OVERPAY（已付满）而不是原收款（原有行为，不会重复入账；顺序重放返回原收款）。`BillService.pay` 可在 BILL_OVERPAY 时按幂等键重读后返回，未改
+  - 会员表唯一键 (tenant_id, account_id) 是部分索引 `WHERE deleted = 0`；标签、分店统计、到店记录的唯一键不含 deleted（去标签物理删除）
+  - 错误码区间 1-106-xxx-xxx 归会员模块（`MemberErrorCodes`，交易里会员相关的报错也用它）
+  - H2 建表 `moozu-module-member/src/test/resources/sql/create_tables.sql` 要跟 V2.7.0 同步维护
+  - 会员模块类名统一 `BrandMember*` 前缀，避开芋道 member 模块的 bean 名（MemberUserService、MemberLevelService、MemberTagService 等）
 - 钟房：调试时钟前拨后再复位（时钟倒退）可能让新钟与旧钟时段"重叠"而被排他约束拒绝，演练库删库重建即可；clock_e2e.py 开头会把调试时钟拨到下一个 06:05（营业日切换后）
 - 钟房：`/admin-api/clock/` 还没进门店租约守卫（edge 的 guarded-path-prefixes 只有 /admin-api/trade/），网关持有租约时云端仍可下钟写账，离线方案定了再纳入
 - 钟房：转房不迁移进行中的钟（钟单 room_id/seat_id 停在原包房，下钟仍写同一会话账单）；看板显示的是派钟时的包房
 - 钟房待产品确认：①未上钟退钟恢复原排队位置、上钟后退钟排队尾；②休息回来排队尾；③提前下钟仍收整钟（只写审计）；④超时不收费（没有顾客确认就不收）；⑤加钟按整钟加、同一钟同时只能有一个待确认加钟；⑥上钟 10 分钟内退钟免授权不计费；⑦提成计提基数 = 写账金额（含加钟），点钟奖励每钟一次；⑧业绩与提成按派钟时的营业日、按门店统计（借调技师提成归属店未区分）；⑨一个客位允许同时多个钟（四手按摩），未限制
 
 ## 重要决定（以及原因）
+- 交易依赖会员、会员不依赖交易（`BrandMemberTradeApi` 是唯一入口）：计价、储值、到店统计都在交易流程里发生，会员模块只提供身份与统计；避免循环依赖
+- 到店统计选"结账同一事务"而不是发件箱：目前没有发件箱投递基础设施，统计与账单状态强一致更简单；幂等由"账单 PAID 只成功一次 + bill_id 查重 + 唯一键"三层保证；代价是收款事务多锁一行会员行（同一会员并发结账很少）
+- 会员等级折扣不在会员模块直接算：计价唯一依据是规则（可回放、Java/Go 一致），等级表的折扣万分比通过 `/member/level/discount-expression` 生成规则表达式再发布；改等级折扣需要发布新规则版本
 - StoreContextHolder 关闭"随新线程继承"（只经 TtlRunnable/TtlExecutors 显式传递），防止线程池工作线程永久带上某门店或 ignore=true；StoreDatabaseInterceptor 不缓存"表未注册"的结论
 - 自有模块 artifactId 用 `moozu-` 前缀、包名沿用 `cn.iocoder.yudao.*`：芋道按 base-package 扫描
 - store_id 用第二个 TenantLineInnerInterceptor 实现，只作用于继承 StoreBaseDO 的表；缺上下文报错不跳过；实体 storeId 不参与写入
@@ -104,7 +122,8 @@
 - 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
 
 ## 本次改动的文件
-- 钟房（T10）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md
+- T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
+- 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md
 - 配置/取消：`moozu-module-store`（service/config、BrandConfigDO/StoreConfigDO 及 Mapper、StoreConfigController、H2 建表、隔离交叉测试）、`moozu-module-trade`（TradeConfigKeys、SvSplitStrategy、cancel/SessionCancelService、SessionCancelAuditDO/Mapper、TradeController、ReconcileService）、`moozu-framework-rules`（minChargePolicy、共享用例）、`rules-poc/`、Flyway `postgresql/V2.5.0`、`yudao-server/pom.xml`（PG 驱动）、`scripts/e2e/config_cancel_e2e.py`、CI（rules-poc 任务只跑 Go）
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
 - `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`

@@ -19,6 +19,7 @@
         <module>moozu-framework-store</module>
         <module>moozu-framework-rules</module>
         <module>moozu-module-store</module>
+        <module>moozu-module-member</module>
         <module>moozu-module-trade</module>
         <module>moozu-module-edge</module>
         <module>moozu-module-clock</module>

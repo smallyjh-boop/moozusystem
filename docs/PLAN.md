@@ -27,8 +27,10 @@
 
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
+- [x] T10：会员档案（MVP）｜`moozu-module-member`：品牌会员（同一手机号在各品牌独立，手机号只在全局账号里存密文 + 盲索引，界面脱敏，明文需 member:mobile:view 且写审计）、等级表（门槛自动升级、折扣经规则表达式 discountBps 生效）、标签、到店统计（结账 PAID 同一事务内记录，按账单幂等）、会话绑定会员、储值归属校验与代付记录、会员通用范围 member.scope（BRAND / HOME_STORE）｜Flyway `postgresql/V2.7.0`（菜单 900400–900407）｜验收：`backend/scripts/e2e/member_e2e.py` 74 项
+  - 剩余：门店组（指定门店集合）通用范围；小程序登录与微信绑定接口（服务方法已预留）；换手机号；会员注销（销毁个人信息）；门店迁移带会员档案；标签人群大时改联表分页；储值"散客持卡消费"与"跨店消费是否计到店"等规则待产品确认
 
-- [x] T10：MVP 钟房与技师｜`backend/moozu-module-clock`：服务项目、技师档案（关联后台用户 + 门店员工 TECHNICIAN）与技能、轮钟队列（门店锁行串行，策略 `clock.rotation.strategy`、`clock.rotation.requestedKeepsPosition`）、钟单（轮钟/点钟/上钟/加钟/退钟/下钟）、同一技师同一时段一个钟（PG 排他约束 btree_gist + 应用层）、加钟顾客扫码确认（一次性令牌，超时作废，防飞单审计）、下钟写账单 SERVICE + 规则引擎提成存档、有未下钟技师不能结账（交易模块 SessionCloseGuard 扩展点）、钟房看板、技师端｜Flyway `postgresql/V2.6.0`（菜单 900300–900341）｜验收：`backend/scripts/e2e/clock_e2e.py` 72 项
+- [x] T11：MVP 钟房与技师｜`backend/moozu-module-clock`：服务项目、技师档案（关联后台用户 + 门店员工 TECHNICIAN）与技能、轮钟队列（门店锁行串行，策略 `clock.rotation.strategy`、`clock.rotation.requestedKeepsPosition`）、钟单（轮钟/点钟/上钟/加钟/退钟/下钟）、同一技师同一时段一个钟（PG 排他约束 btree_gist + 应用层）、加钟顾客扫码确认（一次性令牌，超时作废，防飞单审计）、下钟写账单 SERVICE + 规则引擎提成存档、有未下钟技师不能结账（交易模块 SessionCloseGuard 扩展点）、钟房看板、技师端｜Flyway `postgresql/V2.6.0`（菜单 900300–900341）｜验收：`backend/scripts/e2e/clock_e2e.py` 72 项
   - 剩余：小程序端确认加钟页面；转房时迁移进行中的钟（目前钟单留在原包房，下钟仍写同一会话账单）；`/admin-api/clock/` 纳入门店租约守卫（网关离线时钟房怎么记）；借调技师提成归属店与排钟店分开记；技师跨门店业绩汇总；到钟提醒（延迟消息）；待产品确认的业务规则见 HANDOVER
 
 ## 不做的事

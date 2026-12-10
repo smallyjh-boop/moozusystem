@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.trade.service.sv;
 
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.module.member.api.BrandMemberTradeApi;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
 import cn.iocoder.yudao.module.store.service.config.MoozuConfigService;
@@ -43,6 +44,8 @@ public class StoredValueService {
     private TradeClock clock;
     @Resource
     private MoozuConfigService moozuConfigService;
+    @Resource
+    private BrandMemberTradeApi memberApi;
 
     public SvAccountDO getAccount(Long memberId) {
         return accountMapper.selectByMember(memberId, currentStore().getCurrency());
@@ -62,6 +65,8 @@ public class StoredValueService {
             return existing;
         }
         StoreDO store = currentStore();
+        // 会员通用范围（member.scope）：仅开卡门店时，其他门店不能给该会员充值
+        memberApi.checkStoredValueUsable(memberId, store.getId());
         SvAccountDO account = findOrCreate(memberId, store.getCurrency());
         try {
             return transactionTemplate.execute(status -> {
