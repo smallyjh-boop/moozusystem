@@ -25,4 +25,6 @@ public class BillPaymentDO extends StoreBaseDO {
     private LocalDate businessDate;
     private String idempotencyKey;
     private LocalDateTime paidAtUtc;
+    /** 写入来源：CLOUD / GATEWAY / GATEWAY_OFFLINE，见 TradeOrigin */
+    private String origin;
 }

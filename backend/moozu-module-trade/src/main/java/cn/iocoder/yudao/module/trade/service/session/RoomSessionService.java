@@ -13,6 +13,7 @@ import cn.iocoder.yudao.module.trade.dal.mysql.BillMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
+import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,7 @@ public class RoomSessionService {
                 session.setGuestCount(guestCount);
                 session.setOpenedAtUtc(nowUtc);
                 session.setIdempotencyKey(idempotencyKey);
+                session.setOrigin(TradeOrigin.get());
                 sessionMapper.insert(session);
                 insertSegment(session.getId(), room, nowUtc);
                 BillDO bill = new BillDO();

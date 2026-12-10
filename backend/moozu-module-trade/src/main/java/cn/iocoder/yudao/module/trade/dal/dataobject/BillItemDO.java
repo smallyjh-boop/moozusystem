@@ -30,4 +30,6 @@ public class BillItemDO extends StoreBaseDO {
     private LocalDate businessDate;
     private String idempotencyKey;
     private LocalDateTime createdAtUtc;
+    /** 写入来源：CLOUD / GATEWAY / GATEWAY_OFFLINE，见 TradeOrigin */
+    private String origin;
 }

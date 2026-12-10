@@ -19,6 +19,7 @@
         <module>moozu-framework-store</module>
         <module>moozu-module-store</module>
         <module>moozu-module-trade</module>
+        <module>moozu-module-edge</module>
     </modules>
 
     <name>${project.artifactId}</name>
