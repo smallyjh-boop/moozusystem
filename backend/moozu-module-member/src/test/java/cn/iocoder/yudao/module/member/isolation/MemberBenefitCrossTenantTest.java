@@ -224,8 +224,12 @@ class MemberBenefitCrossTenantTest extends BaseDbUnitTest {
             }));
         }
         int ok = 0;
-        for (Future<Boolean> f : fs) {
-            ok += f.get(30, TimeUnit.SECONDS) ? 1 : 0;
+        String okKey = null;   // 哪几个成功是随机的：归还时要用一笔确实成功的扣减
+        for (int i = 0; i < fs.size(); i++) {
+            if (fs.get(i).get(30, TimeUnit.SECONDS)) {
+                ok++;
+                okKey = okKey == null ? "redeem:" + i : okKey;
+            }
         }
         pool.shutdown();
         assertEquals(6, ok);
@@ -235,9 +239,10 @@ class MemberBenefitCrossTenantTest extends BaseDbUnitTest {
         assertEquals(90L, s.getTotalUsed());
 
         // 归还一笔（幂等），再到期清零
+        String releaseKey = okKey;
         for (int i = 0; i < 2; i++) {
             in(A, () -> transactionTemplate.execute(st -> {
-                brandMemberPointsService.releaseInTransaction("redeem:0", "release:redeem:0", 11L, TODAY, NOW);
+                brandMemberPointsService.releaseInTransaction(releaseKey, "release:" + releaseKey, 11L, TODAY, NOW);
                 return null;
             }));
         }
