@@ -19,6 +19,7 @@ fi
 su postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$DB'\"" | grep -q 1 || \
   su postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE $DB OWNER moozu_owner ENCODING 'UTF8' TEMPLATE template0\"" >/dev/null
 su postgres -c "psql -v ON_ERROR_STOP=1 -d $DB" >/dev/null <<SQL
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 GRANT CONNECT ON DATABASE $DB TO moozu_app, moozu_platform;
 GRANT USAGE ON SCHEMA public TO moozu_app, moozu_platform;
 ALTER DEFAULT PRIVILEGES FOR ROLE moozu_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO moozu_app, moozu_platform;
