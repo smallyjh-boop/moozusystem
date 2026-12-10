@@ -73,7 +73,7 @@ public class CustomerSelfCheckoutService {
                 throw exception(SELF_CHECKOUT_DISABLED);
             }
             // 门店网关断网接管期间，顾客直连云端的写入一律拒绝（与扫码点单、确认加钟同一规则）
-            StoreLeaseWriteGuard guard = appLeaseWriteGuards.getIfAvailable();
+            StoreLeaseWriteGuard guard = appLeaseWriteGuards == null ? null : appLeaseWriteGuards.getIfAvailable();
             if (guard != null) {
                 guard.checkCustomerWrite();
             }
