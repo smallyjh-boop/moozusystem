@@ -32,4 +32,8 @@ public interface MiniSceneMapper extends BaseMapperX<MiniSceneDO> {
     @Update("UPDATE moozu_app_scene SET revoked = 1, revoked_at_utc = #{now} WHERE id = #{id} AND revoked = 0")
     int revoke(@Param("id") Long id, @Param("now") LocalDateTime now);
 
+    /** 换码：本包房所有未吊销的包房码 */
+    @Update("UPDATE moozu_app_scene SET revoked = 1, revoked_at_utc = #{now} WHERE room_id = #{roomId} AND scene_type = 'ROOM' AND revoked = 0")
+    int revokeRoomScenes(@Param("roomId") Long roomId, @Param("now") LocalDateTime now);
+
 }

@@ -40,8 +40,6 @@ public class SvcStoreController {
     @Resource
     private SvcMenuService svcMenuService;
     @Resource
-    private SvcGuestService svcGuestService;
-    @Resource
     private SvcOrderService svcOrderService;
     @Resource
     private SvcCallService svcCallService;
@@ -71,22 +69,6 @@ public class SvcStoreController {
     public CommonResult<SvcStoreSkuDO> setStoreSku(@Valid @RequestBody StoreSkuReq req) {
         return success(svcMenuService.setStoreSku(req.getSkuId(), req.getOnShelf(), req.getSoldOut(), req.getPriceOverride(),
                 req.isClearPrice()));
-    }
-
-    // ==================== 二维码 ====================
-
-    @GetMapping("/qr/get")
-    @Operation(summary = "包房二维码内容（签名令牌，长期有效，贴在包房）")
-    @PreAuthorize("@ss.hasPermission('service:qr:manage')")
-    public CommonResult<SvcGuestService.QrView> qr(@RequestParam("roomId") Long roomId) {
-        return success(svcGuestService.qr(roomId));
-    }
-
-    @PostMapping("/qr/rotate")
-    @Operation(summary = "轮换包房二维码（旧码立即失效）")
-    @PreAuthorize("@ss.hasPermission('service:qr:manage')")
-    public CommonResult<SvcGuestService.QrView> rotate(@RequestParam("roomId") Long roomId) {
-        return success(svcGuestService.rotate(roomId));
     }
 
     // ==================== 点单（员工代下单） ====================

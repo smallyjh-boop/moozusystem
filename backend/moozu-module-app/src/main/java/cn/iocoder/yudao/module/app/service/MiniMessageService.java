@@ -9,7 +9,9 @@ import cn.iocoder.yudao.module.app.dal.mysql.MiniMessageMapper;
 import cn.iocoder.yudao.module.app.dal.mysql.MiniRoomTokenMapper;
 import cn.iocoder.yudao.module.app.dal.mysql.MiniSubscribeMapper;
 import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
-import cn.iocoder.yudao.module.app.wechat.WxMiniClient;
+import cn.iocoder.yudao.module.app.wechat.WxSubscribeTouchChannel;
+import cn.iocoder.yudao.module.marketing.channel.TouchChannel;
+import org.springframework.beans.factory.ObjectProvider;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -22,10 +24,11 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.WX_TEMPLATE_UNKNOWN;
 
 /**
- * 订阅消息（最小接口，合并时与 N 的触达通道统一）：
+ * 小程序订阅消息（Q3 起经营销模块的触达通道 {@link TouchChannel} 的 MINI_APP 通道发出；本服务只管额度与业务幂等）：
  * <ul>
  *     <li>授权：前端 wx.requestSubscribeMessage 用户点"允许"后上报 → 该模板额度 +1（一次性订阅：一次授权发一条）</li>
- *     <li>发送：按业务键幂等（同一事件同一顾客只发一次）；无额度记 NO_QUOTA 不发；模拟通道只记录内容</li>
+ *     <li>发送：按业务键幂等（同一事件同一顾客只发一次）；无额度记 NO_QUOTA 不发；有额度则交给触达通道
+ *     （REAL 模式为 {@link WxSubscribeTouchChannel}，本地为营销模块的模拟通道，可在 /marketing/mock-channel/messages 查看）</li>
  *     <li>用途：CLOCK_EXTENSION_PENDING 加钟待确认、BILL_DUE 账单待付、RESERVATION_REMIND 预订提醒（预订由 L 调 {@link #send}）</li>
  * </ul>
  * 模板字段名（thing1 / amount2 …）取决于在小程序后台选用的模板，上线时按实际模板调整 data 的键。
@@ -45,7 +48,7 @@ public class MiniMessageService {
     @Resource
     private MiniRoomTokenMapper miniRoomTokenMapper;
     @Resource
-    private WxMiniClient miniWxClient;
+    private ObjectProvider<TouchChannel> appTouchChannelProvider;
     @Resource
     private MiniAppProperties miniAppProperties;
     @Resource
@@ -102,7 +105,9 @@ public class MiniMessageService {
         msg.setTemplateId(templateId);
         msg.setPage(page);
         msg.setDataJson(JsonUtils.toJsonString(data));
-        msg.setChannel(miniWxClient.channel());
+        TouchChannel channel = appTouchChannelProvider.orderedStream()
+                .filter(c -> c.channels().contains(TouchChannel.MINI_APP)).findFirst().orElse(null);
+        msg.setChannel(channel instanceof WxSubscribeTouchChannel ? "WECHAT" : "MOCK");
         msg.setBizKey(bizKey);
         msg.setSentAtUtc(miniTokenService.nowUtc());
         // 先占业务键（唯一索引），再扣额度、再发：并发重复触发只有一条能占到
@@ -118,13 +123,22 @@ public class MiniMessageService {
         }
         MiniMessageDO update = new MiniMessageDO();
         update.setId(msg.getId());
-        try {
-            miniWxClient.sendSubscribeMessage(openId, templateId, page, data);
+        TouchChannel.Result result;
+        if (channel == null) {
+            result = TouchChannel.Result.fail("未配置小程序订阅消息通道");
+        } else {
+            try {
+                result = channel.send(TouchChannel.MINI_APP, openId, WxSubscribeTouchChannel.encode(templateId, page, data));
+            } catch (RuntimeException e) {
+                result = TouchChannel.Result.fail(e.getMessage());
+            }
+        }
+        if (result.success()) {
             update.setStatus(MiniMessageDO.SENT);
-        } catch (RuntimeException e) {
-            log.warn("[订阅消息] 发送失败 openid={} key={} biz={}", openId, templateKey, bizKey, e);
+        } else {
+            log.warn("[订阅消息] 发送失败 key={} biz={}：{}", templateKey, bizKey, result.failReason());
             update.setStatus(MiniMessageDO.FAILED);
-            update.setError(StrUtil.maxLength(e.getMessage(), 250));
+            update.setError(StrUtil.maxLength(result.failReason(), 250));
         }
         miniMessageMapper.updateById(update);
         msg.setStatus(update.getStatus());

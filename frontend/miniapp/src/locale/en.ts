@@ -3,8 +3,7 @@ export default {
   common: {
     loading: 'Processing…',
     close: 'Close',
-    demoData: 'Demo data (not connected to the store)',
-    mockApi: 'Coming soon — sample data below'
+    demoData: 'Demo data (not connected to the store)'
   },
   entry: {
     subtitle: 'Karaoke · Foot Spa',
@@ -102,8 +101,13 @@ export default {
     submit: 'Place order {amount}',
     submitted: 'Order placed',
     myOrders: 'My orders',
-    orderStatus: { SUBMITTED: 'Submitted', ACCEPTED: 'Accepted', DELIVERED: 'Delivered' },
-    callType: { WAITER: 'Call waiter', TECH: 'Call therapist', CLEAN: 'Clean room', BILL: 'Request bill' },
+    callType: { WATER: 'Water', WAITER: 'Call waiter', TECHNICIAN: 'Call therapist', BILL: 'Bill please', OTHER: 'Other' },
+    callStatus: { PENDING: 'Waiting', ACCEPTED: 'Accepted', DONE: 'Done', CANCELLED: 'Withdrawn' },
+    myCalls: 'My calls',
+    cancelCall: 'Withdraw',
+    noMenu: 'No items on the menu yet',
+    wineLogin: 'Log in as a member to see your stored drinks',
+    wineStatus: { STORED: 'Stored', TAKEN: 'Taken', EXPIRED: 'Expired', DISPOSED: 'Disposed' },
     called: 'Staff notified',
     wineRemain: '{n} {unit} left, expires {date}',
     retrieve: 'Retrieve',
@@ -154,7 +158,11 @@ export default {
     notMember: 'Signed in, but not a member of this brand yet. Please register at the front desk',
     phoneDenied: 'Phone not authorized',
     mobileInvalid: 'Invalid phone number',
-    logout: 'Sign out'
+    logout: 'Sign out',
+    none: 'None',
+    minSpend: 'Min. spend {amount}',
+    bindToRoom: 'Link my membership to this visit (member prices, coupons)',
+    boundToRoom: 'Linked to this visit'
   },
   bill: {
     title: 'My bill',
@@ -165,13 +173,17 @@ export default {
     paid: 'Paid',
     roomFeeHint: 'Room charge is calculated at checkout per store rules',
     payTitle: 'Pay online',
-    channel: { WXPAY: 'WeChat Pay', ALIPAY: 'Alipay', PROMPTPAY: 'PromptPay', CARD: 'Card' },
+    channel: { WECHAT: 'WeChat Pay', ALIPAY: 'Alipay', PROMPTPAY: 'PromptPay', CARD: 'Card' },
+    useCoupon: 'Use a coupon',
+    use: 'Use',
+    couponUsed: 'Coupon applied',
+    payFailed: 'Payment not completed, please retry',
     pay: 'Pay {amount}',
     paySuccess: 'Payment successful',
     amountDue: 'Amount due',
     mockPay: 'Dev only: simulated payment (no charge)',
     payPending: 'Confirming payment, please refresh shortly',
-    payNeedRefund: 'Paid, but the bill was already settled another way. You will be refunded; please contact our staff'
+    payRefunded: 'The bill was settled another way; your payment has been refunded'
   },
   errors: {
     roomTokenMissing: 'Please scan the QR code in your room',
@@ -185,7 +197,14 @@ export default {
     roomNotOpen: 'This room is not open yet, please ask our staff',
     notMember: 'Not a member yet, authorize your phone to join',
     billNotSettling: 'Please ask our staff to start checkout before paying online',
-    nothingDue: 'Bill already paid'
+    nothingDue: 'Bill already paid',
+    notMySession: 'Only this room\'s current visit (link your membership first)',
+    memberTaken: 'Another member is linked to this room, please ask staff',
+    orderClosed: 'Checkout has started, ordering is closed',
+    soldOut: 'Sold out',
+    unavailable: 'Item no longer available',
+    couponNotMine: 'This coupon does not belong to the member on this bill',
+    couponMinSpend: 'Minimum spend not reached'
   },
   tech: {
     login: {

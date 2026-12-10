@@ -1,11 +1,11 @@
 package cn.iocoder.yudao.module.app.controller.app;
 
+import cn.iocoder.yudao.module.app.service.MiniPayService;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
 import cn.iocoder.yudao.module.app.service.CustomerAuthService;
 import cn.iocoder.yudao.module.app.service.MiniMessageService;
 import cn.iocoder.yudao.module.app.service.MiniTokenService;
-import cn.iocoder.yudao.module.app.wechat.MiniPayGateway;
 import cn.iocoder.yudao.module.app.wechat.WxMiniClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -47,7 +47,7 @@ public class CustomerWxController {
     @Resource
     private WxMiniClient miniWxClient;
     @Resource
-    private MiniPayGateway miniPayGateway;
+    private MiniPayService miniPayService;
 
     @Data
     public static class CodeReq {
@@ -65,7 +65,7 @@ public class CustomerWxController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("appId", miniWxClient.appId());
         m.put("wechatChannel", miniWxClient.channel());
-        m.put("payGateway", miniPayGateway.code());
+        m.put("payGateway", miniPayService.gatewayCode());
         m.put("templates", miniMessageService.templates());
         m.put("h5EntryUrl", miniAppProperties.getH5EntryUrl());
         return success(m);

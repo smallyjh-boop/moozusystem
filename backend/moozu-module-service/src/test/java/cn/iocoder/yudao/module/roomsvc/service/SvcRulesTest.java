@@ -21,44 +21,12 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 包房服务纯逻辑：二维码签名与验签、令牌、手机号脱敏、出品单文本、排他约束翻译、模拟支付回调验签 */
+/** 包房服务纯逻辑：摘要 / 单号、手机号脱敏、出品单文本、排他约束翻译、模拟支付回调验签 */
 class SvcRulesTest {
-
-    private SvcGuestService guest(String secret) {
-        SvcGuestService s = new SvcGuestService();
-        ReflectionTestUtils.setField(s, "qrSecret", secret);
-        return s;
-    }
-
-    @Test
-    void qrSignAndVerify() {
-        SvcGuestService s = guest("k1");
-        String code = s.sign(7, 11, 300, 2);
-        assertTrue(code.startsWith("v1.7.11.300.2."));
-        SvcGuestService.ParsedQr p = s.parse(code);
-        assertNotNull(p);
-        assertEquals(300, p.roomId());
-        assertEquals(2, p.version());
-        // 改任何一段都验签失败
-        assertNull(s.parse(code.replace("v1.7.11.300.", "v1.7.11.301.")));
-        assertNull(s.parse(code.replace("v1.7.", "v1.8.")));
-        assertNull(s.parse(code.replace(".300.2.", ".300.3.")));
-        assertNull(s.parse(code + "x"));
-        assertNull(s.parse("garbage"));
-        assertNull(s.parse(null));
-        // 换密钥 = 所有旧码作废
-        assertNull(guest("k2").parse(code));
-        // 没配密钥：拒绝一切
-        assertNull(guest("").parse(code));
-        assertThrows(IllegalStateException.class, () -> guest("").sign(1, 1, 1, 1));
-    }
 
     @Test
     void tokensAndHashes() {
-        String a = SvcContext.newToken();
-        String b = SvcContext.newToken();
-        assertNotEquals(a, b);
-        assertEquals(32, a.length(), "24 字节 base64url = 32 字符（192 位）");
+        String a = "any-token";
         assertEquals(64, SvcContext.sha256(a).length());
         assertEquals(SvcContext.sha256(a), SvcContext.sha256(a));
         assertTrue(SvcContext.newNo("R", java.time.LocalDate.of(2026, 12, 10)).matches("R20261210\\d{6}"));

@@ -16,8 +16,6 @@ public class SvcConfigKeys implements ConfigDefinitionProvider {
     private static final String OWNER = "包房服务（moozu-module-service）";
     private static final Set<ConfigLevel> BRAND_STORE = Set.of(ConfigLevel.BRAND, ConfigLevel.STORE);
 
-    /** 顾客扫码令牌有效期（分钟） */
-    public static final String GUEST_TOKEN_TTL_MINUTES = "service.guest.tokenTtlMinutes";
     /** 单行最大点单数量（防误触 / 恶意下单） */
     public static final String ORDER_MAX_QUANTITY = "service.order.maxQuantityPerLine";
     /** 呼叫超时（分钟）：超过仍未接单打超时标记 */
@@ -38,8 +36,6 @@ public class SvcConfigKeys implements ConfigDefinitionProvider {
     @Override
     public List<ConfigDefinition> configDefinitions() {
         return List.of(
-                ConfigDefinition.ofInt(GUEST_TOKEN_TTL_MINUTES, 360, 10, 1440, BRAND_STORE, OWNER,
-                        "顾客扫码后的点单凭证有效期（分钟）；会话结账 / 进入结账后立即失效"),
                 ConfigDefinition.ofInt(ORDER_MAX_QUANTITY, 50, 1, 999, BRAND_STORE, OWNER,
                         "扫码 / 代下单单行最大数量"),
                 ConfigDefinition.ofInt(CALL_TIMEOUT_MINUTES, 5, 1, 120, BRAND_STORE, OWNER,

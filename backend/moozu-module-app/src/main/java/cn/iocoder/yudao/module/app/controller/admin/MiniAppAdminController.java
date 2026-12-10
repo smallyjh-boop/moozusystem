@@ -57,6 +57,13 @@ public class MiniAppAdminController {
         return success(miniSceneService.createRoomScene(req.getRoomId(), req.getTtlDays(), req.getRemark()));
     }
 
+    @PostMapping("/scene/room/rotate")
+    @Operation(summary = "包房换码：吊销本包房所有旧包房码、已扫旧码的顾客令牌立即失效，并生成新码（桌贴外泄时用）")
+    @PreAuthorize("@ss.hasPermission('app:scene:manage')")
+    public CommonResult<MiniSceneService.SceneView> rotateRoomScene(@Valid @RequestBody RoomSceneReq req) {
+        return success(miniSceneService.rotateRoomScene(req.getRoomId(), req.getTtlDays(), req.getRemark()));
+    }
+
     @PostMapping("/scene/clock-extension")
     @Operation(summary = "加钟确认码：技师 / 服务员发起加钟后，用拿到的一次性令牌换小程序码（同时给本包房顾客发订阅消息）")
     @PreAuthorize("@ss.hasAnyPermissions('clock:tech:self', 'clock:extension:request')")
@@ -96,11 +103,5 @@ public class MiniAppAdminController {
         return success(miniAdminService.messages(openId, templateKey));
     }
 
-    @GetMapping("/pay/list")
-    @Operation(summary = "某会话的小程序支付单（含已支付但写收款失败、需人工退款的）")
-    @PreAuthorize("@ss.hasPermission('app:pay:query')")
-    public CommonResult<List<MiniAdminService.PayOrderAdminView>> pays(@RequestParam("sessionId") Long sessionId) {
-        return success(miniAdminService.payOrders(sessionId));
-    }
 
 }

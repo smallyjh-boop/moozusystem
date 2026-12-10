@@ -3,8 +3,7 @@ export default {
   common: {
     loading: '处理中…',
     close: '关闭',
-    demoData: '演示数据（未连接门店后台）',
-    mockApi: '功能开发中，以下为模拟数据'
+    demoData: '演示数据（未连接门店后台）'
   },
   entry: {
     subtitle: 'K歌 · 沐足',
@@ -102,8 +101,13 @@ export default {
     submit: '提交订单 {amount}',
     submitted: '已下单',
     myOrders: '我的订单',
-    orderStatus: { SUBMITTED: '已提交', ACCEPTED: '已接单', DELIVERED: '已送达' },
-    callType: { WAITER: '呼叫服务员', TECH: '呼叫技师', CLEAN: '打扫包房', BILL: '我要结账' },
+    callType: { WATER: '加水', WAITER: '呼叫服务员', TECHNICIAN: '呼叫技师', BILL: '我要结账', OTHER: '其他' },
+    callStatus: { PENDING: '等待中', ACCEPTED: '已接单', DONE: '已完成', CANCELLED: '已撤回' },
+    myCalls: '我的呼叫',
+    cancelCall: '撤回',
+    noMenu: '门店还没有上架商品',
+    wineLogin: '登录会员后可查看存酒',
+    wineStatus: { STORED: '寄存中', TAKEN: '已取完', EXPIRED: '已过期', DISPOSED: '已处理' },
     called: '已呼叫，请稍候',
     wineRemain: '剩 {n}{unit}，{date} 到期',
     retrieve: '取酒',
@@ -154,7 +158,11 @@ export default {
     notMember: '已登录，但本品牌还不是会员，请到前台开卡',
     phoneDenied: '未授权手机号',
     mobileInvalid: '手机号格式不正确',
-    logout: '退出登录'
+    logout: '退出登录',
+    none: '暂无',
+    minSpend: '满 {amount} 可用',
+    bindToRoom: '把会员绑定到本次消费（结账享会员价、可用券）',
+    boundToRoom: '已绑定到本次消费'
   },
   bill: {
     title: '我的账单',
@@ -165,13 +173,17 @@ export default {
     paid: '已付',
     roomFeeHint: '房费在结账时按门店规则计算',
     payTitle: '在线支付',
-    channel: { WXPAY: '微信支付', ALIPAY: '支付宝', PROMPTPAY: 'PromptPay', CARD: '银行卡' },
+    channel: { WECHAT: '微信支付', ALIPAY: '支付宝', PROMPTPAY: 'PromptPay', CARD: '银行卡' },
+    useCoupon: '使用优惠券',
+    use: '使用',
+    couponUsed: '已用券',
+    payFailed: '支付未完成，请重试',
     pay: '支付 {amount}',
     paySuccess: '支付成功',
     amountDue: '应付',
     mockPay: '开发环境：模拟支付（不扣款）',
     payPending: '支付结果确认中，请稍后刷新',
-    payNeedRefund: '支付成功但账单已由其他方式结清，将原路退款，请联系服务员'
+    payRefunded: '账单已由其他方式结清，您的付款已原路退回'
   },
   errors: {
     roomTokenMissing: '请先扫描包房内的二维码',
@@ -185,7 +197,14 @@ export default {
     roomNotOpen: '包房尚未开台，请联系服务员',
     notMember: '还不是会员，请授权手机号开通',
     billNotSettling: '请先让服务员结账，再在线支付',
-    nothingDue: '账单已付清'
+    nothingDue: '账单已付清',
+    notMySession: '只能操作本包房当前消费（请先把会员绑定到本次消费）',
+    memberTaken: '本包房已绑定其他会员，请联系服务员',
+    orderClosed: '已进入结账，不能再点单',
+    soldOut: '商品已售罄',
+    unavailable: '商品已下架',
+    couponNotMine: '这张券不属于本单绑定的会员',
+    couponMinSpend: '未达到用券门槛'
   },
   tech: {
     login: {

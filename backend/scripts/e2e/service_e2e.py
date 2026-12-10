@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 包房服务 + 预订 + 企业挂账端到端验收（PostgreSQL）：
-  菜单（品牌商品 / 规格、门店上下架 / 售罄 / 门店价）、包房二维码（签名、轮换）、顾客扫码换会话令牌（未开台拒绝、伪造 / 换租户拒绝）、
+  菜单（品牌商品 / 规格、门店上下架 / 售罄 / 门店价）、包房小程序码（短码、换码即失效）、顾客扫码换统一会话令牌 room-token（未开台拒绝、伪造 / 换租户拒绝）、
   顾客下单写入当前账单（幂等、并发同键只一单、并发不同键全部写入）、出品单按档口拆分、员工代下单、只能看自己包房、
   结账后令牌失效；呼叫服务（连按去重、接单 / 完成、超时标记、房态叠加 CALL / CALL_TIMEOUT）；
   存取酒（按手机号 / 会员、脱敏、并发取酒不超取、过期 / 延期 / 处理、台账、门店隔离）；
@@ -40,9 +40,12 @@ PASSED = []
 # 错误码
 SKU_UNAVAILABLE = 1_110_000_005
 SKU_SOLD_OUT = 1_110_000_006
-QR_INVALID = 1_110_001_000
-ROOM_NOT_IN_USE = 1_110_001_001
 GUEST_TOKEN_INVALID = 1_110_001_002
+# 顾客会话令牌（Q3 起统一由 moozu-module-app 签发：扫包房小程序码 → room-token）
+ROOM_TOKEN_INVALID = 1_114_000_001
+TOKEN_TENANT_MISMATCH = 1_114_000_005
+ROOM_NOT_OPEN = 1_114_000_006
+SCENE_REVOKED = 1_114_001_002
 GUEST_SESSION_CLOSED = 1_110_001_003
 SESSION_NOT_OPEN = 1_110_002_002
 CALL_TYPE_INVALID = 1_110_003_000
@@ -71,7 +74,9 @@ STORE_MENUS = [900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 9
 TRADE_MENUS = [900100, 900101, 900102, 900103, 900104, 900110, 900111, 900120, 900143, 900144]
 MAP_MENUS = [900600, 900601, 900610, 900620, 900621, 900622]
 MEMBER_MENUS = list(range(900400, 900408))
-SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901013, 901020, 901021, 901030, 901031,
+# 901013（包房二维码）已在 V3.6.1 下线，改用小程序码（901400–901402）
+APP_MENUS = [901400, 901401, 901402]
+SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901020, 901021, 901030, 901031,
                  901032, 901040, 901041, 901042, 901050, 901051, 901052, 901053, 901054]
 
 
@@ -86,7 +91,8 @@ def raw(method, path, token=None, tenant=None, store=None, body=None, headers=No
     if headers:
         h.update(headers)
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    url = (BASE[:-len("/admin-api")] + path) if path.startswith("/app-api/") else BASE + path
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
     with urllib.request.urlopen(req, timeout=60) as resp:
         result = json.loads(resp.read())
     return result.get("code"), result.get("data"), result.get("msg")
@@ -146,7 +152,7 @@ def main():
     base_menus = call("GET", "/system/tenant-package/get?id=111", platform, 1)["menuIds"]
     package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
         "name": f"包房服务-{SUFFIX}", "status": 0,
-        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS) | set(MEMBER_MENUS) | set(SERVICE_MENUS))})
+        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS) | set(MEMBER_MENUS) | set(SERVICE_MENUS) | set(APP_MENUS))})
 
     def new_brand(tag, mobile):
         t = call("POST", "/system/tenant/create", platform, 1, body={
@@ -227,33 +233,36 @@ def main():
           m2[sku["beer12"]]["soldOut"] and m2[sku["fruit"]]["price"] == 6800 and not m1[sku["beer12"]]["soldOut"]
           and sku["tissue"] in m2)
 
-    # ==================== 2. 二维码与扫码 ====================
-    print("== 2. 包房二维码（签名、轮换）与顾客扫码换会话令牌")
+    # ==================== 2. 包房码与扫码（统一顾客会话令牌） ====================
+    print("== 2. 包房小程序码（短码、换码即失效）与顾客扫码换统一会话令牌 room-token")
     r1, r2 = ktv[0], ktv[1]
-    qr1 = api("GET", f"/service/qr/get?roomId={r1}")
-    check("二维码 = 签名令牌（含租户、门店、包房、版本）", qr1["code"].startswith(f"v1.{tenant}.{store}.{r1}.1."))
+    qr1 = api("POST", "/app/scene/room", {"roomId": r1})
+    check("包房码 = 32 位以内短码（随机，不含可伪造的签名字段）", len(qr1["scene"]) <= 32 and qr1["roomId"] == r1)
 
-    def scan(code, tenant_id=None, expect_code=0):
-        return call("POST", "/service/guest/scan", None, tenant_id or tenant, None, {"code": code}, expect_code)
+    def scan(scene, tenant_id=None, expect_code=0):
+        return call("POST", "/app-api/customer/room/enter", None, tenant_id or tenant, None, {"scene": scene}, expect_code)
 
-    scan(qr1["code"], expect_code=ROOM_NOT_IN_USE)
+    scan(qr1["scene"], expect_code=ROOM_NOT_OPEN)
     check("包房未开台时扫码被拒", True)
     s1 = open_session(r1)
     s2 = open_session(r2)
-    g1 = scan(qr1["code"])
-    check("开台后扫码拿到会话令牌（门店名、包房号）", len(g1["guestToken"]) >= 32 and g1["roomNo"] == room_no[r1])
-    parts = qr1["code"].split(".")
-    forged = ".".join(parts[:3] + [str(r2)] + parts[4:])
-    scan(forged, expect_code=QR_INVALID)
-    check("改了包房号的伪造二维码被拒（签名不符）", True)
-    scan(qr1["code"], tenant_id=tenant_b, expect_code=QR_INVALID)
-    check("品牌 A 的二维码在品牌 B 的租户下无效", True)
-    rotated = api("POST", f"/service/qr/rotate?roomId={r1}")
-    scan(qr1["code"], expect_code=QR_INVALID)
-    check("轮换后旧码立即失效、新码版本 2 可用", rotated["version"] == 2 and scan(rotated["code"])["guestToken"])
-    g2 = scan(api("GET", f"/service/qr/get?roomId={r2}")["code"])
-    T1 = {"Guest-Token": g1["guestToken"]}
-    T2 = {"Guest-Token": g2["guestToken"]}
+    g1 = scan(qr1["scene"])
+    check("开台后扫码拿到会话令牌（门店名、包房号）", g1["roomToken"].startswith("r.") and g1["room"]["roomNo"] == room_no[r1]
+          and g1["room"]["storeName"] == "包房服务一店")
+    forged = qr1["scene"][:-4] + ("aaaa" if not qr1["scene"].endswith("aaaa") else "bbbb")
+    scan(forged, expect_code=1_114_001_000)
+    check("改动过的包房码被拒（库里只存摘要，猜不中）", True)
+    scan(qr1["scene"], tenant_id=tenant_b, expect_code=TOKEN_TENANT_MISMATCH)
+    check("品牌 A 的包房码在品牌 B 的租户下无效", True)
+    g_old = scan(qr1["scene"])
+    rotated = api("POST", "/app/scene/room/rotate", {"roomId": r1})
+    scan(qr1["scene"], expect_code=SCENE_REVOKED)
+    call("GET", "/service/guest/orders", None, tenant, None, None, ROOM_TOKEN_INVALID, {"room-token": g_old["roomToken"]})
+    g1 = scan(rotated["scene"])
+    check("换码后旧码立即失效、扫旧码拿到的令牌也失效，新码可用", g1["roomToken"] != g_old["roomToken"])
+    g2 = scan(api("POST", "/app/scene/room", {"roomId": r2})["scene"])
+    T1 = {"room-token": g1["roomToken"]}
+    T2 = {"room-token": g2["roomToken"]}
 
     def guest(method, path, headers, body=None, expect_code=0, tenant_id=None):
         return call(method, "/service/guest" + path, None, tenant_id or tenant, None, body, expect_code, headers)
@@ -301,9 +310,10 @@ def main():
     o_r2 = guest("GET", "/orders", T2)
     check("令牌只能看自己包房的点单（1 号房 9 单含代下单，2 号房 1 单）", len(o_r1) == 9 and len(o_r2) == 1
           and o_r2[0]["totalAmount"] == 4500)
-    guest("GET", "/orders", T1, tenant_id=tenant_b, expect_code=GUEST_TOKEN_INVALID)
-    guest("GET", "/orders", {"Guest-Token": "x" * 32}, expect_code=GUEST_TOKEN_INVALID)
-    check("令牌换到品牌 B 的租户下无效；伪造令牌无效", True)
+    guest("GET", "/orders", T1, tenant_id=tenant_b, expect_code=ROOM_TOKEN_INVALID)
+    guest("GET", "/orders", {"room-token": "r.1." + "x" * 32}, expect_code=ROOM_TOKEN_INVALID)
+    guest("GET", "/orders", {}, expect_code=GUEST_TOKEN_INVALID)
+    check("令牌换到品牌 B 的租户下无效；伪造令牌无效；不带令牌被拒", True)
     code, _, _ = raw("POST", "/service/order/place", boss, tenant, store2,
                      {"sessionId": s1, "lines": [{"skuId": sku["beer1"], "quantity": 1}], "idempotencyKey": key()})
     check("二店上下文给一店的会话代下单被拒（会话不在本店）", code == SESSION_NOT_OPEN)

@@ -16,6 +16,24 @@
         扫码进包房的顾客会话令牌，顾客版地图、点歌、只读账单、加钟预览。只依赖 store / trade / member / karaoke / clock，它们不依赖本模块</description>
 
     <dependencies>
+        <!-- 小程序付款走收银模块的支付通道（Q3） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-pay</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <!-- 订阅消息经营销模块的触达通道（Q3） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-marketing</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <!-- 顾客查自己的存酒（包房服务模块；该模块经 trade 的 CustomerRoomTokenApi 用本模块的会话令牌，不反向依赖） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-service</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>moozu-module-member</artifactId>

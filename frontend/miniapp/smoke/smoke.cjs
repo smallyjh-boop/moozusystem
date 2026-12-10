@@ -6,14 +6,16 @@
  *   FRONT_URL=http://localhost:48098 node smoke/smoke.cjs
  * 截图写到 smoke/*.png（不提交）。
  *
- * 后端须为本地配置（moozu.app.wechat.mode=MOCK、pay.mode=MOCK、moozu.debug.app-pay-enabled=true、
+ * 后端须为本地配置（moozu.app.wechat.mode=MOCK、moozu.pay.mock-channels-enabled=true、moozu.debug.app-pay-enabled=true、
  * moozu.app.h5-entry-url 指向本前端 http://localhost:48098/#/pages/index/index）。
  *
  * 流程：接口造数（门店两层 + 发布楼层地图、包房绑定模拟曲库、服务项目、技师账号与档案、开台、生成包房码）→
  *   技师登录 → 上班（排队）→（接口派点钟）→ 看到当前钟（带包房号）→ 报钟开始 → 发起加钟出确认码（scene 短码）→
  *   顾客扫包房码（H5 链接 ?scene=…）进入，换真实顾客会话令牌 → 包房首页 → 会员：模拟微信登录 + 手机号授权建档 →
+ *   把会员绑定到本次消费 → 扫码点单（包房服务真实接口，写入账单）→ 呼叫加水 →
  *   看地图（我的包房高亮、自助找房）→ 点歌（搜歌、点歌、已点队列、切歌）→ 扫加钟确认码 → 预览 → 确认加钟 →
- *   技师看到已加钟 → 报钟结束 → 账单里出现 2 个钟的服务明细 → 前台开始结账 → 顾客在线支付（模拟通道）→ 账单结清。
+ *   技师看到已加钟 → 报钟结束 → 账单里出现 2 个钟的服务明细 → 前台开始结账 →（营销后台发券）→ 顾客在账单页用券 →
+ *   顾客在线支付（收银模块统一支付通道 JSAPI，模拟通道）→ 账单结清。
  */
 const { chromium } = require('playwright')
 const path = require('path')
@@ -102,6 +104,20 @@ async function prepare() {
     body: { userId: uid, techNo, name: techNo + '号', level: 'JUNIOR', skillItemIds: [item.id] }
   })
 
+  // 小程序付款走收银模块的微信通道：本店微信子商户（模拟通道）
+  await api('POST', '/pay/merchant/save', {
+    token,
+    store,
+    body: { channel: 'WECHAT', scopeStoreId: store, subMchId: 'mpwx' + SUFFIX, secret: 'smoke-secret-' + SUFFIX }
+  })
+  // 包房服务菜单（品牌商品，默认各店上架）
+  const cat = await api('POST', '/service/menu/category/save', { token, body: { name: '小吃' + SUFFIX, sort: 1, status: 0 } })
+  const productName = '果盘' + SUFFIX
+  await api('POST', '/service/menu/product/save', {
+    token,
+    body: { categoryId: cat.id, code: 'FR' + SUFFIX, name: productName, station: 'KITCHEN', currency: 'CNY', specs: [{ specName: '标准', price: 6800 }] }
+  })
+
   // 包房码（小程序码 scene；H5 用同一 scene 的链接）
   const roomScene = await api('POST', '/app/scene/room', { token, store, body: { roomId: room.id, remark: '冒烟' } })
 
@@ -112,7 +128,7 @@ async function prepare() {
     body: { roomId: room.id, guestCount: 2, idempotencyKey: key('open') }
   })
   const seats = await api('GET', '/clock/session/seats?sessionId=' + session, { token, store })
-  return { token, store, room, other, item, techId: tech.technician.id, techNo, username, session, seat: seats[0].id, scene: roomScene.scene }
+  return { token, store, room, other, item, techId: tech.technician.id, techNo, username, session, seat: seats[0].id, scene: roomScene.scene, productName }
 }
 
 async function main() {
@@ -192,8 +208,30 @@ async function main() {
   await tid(cp, 'member-profile').waitFor({ timeout: 15000 })
   const masked = (await tid(cp, 'member-mobile-masked').innerText()).trim()
   if (masked !== mobile.slice(0, 3) + '****' + mobile.slice(-4)) throw new Error('手机号没有脱敏：' + masked)
+  await tid(cp, 'member-bind').click()
+  await tid(cp, 'member-bound').waitFor({ timeout: 15000 })
   await shot(cp, 'c1b-member')
-  step('会员：模拟微信登录 + 手机号授权建档，手机号脱敏 ' + masked)
+  const memberId = (await api('GET', '/member/find-by-mobile?mobile=' + mobile, { token: d.token })).id
+  const bound = await api('GET', '/trade/session/get?id=' + d.session, { token: d.token, store: d.store })
+  if (String(bound.session.memberId) !== String(memberId)) throw new Error('会员没有绑到会话：' + JSON.stringify(bound.session))
+  step('会员：模拟微信登录 + 手机号授权建档（脱敏 ' + masked + '），并绑定到本次消费')
+  await cp.goBack()
+
+  // 点单（包房服务真实接口：写入当前账单 + 出品单）→ 呼叫加水
+  await tid(cp, 'tile-service').click()
+  await tid(cp, 'sku-' + d.productName).waitFor({ timeout: 15000 })
+  await tid(cp, 'sku-' + d.productName).locator('[data-testid="sku-inc"]').click()
+  await tid(cp, 'order-submit').click()
+  await tid(cp, 'my-orders').waitFor({ timeout: 15000 })
+  const items1 = (await api('GET', '/trade/session/get?id=' + d.session, { token: d.token, store: d.store })).items
+  if (!items1.some((x) => x.name.includes(d.productName) && x.amount === 6800)) throw new Error('点单没有写入账单：' + JSON.stringify(items1))
+  await shot(cp, 'c1c-order')
+  step('扫码点单：' + d.productName + ' 68 元写入当前账单')
+  await tid(cp, 'tab-call').click()
+  await tid(cp, 'call-WATER').click()
+  await tid(cp, 'my-calls').waitFor({ timeout: 15000 })
+  await shot(cp, 'c1d-call')
+  step('呼叫加水：我的呼叫里出现等待中的记录')
   await cp.goBack()
 
   // 地图：我的包房高亮；自助找房（3 楼的包房）
@@ -257,18 +295,35 @@ async function main() {
   step('账单写入服务明细 ' + svc[0].name + ' ' + svc[0].amount / 100 + ' 元（1 个钟 + 加 1 个钟）')
 
   // 前台开始结账 → 顾客在线支付（模拟通道 + 模拟回调写交易收款）
-  await api('POST', '/trade/bill/start-settle?sessionId=' + d.session, { token: d.token, store: d.store })
+  const settling = await api('POST', '/trade/bill/start-settle?sessionId=' + d.session, { token: d.token, store: d.store })
+  // 营销后台给该会员发一张 10 元券
+  const tpl = await api('POST', '/marketing/coupon-template/save', {
+    token: d.token,
+    body: { code: 'MP' + SUFFIX, name: '冒烟减 10 元', couponType: 'CASH', faceValue: 1000, minSpend: 0, currency: 'CNY', validDays: 7, perMemberLimit: 3, claimable: false }
+  })
+  await api('POST', '/marketing/coupon/issue', { token: d.token, body: { templateId: tpl.id, memberId, idempotencyKey: key('cpn') } })
   await cp.goto(`${FRONT}/#/pages-customer/bill`)
   await cp.getByText(svc[0].name).first().waitFor({ timeout: 15000 })
+  await tid(cp, 'coupon-use').first().waitFor({ timeout: 15000 })
+  await tid(cp, 'coupon-use').first().click()
+  await cp.getByText('冒烟减 10 元').first().waitFor({ timeout: 15000 })
+  await tid(cp, 'bill-coupons').waitFor({ state: 'detached', timeout: 15000 })
+  const afterCoupon = (await api('GET', '/trade/session/get?id=' + d.session, { token: d.token, store: d.store })).bill
+  if (afterCoupon.amountDue !== settling.amountDue - 1000) throw new Error(`用券后应收不对：${settling.amountDue} → ${afterCoupon.amountDue}`)
+  step(`顾客在账单页用券：应收 ${settling.amountDue / 100} → ${afterCoupon.amountDue / 100} 元`)
   await tid(cp, 'bill-pay').waitFor({ timeout: 15000 })
   await shot(cp, 'c6-bill-settling')
   await tid(cp, 'bill-pay').click()
   await tid(cp, 'bill-paid').waitFor({ timeout: 20000 })
   await shot(cp, 'c7-bill-paid')
   const after = await api('GET', '/trade/session/get?id=' + d.session, { token: d.token, store: d.store })
-  const wx = after.payments.filter((p) => p.method === 'WXPAY')
+  const wx = after.payments.filter((p) => p.method === 'WECHAT')
   if (after.bill.status !== 'PAID' || wx.length !== 1) throw new Error('账单没有结清：' + JSON.stringify(after.bill))
-  step('顾客在线支付 ' + wx[0].amount / 100 + ' 元（模拟支付通道），账单结清')
+  const orders = await api('GET', '/pay/order/list-by-bill?billId=' + after.bill.id, { token: d.token, store: d.store })
+  if (orders.length !== 1 || orders[0].payMode !== 'JSAPI' || orders[0].applyStatus !== 'APPLIED') {
+    throw new Error('收银支付单不对：' + JSON.stringify(orders))
+  }
+  step('顾客在线支付 ' + wx[0].amount / 100 + ' 元（收银支付单 JSAPI、模拟通道），账单结清')
 
   await browser.close()
   if (errors.length) {

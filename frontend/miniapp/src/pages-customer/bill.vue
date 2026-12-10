@@ -26,10 +26,18 @@
       <text v-if="bill.status === 'OPEN'" class="muted">{{ t('bill.roomFeeHint') }}</text>
     </view>
 
+    <view v-if="bill && bill.status === 'SETTLING' && due > 0 && !paid && coupons.length" class="card" data-testid="bill-coupons">
+      <text class="card-title">{{ t('bill.useCoupon') }}</text>
+      <view v-for="c in coupons" :key="c.id" class="row">
+        <text>{{ c.name }}</text>
+        <view class="btn btn-small" data-testid="coupon-use" @click="useCoupon(c.id)">{{ t('bill.use') }}</view>
+      </view>
+    </view>
+
     <view v-if="bill && bill.status === 'SETTLING' && due > 0 && !paid" class="card">
       <text class="card-title">{{ t('bill.payTitle') }}</text>
       <view class="row">
-        <text>{{ t('bill.channel.WXPAY') }}</text>
+        <text>{{ t('bill.channel.WECHAT') }}</text>
         <text>✓</text>
       </view>
       <view v-if="mockPay" class="demo-banner">{{ t('bill.mockPay') }}</view>
@@ -44,7 +52,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { mockPayNotify, myBill, payOrder, prepay, type MyBill, type PayOrder } from '@/api/customer'
+import {
+  getMemberAssets,
+  isLoggedIn,
+  mockPayNotify,
+  myBill,
+  payOrder,
+  prepay,
+  redeemCoupon,
+  type MemberAssets,
+  type MyBill,
+  type PayOrder
+} from '@/api/customer'
+import type { Id } from '@/api/request'
 import { getCustomer } from '@/api/context'
 import { newIdempotencyKey } from '@/api/request'
 import { requestPayment, wxConfig } from '@/api/wx'
@@ -56,6 +76,7 @@ const error = ref('')
 const paid = ref(false)
 const paying = ref(false)
 const mockPay = ref(false)
+const coupons = ref<MemberAssets['coupons']>([])
 /** 同一次付款（含失败重试）复用同一幂等键；付款成功后换新 */
 let payKey = newIdempotencyKey('pay').slice(0, 40)
 const due = computed(() => (bill.value && bill.value.amountDue !== null ? bill.value.amountDue - bill.value.paidAmount : 0))
@@ -66,6 +87,11 @@ async function load() {
     bill.value = await myBill()
     const c = getCustomer()
     if (c) mockPay.value = (await wxConfig(c.tenantId)).payGateway === 'MOCK'
+    // 本单绑定了会员、我已登录：列出我可用的券（不是本单会员时后端会拒绝）
+    coupons.value =
+      bill.value.status === 'SETTLING' && bill.value.memberBound && isLoggedIn()
+        ? ((await getMemberAssets().catch(() => null))?.coupons || []).filter((x) => x.status === 'UNUSED')
+        : []
   } catch (e) {
     error.value = errorText(e)
   }
@@ -73,10 +99,27 @@ async function load() {
 
 onShow(load)
 
-async function waitPaid(outTradeNo: string): Promise<PayOrder> {
+/** 同一张券（含失败重试）复用同一幂等键 */
+const couponKeys: Record<string, string> = {}
+
+async function useCoupon(id: Id) {
+  error.value = ''
+  const k = (couponKeys[String(id)] ||= newIdempotencyKey('c').slice(0, 32))
+  try {
+    await redeemCoupon(id, k)
+    uni.showToast({ title: t('bill.couponUsed'), icon: 'success' })
+    await load()
+  } catch (e) {
+    error.value = errorText(e)
+  }
+}
+
+/** 等到支付单有结果：已入账 / 已原路退款 / 关闭失败 */
+async function waitPaid(orderNo: string): Promise<PayOrder> {
   for (let i = 0; i < 10; i++) {
-    const o = await payOrder(outTradeNo)
-    if (o.status === 'PAID') return o
+    const o = await payOrder(orderNo)
+    if (o.status === 'SUCCESS' && o.applyStatus !== 'PENDING') return o
+    if (o.status === 'CLOSED' || o.status === 'FAILED') return o
     await new Promise((r) => setTimeout(r, 1500))
   }
   throw new Error(t('bill.payPending'))
@@ -89,17 +132,20 @@ async function pay() {
   try {
     const r = await prepay(payKey)
     let order: PayOrder
-    if (r.params.mock) {
-      // 后端模拟支付通道：不调微信，直接触发模拟回调（仅开发环境的调试接口）
-      order = await mockPayNotify(r.outTradeNo)
+    if (r.params?.mock === 'true') {
+      // 收银模块模拟通道：不调微信，直接触发模拟付款成功（仅开发环境的调试接口）
+      order = await mockPayNotify(r.orderNo)
     } else {
-      await requestPayment(r.params)
-      order = await waitPaid(r.outTradeNo)
+      if (r.params) await requestPayment(r.params)
+      order = await waitPaid(r.orderNo)
     }
-    if (order.applyError) {
-      error.value = t('bill.payNeedRefund')
-    } else {
+    if (order.applyStatus === 'REJECTED') {
+      error.value = t('bill.payRefunded')
+    } else if (order.status === 'SUCCESS' && order.applied) {
       paid.value = true
+      payKey = newIdempotencyKey('pay').slice(0, 40)
+    } else {
+      error.value = t('bill.payFailed')
       payKey = newIdempotencyKey('pay').slice(0, 40)
     }
     // 付清后会话结束、令牌失效：账单停留在最后一次的结果

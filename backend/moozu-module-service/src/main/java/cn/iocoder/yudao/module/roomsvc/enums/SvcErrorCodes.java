@@ -20,8 +20,7 @@ public interface SvcErrorCodes {
     ErrorCode SPEC_REQUIRED = new ErrorCode(1_110_000_009, "商品至少要有一个规格");
 
     // ========== 扫码与顾客令牌 1-110-001-xxx ==========
-    ErrorCode QR_INVALID = new ErrorCode(1_110_001_000, "二维码无效或已更换，请扫描包房里最新的二维码");
-    ErrorCode ROOM_NOT_IN_USE = new ErrorCode(1_110_001_001, "包房还没有开台，请联系服务员");
+    // 1_110_001_000 二维码无效、1_110_001_001 包房未开台：二维码并入统一顾客令牌后不再使用（编号保留不复用）
     ErrorCode GUEST_TOKEN_INVALID = new ErrorCode(1_110_001_002, "点单凭证无效或已过期，请重新扫码");
     ErrorCode GUEST_SESSION_CLOSED = new ErrorCode(1_110_001_003, "本次消费已结账或进入结账，不能再点单");
     ErrorCode ROOM_NOT_EXISTS = new ErrorCode(1_110_001_004, "包房不存在");

@@ -10,12 +10,19 @@ const CODES: Record<number, string> = {
   1_114_000_004: 'errors.loginExpired',
   1_114_000_005: 'errors.sceneInvalid',
   1_114_000_006: 'errors.roomNotOpen',
+  1_114_000_007: 'errors.notMySession',
+  1_114_000_008: 'errors.memberTaken',
   1_114_001_000: 'errors.sceneInvalid',
   1_114_001_001: 'errors.sceneExpired',
   1_114_001_002: 'errors.sceneRevoked',
   1_114_002_005: 'errors.notMember',
   1_114_003_000: 'errors.billNotSettling',
   1_114_003_001: 'errors.nothingDue',
+  1_110_000_005: 'errors.unavailable',
+  1_110_000_006: 'errors.soldOut',
+  1_110_001_003: 'errors.orderClosed',
+  1_112_050_004: 'errors.couponNotMine',
+  1_112_051_008: 'errors.couponMinSpend',
   1_103_003_000: 'extension.notExists',
   1_103_003_001: 'extension.expired'
 }
@@ -27,5 +34,5 @@ export function errorText(e: unknown): string {
 
 /** 会话令牌失效（会话结束 / 过期）：需要重新扫码 */
 export function isRoomTokenGone(e: unknown): boolean {
-  return e instanceof ApiError && [1_114_000_000, 1_114_000_001, 1_114_000_002].includes(e.code)
+  return e instanceof ApiError && [1_114_000_000, 1_114_000_001, 1_114_000_002, 1_110_001_002].includes(e.code)
 }

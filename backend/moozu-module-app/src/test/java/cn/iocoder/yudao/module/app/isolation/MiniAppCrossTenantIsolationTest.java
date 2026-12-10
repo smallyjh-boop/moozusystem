@@ -38,15 +38,12 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
     static final long T2 = 2L;
     static final String SAME_HASH = "a".repeat(64);
     static final String SAME_OPEN_ID = "same-openid";
-    static final String SAME_TRADE_NO = "SAME_TRADE_NO";
     static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 10, 12, 0);
 
     @Resource
     private MiniRoomTokenMapper roomTokenMapper;
     @Resource
     private MiniSceneMapper sceneMapper;
-    @Resource
-    private MiniPayOrderMapper payOrderMapper;
     @Resource
     private MiniMemberTokenMapper memberTokenMapper;
     @Resource
@@ -83,9 +80,6 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
                         MiniSceneDO sc = scene();
                         sceneMapper.insert(sc);
                         put("moozu_app_scene", store, sc.getId());
-                        MiniPayOrderDO po = payOrder();
-                        payOrderMapper.insert(po);
-                        put("moozu_app_pay_order", store, po.getId());
                     });
                 }
             });
@@ -122,19 +116,6 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
         return s;
     }
 
-    private MiniPayOrderDO payOrder() {
-        MiniPayOrderDO o = new MiniPayOrderDO();
-        o.setOutTradeNo(SAME_TRADE_NO);
-        o.setSessionId(900L);
-        o.setBillId(901L);
-        o.setRoomTokenId(1L);
-        o.setAmount(10000L);
-        o.setCurrency("CNY");
-        o.setGateway("MOCK");
-        o.setStatus(MiniPayOrderDO.CREATED);
-        o.setIdempotencyKey("same-key");
-        return o;
-    }
 
     private MiniMemberTokenDO memberToken() {
         MiniMemberTokenDO t = new MiniMemberTokenDO();
@@ -200,12 +181,6 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
     void storeLevelCrudStaysInCurrentStore() {
         storeCrud("moozu_app_room_token", roomTokenMapper, this::roomToken, MiniRoomTokenDO::getId, MiniRoomTokenDO::setId);
         storeCrud("moozu_app_scene", sceneMapper, this::scene, MiniSceneDO::getId, MiniSceneDO::setId);
-        storeCrud("moozu_app_pay_order", payOrderMapper, () -> {
-            MiniPayOrderDO o = payOrder();
-            o.setOutTradeNo("NEW");
-            o.setIdempotencyKey("new-key");
-            return o;
-        }, MiniPayOrderDO::getId, MiniPayOrderDO::setId);
     }
 
     private <T extends cn.iocoder.yudao.framework.store.core.db.StoreBaseDO> void storeCrud(
@@ -271,20 +246,16 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
     }
 
     @Test
-    void payOrderCustomMethods() {
-        String t = "moozu_app_pay_order";
-        assertEquals(row(t, 21L), in(T2, 21L, () -> payOrderMapper.selectByOutTradeNo(SAME_TRADE_NO)).getId());
-        assertEquals(row(t, 21L), in(T2, 21L, () -> payOrderMapper.selectByIdempotencyKey("same-key")).getId());
-        assertEquals(List.of(row(t, 21L)), in(T2, 21L, () -> payOrderMapper.selectListBySession(900L)).stream()
-                .map(MiniPayOrderDO::getId).toList());
-        for (Long other : others(t, 21L)) {
-            assertEquals(0, in(T2, 21L, () -> payOrderMapper.markPaid(other, "tx", T0)), "跨店标记已支付");
-            assertEquals(0, in(T2, 21L, () -> payOrderMapper.setPrepayId(other, "p")));
-            assertEquals(0, in(T2, 21L, () -> payOrderMapper.setApplied(other, 1L, null)));
-            assertEquals(MiniPayOrderDO.CREATED, raw(t, other).get("status"));
+    void rotateRevokesOnlyCurrentStore() {
+        // 各店都有包房 1 的包房码和顾客令牌：换码只吊销本店的
+        assertEquals(1, in(T1, 12L, () -> sceneMapper.revokeRoomScenes(1L, T0)));
+        assertEquals(1, in(T1, 12L, () -> roomTokenMapper.revokeByRoom(1L)));
+        for (Long other : others("moozu_app_scene", 12L)) {
+            assertEquals(0, ((Number) raw("moozu_app_scene", other).get("revoked")).intValue(), "跨店吊销包房码");
         }
-        assertEquals(1, in(T2, 21L, () -> payOrderMapper.markPaid(row(t, 21L), "tx", T0)));
-        assertEquals(0, in(T2, 21L, () -> payOrderMapper.markPaid(row(t, 21L), "tx2", T0)), "重复回调只成功一次");
+        for (Long other : others("moozu_app_room_token", 12L)) {
+            assertEquals(0, ((Number) raw("moozu_app_room_token", other).get("revoked")).intValue(), "跨店吊销顾客令牌");
+        }
     }
 
     // ========== 品牌级 ==========

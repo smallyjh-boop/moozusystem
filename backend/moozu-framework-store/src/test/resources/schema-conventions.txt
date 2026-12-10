@@ -8,3 +8,6 @@
 platform:moozu_global_account* 全局账号及其微信身份：顾客、员工跨品牌的统一身份，平台为受托处理者
 platform:moozu_account_link 全局账号与品牌内身份的关联，品牌列为 link_tenant_id（避免被租户拦截器改写），按品牌查询时显式带条件
 platform:moozu_store_migration 门店迁移记录：平台级操作的凭证，跨两个品牌（from/to_tenant_id），不属于任何单一租户
+store-table-without-entity:moozu_svc_room_qr 已废弃（Q3）：包房二维码并入统一顾客令牌（moozu_app_scene），代码不再读写；表保留待确认无数据后删除
+store-table-without-entity:moozu_svc_guest_token 已废弃（Q3）：顾客令牌统一为 moozu_app_room_token，代码不再读写；表保留待确认无数据后删除
+store-table-without-entity:moozu_app_pay_order 已废弃（Q3）：小程序支付并入收银支付单 moozu_pay_order，代码不再读写；表保留待确认无数据后删除

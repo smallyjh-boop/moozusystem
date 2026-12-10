@@ -115,11 +115,6 @@ public class SvcContext {
 
     // ==================== 令牌 ====================
 
-    public static String newToken() {
-        byte[] bytes = new byte[24];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
 
     public static String sha256(String token) {
         try {

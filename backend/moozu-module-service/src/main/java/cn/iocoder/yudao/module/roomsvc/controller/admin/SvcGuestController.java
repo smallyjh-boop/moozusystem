@@ -1,12 +1,12 @@
 package cn.iocoder.yudao.module.roomsvc.controller.admin;
 
+import cn.iocoder.yudao.module.trade.api.CustomerRoomTokenApi;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.platform.api.entitlement.FeatureKeys;
 import cn.iocoder.yudao.module.platform.api.entitlement.RequireFeature;
 import cn.iocoder.yudao.module.roomsvc.service.SvcGuestFacade;
 import cn.iocoder.yudao.module.roomsvc.service.SvcGuestFacade.GuestCall;
 import cn.iocoder.yudao.module.roomsvc.service.SvcGuestFacade.GuestOrder;
-import cn.iocoder.yudao.module.roomsvc.service.SvcGuestService;
 import cn.iocoder.yudao.module.roomsvc.service.SvcMenuService;
 import cn.iocoder.yudao.module.roomsvc.service.SvcOrderService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,9 +24,10 @@ import java.util.List;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 顾客扫码（免登录）：必须带 tenant-id 请求头；扫码换取会话令牌后，其余接口带 Guest-Token 请求头。
- * 令牌只能访问它绑定的开台会话（看菜单、下单写入当前账单、看本会话点单、呼叫服务），会话结账 / 进入结账后失效。
- * 门店上下文由令牌决定（见 {@link SvcGuestFacade}），不接受 store-id 请求头。小程序 / H5 页面由 Q 任务做。
+ * 顾客扫码点单与呼叫（免登录）：必须带 tenant-id 请求头 + 顾客会话令牌（请求头 room-token，扫包房码经
+ * /app-api/customer/room/enter 换取，全系统统一的顾客令牌，见 CustomerRoomTokenApi）。
+ * 令牌只能访问它绑定的开台会话（看菜单、下单写入当前账单、看本会话点单、呼叫服务）；会话进入结账后不能再点单 / 呼叫。
+ * 门店上下文由令牌决定（见 {@link SvcGuestFacade}），不接受 store-id 请求头。
  */
 @Tag(name = "顾客 - 扫码点单与呼叫（免登录）")
 @RestController
@@ -35,15 +36,10 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 @RequireFeature(FeatureKeys.SELF_SERVICE)
 public class SvcGuestController {
 
-    public static final String TOKEN_HEADER = "Guest-Token";
+    public static final String TOKEN_HEADER = CustomerRoomTokenApi.HEADER;
 
     @Resource
     private SvcGuestFacade svcGuestFacade;
-
-    @Data
-    public static class ScanReq {
-        @NotBlank @Size(max = 256) private String code;
-    }
 
     @Data
     public static class LineReq {
@@ -63,13 +59,6 @@ public class SvcGuestController {
     public static class CallReq {
         @NotBlank private String callType;
         @Size(max = 200) private String note;
-    }
-
-    @PostMapping("/scan")
-    @PermitAll
-    @Operation(summary = "扫包房二维码：包房已开台时签发会话令牌")
-    public CommonResult<SvcGuestService.ScanResult> scan(@Valid @RequestBody ScanReq req) {
-        return success(svcGuestFacade.scan(req.getCode()));
     }
 
     @GetMapping("/menu")

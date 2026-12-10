@@ -45,27 +45,9 @@ public class MiniAppProperties {
         private Map<String, String> templates = new LinkedHashMap<>(Map.of(
                 "CLOCK_EXTENSION_PENDING", "mock-tpl-clock-ext",
                 "BILL_DUE", "mock-tpl-bill-due",
-                "RESERVATION_REMIND", "mock-tpl-reservation"));
-        private Pay pay = new Pay();
+                "RESERVATION_REMIND", "mock-tpl-reservation",
+                "MARKETING_NOTICE", "mock-tpl-marketing"));
     }
 
-    @Data
-    public static class Pay {
-        /** MOCK 模拟（默认）/ WXPAY_V3 微信支付 v3 JSAPI */
-        private String mode = "MOCK";
-        /** 商户号 */
-        private String mchId = "";
-        /** 商户 API 证书序列号 */
-        private String mchSerialNo = "";
-        /** 商户 API 私钥 PEM 文件路径（文件由密钥管理挂载，不进仓库） */
-        private String privateKeyPath = "";
-        /** APIv3 密钥：只能来自环境变量 MOOZU_WXPAY_API_V3_KEY 或密钥管理 */
-        private String apiV3Key = "";
-        /** 微信支付公钥 ID 与公钥 PEM 文件路径（验回调签名，"微信支付公钥"模式） */
-        private String platformPublicKeyId = "";
-        private String platformPublicKeyPath = "";
-        /** 支付结果回调地址前缀（公网 https），实际地址 = 前缀 + /app-api/wx-pay/notify/{租户编号} */
-        private String notifyBaseUrl = "";
-    }
 
 }

@@ -1,202 +1,175 @@
 package cn.iocoder.yudao.module.app.service;
 
 import cn.hutool.core.util.StrUtil;
-import cn.iocoder.yudao.framework.common.exception.ServiceException;
-import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
-import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
-import cn.iocoder.yudao.module.app.dal.dataobject.MiniPayOrderDO;
-import cn.iocoder.yudao.module.app.dal.mysql.MiniPayOrderMapper;
-import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
-import cn.iocoder.yudao.module.app.framework.MiniCodes;
 import cn.iocoder.yudao.module.app.service.MiniTokenService.RoomPrincipal;
-import cn.iocoder.yudao.module.app.wechat.MiniPayGateway;
+import cn.iocoder.yudao.module.app.wechat.WxMiniClient;
+import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.MerchantCredential;
+import cn.iocoder.yudao.module.pay.channel.mock.MockPayPlatform;
+import cn.iocoder.yudao.module.pay.dal.dataobject.MoozuPayOrderDO;
+import cn.iocoder.yudao.module.pay.framework.MoozuPayMethods;
+import cn.iocoder.yudao.module.pay.service.MoozuPayMerchantService;
+import cn.iocoder.yudao.module.pay.service.MoozuPayOrderService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
-import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
-import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import jakarta.annotation.Resource;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.*;
 
 /**
- * 小程序内付账单：
+ * 小程序内付账单（Q3 起走收银模块的统一支付通道 MoozuPay，支付方式 JSAPI）：
  * <ol>
- *     <li>店员先"开始结账"（规则引擎生成房费、确定应收），账单 SETTLING 后顾客才能付；金额 = 应收 − 已付（后端算，不收前端金额）</li>
- *     <li>下单：建支付单（幂等键）→ 支付通道 prepay → 返回 uni.requestPayment 参数</li>
- *     <li>回调：验签解密 → 支付单 CREATED → PAID（条件更新，重复回调只处理一次）→ BillService.pay(方法 WXPAY，幂等键 wxpay:&lt;商户单号&gt;)；
- *     写收款失败（如店员同时收了现金导致超付）记 apply_error，留待人工退款（进防飞单核对）</li>
+ *     <li>店员先"开始结账"，账单 SETTLING 后顾客才能付；金额 = 应收 − 已付 − 支付中（后端算，不收前端金额）</li>
+ *     <li>下单：{@link MoozuPayOrderService#createJsapi}（幂等键 c&lt;令牌&gt;:&lt;前端键&gt;）→ 返回 wx.requestPayment 参数</li>
+ *     <li>回调 / 查询补单 / 入账 / 账单已不能入账时原路自动退款 / 退款 / 交班汇总 / 对账，全部由收银模块处理，
+ *     与收银台主扫、被扫同一张支付单表</li>
  * </ol>
- * 支付通道是 {@link MiniPayGateway}（模拟 / 微信支付 v3），合并时主线接到 M 的统一支付通道。
  */
 @Service
 @Slf4j
 public class MiniPayService {
 
-    public static final String BILL_PAY_METHOD = BillService.PAY_WXPAY;
+    /** 小程序付款用微信通道 */
+    public static final String CHANNEL = MoozuPayMethods.WECHAT;
 
     @Resource
-    private MiniPayOrderMapper miniPayOrderMapper;
+    private MoozuPayOrderService moozuPayOrderService;
     @Resource
-    private MiniPayGateway miniPayGateway;
+    private MoozuPayMerchantService moozuPayMerchantService;
+    @Resource
+    private ObjectProvider<MockPayPlatform> appMockPayPlatformProvider;
     @Resource
     private BillService billService;
     @Resource
-    private MiniAppProperties miniAppProperties;
-    @Resource
-    private MiniTokenService miniTokenService;
+    private WxMiniClient miniWxClient;
 
     @Data
     public static class PrepayResult {
-        private String outTradeNo;
+        private String orderNo;
         private long amount;
         private String currency;
-        private MiniPayGateway.PayParams params;
+        private String status;
+        /** wx.requestPayment 参数（timeStamp / nonceStr / package / signType / paySign；模拟通道带 mock=true） */
+        private Map<String, String> params;
     }
 
     @Data
     public static class OrderView {
-        private String outTradeNo;
+        private String orderNo;
         private long amount;
         private String currency;
+        /** PAYING / SUCCESS / CLOSED / FAILED */
         private String status;
+        /** NONE / PENDING / APPLIED / REJECTED */
+        private String applyStatus;
         private boolean applied;
-        private String applyError;
+        /** 账单已不能入账、已原路退款时的退款单号 */
+        private String autoRefundNo;
+    }
+
+    /** 当前支付通道：MOCK（收银模块模拟通道）/ WXPAY */
+    public String gatewayCode() {
+        return appMockPayPlatformProvider.getIfAvailable() != null ? "MOCK" : "WXPAY";
     }
 
     public PrepayResult prepay(RoomPrincipal p, String idempotencyKey) {
-        if (StrUtil.isBlank(p.openId()) && !"MOCK".equals(miniPayGateway.code())) {
+        if (StrUtil.isBlank(p.openId()) && !"MOCK".equals(gatewayCode())) {
             throw exception(PAY_NEED_OPENID);
         }
         String key = "c" + p.tokenId() + ":" + idempotencyKey;
         return p.inStore(() -> {
-            MiniPayOrderDO existing = miniPayOrderMapper.selectByIdempotencyKey(key);
-            if (existing != null) {
-                return result(existing, gatewayParams(existing));
-            }
             BillDO bill = billService.getBillBySession(p.sessionId());
             if (bill == null || !"SETTLING".equals(bill.getStatus())) {
                 throw exception(PAY_BILL_NOT_SETTLING);
             }
-            long due = (bill.getAmountDue() == null ? 0 : bill.getAmountDue()) - (bill.getPaidAmount() == null ? 0 : bill.getPaidAmount());
-            if (due <= 0) {
-                throw exception(PAY_NOTHING_DUE);
-            }
-            MiniPayOrderDO o = new MiniPayOrderDO();
-            o.setId(IdWorker.getId());
-            o.setOutTradeNo(MiniCodes.outTradeNo(p.storeId(), o.getId()));
-            o.setSessionId(p.sessionId());
-            o.setBillId(bill.getId());
-            o.setRoomTokenId(p.tokenId());
-            o.setMemberId(p.memberId());
-            o.setOpenId(p.openId());
-            o.setAmount(due);
-            o.setCurrency(bill.getCurrency());
-            o.setGateway(miniPayGateway.code());
-            o.setStatus(MiniPayOrderDO.CREATED);
-            o.setIdempotencyKey(key);
-            try {
-                miniPayOrderMapper.insert(o);
-            } catch (DuplicateKeyException e) {
-                MiniPayOrderDO winner = miniPayOrderMapper.selectByIdempotencyKey(key);
-                if (winner == null) {
-                    throw exception(PAY_IDEMPOTENCY_CONFLICT);
+            List<MoozuPayOrderDO> orders = moozuPayOrderService.listByBill(bill.getId());
+            MoozuPayOrderDO same = orders.stream().filter(o -> key.equals(o.getIdempotencyKey())).findFirst().orElse(null);
+            long due;
+            if (same != null) {
+                due = same.getAmount(); // 同一幂等键重放：返回同一张单
+            } else {
+                long paying = orders.stream().filter(o -> "PAYING".equals(o.getStatus()))
+                        .mapToLong(MoozuPayOrderDO::getAmount).sum();
+                due = nz(bill.getAmountDue()) - nz(bill.getPaidAmount()) - paying;
+                if (due <= 0) {
+                    throw exception(PAY_NOTHING_DUE);
                 }
-                return result(winner, gatewayParams(winner));
             }
-            MiniPayGateway.PayParams params = gatewayParams(o);
-            miniPayOrderMapper.setPrepayId(o.getId(), params.prepayId());
-            return result(o, params);
+            MoozuPayOrderService.JsapiOrder jo = moozuPayOrderService.createJsapi(bill.getId(), CHANNEL, due,
+                    miniWxClient.appId(), StrUtil.blankToDefault(p.openId(), "mock-openid"), key);
+            if (!bill.getId().equals(jo.order().getBillId())) {
+                throw exception(PAY_IDEMPOTENCY_CONFLICT);
+            }
+            PrepayResult r = new PrepayResult();
+            r.setOrderNo(jo.order().getOrderNo());
+            r.setAmount(jo.order().getAmount());
+            r.setCurrency(jo.order().getCurrency());
+            r.setStatus(jo.order().getStatus());
+            r.setParams(jo.payParams());
+            return r;
         });
     }
 
-    private MiniPayGateway.PayParams gatewayParams(MiniPayOrderDO o) {
-        String notify = StrUtil.blankToDefault(miniAppProperties.getWechat().getPay().getNotifyBaseUrl(), "")
-                + "/app-api/wx-pay/notify/" + TenantContextHolder.getRequiredTenantId();
-        return miniPayGateway.prepay(new MiniPayGateway.PrepayRequest(o.getOutTradeNo(), o.getAmount(), o.getCurrency(),
-                "包房消费", o.getOpenId(), notify));
+    public OrderView get(RoomPrincipal p, String orderNo) {
+        return p.inStore(() -> view(requireOwn(p, orderNo)));
     }
 
-    private static PrepayResult result(MiniPayOrderDO o, MiniPayGateway.PayParams params) {
-        PrepayResult r = new PrepayResult();
-        r.setOutTradeNo(o.getOutTradeNo());
-        r.setAmount(o.getAmount());
-        r.setCurrency(o.getCurrency());
-        r.setParams(params);
-        return r;
-    }
-
-    public OrderView get(RoomPrincipal p, String outTradeNo) {
-        return p.inStore(() -> {
-            MiniPayOrderDO o = miniPayOrderMapper.selectByOutTradeNo(outTradeNo);
-            if (o == null || !o.getSessionId().equals(p.sessionId())) {
-                throw exception(PAY_ORDER_NOT_EXISTS);
-            }
-            return view(o);
-        });
+    /** 支付单须属于本会话的账单 */
+    private MoozuPayOrderDO requireOwn(RoomPrincipal p, String orderNo) {
+        BillDO bill = billService.getBillBySession(p.sessionId());
+        MoozuPayOrderDO o;
+        try {
+            o = moozuPayOrderService.requireOrder(orderNo);
+        } catch (RuntimeException e) {
+            throw exception(PAY_ORDER_NOT_EXISTS);
+        }
+        if (bill == null || !bill.getId().equals(o.getBillId())) {
+            throw exception(PAY_ORDER_NOT_EXISTS);
+        }
+        return o;
     }
 
     /**
-     * 支付结果回调（租户由回调地址给出，调用方已切到该租户）：验签解密 → 按商户单号里的门店切门店上下文 → 处理。
-     * 返回处理后的支付单；重复回调幂等。
+     * 调试：模拟顾客付款成功（仅模拟通道）：模拟平台标记已付 → 生成签名回调 → 与真实回调同一入口处理。
      */
-    public OrderView handleNotify(Map<String, String> headers, String body) {
-        MiniPayGateway.PayNotify n = miniPayGateway.parseNotify(headers, body);
-        return applyNotify(n);
-    }
-
-    OrderView applyNotify(MiniPayGateway.PayNotify n) {
-        Long storeId = MiniCodes.outTradeNoStore(n.outTradeNo());
-        if (storeId == null) {
-            throw exception(PAY_ORDER_NOT_EXISTS);
+    public OrderView mockPaySuccess(RoomPrincipal p, String orderNo) {
+        MockPayPlatform platform = appMockPayPlatformProvider.getIfAvailable();
+        if (platform == null) {
+            throw exception(PAY_NOTIFY_INVALID, "支付通道不是模拟通道");
         }
-        return StoreUtils.execute(storeId, () -> {
-            MiniPayOrderDO o = miniPayOrderMapper.selectByOutTradeNo(n.outTradeNo());
-            if (o == null) {
-                throw exception(PAY_ORDER_NOT_EXISTS);
+        return p.inStore(() -> {
+            MoozuPayOrderDO o = requireOwn(p, orderNo);
+            MerchantCredential m = moozuPayMerchantService.resolveBySubMch(o.getChannel(), o.getStoreId(), o.getSubMchId());
+            if (platform.markPaid(o.getChannel(), m.subMchId(), o.getOrderNo())) {
+                String body = platform.notifyBody(o.getChannel(), m.subMchId(), o.getOrderNo());
+                moozuPayOrderService.handleNotify(o.getChannel(),
+                        Map.of(MockPayPlatform.SIGN_HEADER, MockPayPlatform.sign(m.secret(), body)), body);
             }
-            if (!n.success()) {
-                return view(o);
-            }
-            if (n.amount() != o.getAmount()) {
-                throw exception(PAY_AMOUNT_MISMATCH);
-            }
-            if (miniPayOrderMapper.markPaid(o.getId(), n.transactionId(), miniTokenService.nowUtc()) == 1
-                    || (MiniPayOrderDO.PAID.equals(o.getStatus()) && o.getBillPaymentId() == null && o.getApplyError() == null)) {
-                apply(o);
-            }
-            return view(miniPayOrderMapper.selectById(o.getId()));
+            return view(moozuPayOrderService.requireOrder(orderNo));
         });
     }
 
-    /** 写交易收款（幂等键固定，重放安全） */
-    private void apply(MiniPayOrderDO o) {
-        try {
-            BillPaymentDO payment = billService.pay(o.getBillId(), BILL_PAY_METHOD, o.getAmount(), null,
-                    "wxpay:" + o.getOutTradeNo());
-            miniPayOrderMapper.setApplied(o.getId(), payment.getId(), null);
-        } catch (ServiceException e) {
-            log.error("[小程序支付] 已支付但写收款失败，需人工退款 outTradeNo={} bill={} amount={}", o.getOutTradeNo(),
-                    o.getBillId(), o.getAmount(), e);
-            miniPayOrderMapper.setApplied(o.getId(), null, StrUtil.maxLength(e.getMessage(), 250));
-        }
-    }
-
-    private static OrderView view(MiniPayOrderDO o) {
+    private static OrderView view(MoozuPayOrderDO o) {
         OrderView v = new OrderView();
-        v.setOutTradeNo(o.getOutTradeNo());
+        v.setOrderNo(o.getOrderNo());
         v.setAmount(o.getAmount());
         v.setCurrency(o.getCurrency());
         v.setStatus(o.getStatus());
-        v.setApplied(o.getBillPaymentId() != null);
-        v.setApplyError(o.getApplyError());
+        v.setApplyStatus(o.getApplyStatus());
+        v.setApplied("APPLIED".equals(o.getApplyStatus()));
+        v.setAutoRefundNo(o.getAutoRefundNo());
         return v;
+    }
+
+    private static long nz(Long v) {
+        return v == null ? 0 : v;
     }
 
 }

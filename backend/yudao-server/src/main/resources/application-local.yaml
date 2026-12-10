@@ -317,7 +317,7 @@ moozu:
     clock-enabled: true # 仅本地开发：允许平台超管前拨交易时钟做演练；其他环境不得开启
     pay-mock-enabled: true # 仅本地开发：模拟支付 / 团购平台的调试接口（顾客付款、回调重放、平台侧核销），仅平台超管；其他环境不得开启
     mock-payment-enabled: true # 仅本地开发：加载模拟定金支付通道与模拟回调接口（/service/debug/mock-pay/callback）；其他环境不得开启
-    app-pay-enabled: true # 仅本地开发：加载"模拟小程序支付成功回调"调试接口（且支付通道须为 MOCK）；其他环境不得开启
+    app-pay-enabled: true # 仅本地开发：加载"模拟小程序支付成功"调试接口（须收银模块模拟通道 moozu.pay.mock-channels-enabled）；其他环境不得开启
   identity:
     mobile-aes-key: cNHOf/caXuequmadgAEx4m7dGzK53XUTsqswgODdxN8= # 仅本地开发用
     blind-index-key: zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc= # 仅本地开发用
@@ -331,15 +331,6 @@ moozu:
       app-id: ${MOOZU_WX_APP_ID:wx-mock-appid}
       app-secret: ${MOOZU_WX_APP_SECRET:} # 只从环境变量 / 密钥管理注入，不得写明文
       env-version: develop
-      pay:
-        mode: MOCK # MOCK 模拟 / WXPAY_V3 微信支付 v3 JSAPI（商户号、证书等见 HANDOVER 上线清单）
-        mch-id: ${MOOZU_WXPAY_MCH_ID:}
-        mch-serial-no: ${MOOZU_WXPAY_MCH_SERIAL_NO:}
-        private-key-path: ${MOOZU_WXPAY_PRIVATE_KEY_PATH:}
-        api-v3-key: ${MOOZU_WXPAY_API_V3_KEY:}
-        platform-public-key-id: ${MOOZU_WXPAY_PUBLIC_KEY_ID:}
-        platform-public-key-path: ${MOOZU_WXPAY_PUBLIC_KEY_PATH:}
-        notify-base-url: ${MOOZU_WXPAY_NOTIFY_BASE_URL:}
   karaoke:
     device-master-key: ${MOOZU_KARAOKE_DEVICE_KEY:dev-only-karaoke-device-key} # 仅本地开发用：播放盒密钥派生主密钥（生产由密钥管理注入）
   platform:
@@ -357,5 +348,4 @@ moozu:
     mock-channels-enabled: true # 仅本地开发：模拟微信 / 支付宝 / 美团 / 抖音（真实通道接入前唯一实现）
     notify-base-url: http://127.0.0.1:48080 # 通道回调地址前缀
   service:
-    qr-secret: ${MOOZU_SERVICE_QR_SECRET:dev-only-service-qr-secret} # 仅本地开发用：包房二维码 HMAC 密钥（为空则二维码不可用；轮换密钥 = 所有包房码作废）
     mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:dev-only-mock-pay-secret} # 仅本地开发用：模拟支付回调签名密钥

@@ -16,6 +16,7 @@ public interface MiniAppErrorCodes {
     ErrorCode TOKEN_TENANT_MISMATCH = new ErrorCode(1_114_000_005, "令牌与品牌不匹配");
     ErrorCode ROOM_NOT_OPEN = new ErrorCode(1_114_000_006, "包房尚未开台，请联系服务员");
     ErrorCode NOT_MY_SESSION = new ErrorCode(1_114_000_007, "只能操作本包房当前消费");
+    ErrorCode SESSION_MEMBER_TAKEN = new ErrorCode(1_114_000_008, "本包房已绑定其他会员，请联系服务员");
 
     // ========== 小程序码短码 1-114-001-xxx ==========
     ErrorCode SCENE_INVALID = new ErrorCode(1_114_001_000, "二维码无效");

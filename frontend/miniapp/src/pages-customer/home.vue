@@ -24,7 +24,7 @@
         <text class="tile-icon">🎤</text>
         <text class="tile-text">{{ t('home.karaoke') }}</text>
       </view>
-      <view class="tile" @click="go('service')">
+      <view class="tile" data-testid="tile-service" @click="go('service')">
         <text class="tile-icon">🍺</text>
         <text class="tile-text">{{ t('home.service') }}</text>
       </view>
@@ -84,8 +84,12 @@ function go(page: string) {
 }
 
 async function callWaiter() {
-  await callService('WAITER')
-  uni.showToast({ title: t('service.called'), icon: 'success' })
+  try {
+    await callService('WAITER')
+    uni.showToast({ title: t('service.called'), icon: 'success' })
+  } catch (e) {
+    error.value = errorText(e)
+  }
 }
 
 /** 订阅"加钟待确认""账单待付"（一次性订阅：每同意一次可收一条） */

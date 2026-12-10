@@ -42,6 +42,8 @@ public class MoozuPayOrderService {
 
     public static final String MODE_NATIVE = "NATIVE";
     public static final String MODE_MICROPAY = "MICROPAY";
+    /** 小程序 / 公众号内付款（顾客侧 app-api 调用，Q3） */
+    public static final String MODE_JSAPI = "JSAPI";
 
     @Resource
     private MoozuPayOrderMapper moozuPayOrderMapper;
@@ -76,9 +78,6 @@ public class MoozuPayOrderService {
         if (existing != null) {
             return existing;
         }
-        if (!MoozuPayMethods.PAY_CHANNELS.contains(channel)) {
-            throw exception(MERCHANT_CHANNEL_INVALID, channel);
-        }
         if (!MODE_NATIVE.equals(payMode) && !MODE_MICROPAY.equals(payMode)) {
             throw exception(PAY_MODE_INVALID, payMode);
         }
@@ -86,6 +85,43 @@ public class MoozuPayOrderService {
             throw exception(PAY_AUTH_CODE_REQUIRED);
         }
         MoozuPayChannelClient client = moozuPayChannelRegistry.payClient(channel);
+        NewOrder created = insertOrder(billId, channel, payMode, amount, idempotencyKey);
+        if (!created.fresh()) {
+            return created.order();
+        }
+        MoozuPayOrderDO order = created.order();
+        MerchantCredential merchant = created.merchant();
+        CreateResult result;
+        try {
+            result = client.create(merchant, new CreateRequest(order.getOrderNo(), payMode, amount, order.getCurrency(),
+                    "账单 " + billId, authCode, notifyUrl(channel), order.getBusinessDate()));
+        } catch (RuntimeException e) {
+            // 通道超时 / 异常：不能当失败（可能已扣款），保持支付中，由查询补单
+            log.warn("[pay] 下单通道异常，保持支付中待查询 order={}", order.getOrderNo(), e);
+            return moozuPayOrderMapper.selectById(order.getId());
+        }
+        if ("SUCCESS".equals(result.status())) {
+            onPaid(order, result.channelTradeNo());
+        } else if ("FAILED".equals(result.status())) {
+            moozuPayOrderMapper.markFailed(order.getId(), StrUtil.maxLength(result.failReason(), 200));
+        } else if (result.codeUrl() != null) {
+            MoozuPayOrderDO patch = new MoozuPayOrderDO();
+            patch.setId(order.getId());
+            patch.setCodeUrl(result.codeUrl());
+            patch.setChannelTradeNo(result.channelTradeNo());
+            moozuPayOrderMapper.updateById(patch);
+        }
+        return moozuPayOrderMapper.selectById(order.getId());
+    }
+
+    private record NewOrder(MoozuPayOrderDO order, MerchantCredential merchant, boolean fresh) {
+    }
+
+    /** 校验（账单结账中、金额不超过待付 − 支付中）并插入支付中的支付单；幂等键并发撞上时返回先到的那张（fresh = false） */
+    private NewOrder insertOrder(Long billId, String channel, String payMode, long amount, String idempotencyKey) {
+        if (!MoozuPayMethods.PAY_CHANNELS.contains(channel)) {
+            throw exception(MERCHANT_CHANNEL_INVALID, channel);
+        }
         BillDO bill = requireSettling(billId);
         long remaining = bill.getAmountDue() - bill.getPaidAmount();
         long paying = moozuPayOrderMapper.selectListByBillId(billId).stream()
@@ -114,31 +150,60 @@ public class MoozuPayOrderService {
         } catch (DuplicateKeyException e) {
             MoozuPayOrderDO winner = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return new NewOrder(winner, merchant, false);
             }
             throw e;
         }
-        CreateResult result;
-        try {
-            result = client.create(merchant, new CreateRequest(order.getOrderNo(), payMode, amount, order.getCurrency(),
-                    "账单 " + billId, authCode, notifyUrl(channel), order.getBusinessDate()));
-        } catch (RuntimeException e) {
-            // 通道超时 / 异常：不能当失败（可能已扣款），保持支付中，由查询补单
-            log.warn("[pay] 下单通道异常，保持支付中待查询 order={}", order.getOrderNo(), e);
-            return moozuPayOrderMapper.selectById(order.getId());
+        return new NewOrder(order, merchant, true);
+    }
+
+    /** JSAPI 下单结果：payParams 为 wx.requestPayment 参数（订单已不是支付中时为空） */
+    public record JsapiOrder(MoozuPayOrderDO order, Map<String, String> payParams) {
+    }
+
+    /**
+     * 小程序内付款（顾客侧 app-api 调用，已在账单所属门店上下文）：与主扫同一张支付单表、同一套回调 / 查询 / 入账 /
+     * 无法入账自动退款 / 退款 / 交班 / 对账。同一幂等键重复调用返回同一张单（仍在支付中则重新取调起参数，通道侧按单号幂等）。
+     */
+    public JsapiOrder createJsapi(Long billId, String channel, long amount, String payerAppId, String payerOpenId,
+                                  String idempotencyKey) {
+        MoozuPayChannelClient client = moozuPayChannelRegistry.payClient(channel);
+        MoozuPayOrderDO order = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
+        MerchantCredential merchant;
+        if (order == null) {
+            NewOrder created = insertOrder(billId, channel, MODE_JSAPI, amount, idempotencyKey);
+            order = created.order();
+            merchant = created.merchant();
+        } else {
+            merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(), order.getStoreId(), order.getSubMchId());
         }
-        if ("SUCCESS".equals(result.status())) {
-            onPaid(order, result.channelTradeNo());
-        } else if ("FAILED".equals(result.status())) {
+        if (!MODE_JSAPI.equals(order.getPayMode()) || !"PAYING".equals(order.getStatus())) {
+            return new JsapiOrder(order, null);
+        }
+        JsapiResult result;
+        try {
+            result = client.createJsapi(merchant, new CreateRequest(order.getOrderNo(), MODE_JSAPI, order.getAmount(),
+                    order.getCurrency(), "账单 " + order.getBillId(), null, notifyUrl(order.getChannel()),
+                    order.getBusinessDate()), payerAppId, payerOpenId);
+        } catch (ServiceException e) {
+            if (PAY_MODE_INVALID.getCode().equals(e.getCode())) {
+                moozuPayOrderMapper.markFailed(order.getId(), "通道不支持 JSAPI");
+                throw e;
+            }
+            log.warn("[pay] JSAPI 下单通道异常，保持支付中待查询 order={}", order.getOrderNo(), e);
+            return new JsapiOrder(moozuPayOrderMapper.selectById(order.getId()), null);
+        }
+        if ("FAILED".equals(result.status())) {
             moozuPayOrderMapper.markFailed(order.getId(), StrUtil.maxLength(result.failReason(), 200));
-        } else if (result.codeUrl() != null) {
+            return new JsapiOrder(moozuPayOrderMapper.selectById(order.getId()), null);
+        }
+        if (result.channelTradeNo() != null && order.getChannelTradeNo() == null) {
             MoozuPayOrderDO patch = new MoozuPayOrderDO();
             patch.setId(order.getId());
-            patch.setCodeUrl(result.codeUrl());
             patch.setChannelTradeNo(result.channelTradeNo());
             moozuPayOrderMapper.updateById(patch);
         }
-        return moozuPayOrderMapper.selectById(order.getId());
+        return new JsapiOrder(moozuPayOrderMapper.selectById(order.getId()), result.payParams());
     }
 
     private String notifyUrl(String channel) {
