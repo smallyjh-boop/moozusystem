@@ -42,15 +42,16 @@ jobs:
       #   IsolationContextFailClosedTest：缺租户 / 门店上下文即报错（非 Web 线程、定时任务、MQ 消费）
       #   StoreIsolationArchTest：ArchUnit 架构规则
       #   CrossTenantStoreIsolationTest / ClockCrossTenantIsolationTest / SvcCrossTenantIsolationTest：H2 跨租户、跨门店交叉测试（门店 / 钟房 / 包房服务模块）
+      #   MemberBenefitCrossTenantTest / MarketingCrossTenantTest：次卡、积分、导入、优惠券、触达的跨品牌隔离与并发扣减（H2）
       # 新增 moozu-module-* 时，把它加进下面两条命令的 -pl 列表（ArchUnit 只扫描已编译的 moozu 模块）
       - name: 隔离规范测试
         run: >
-          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-audit,moozu-module-pay,moozu-module-service -am test
-          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest,AuditCrossTenantIsolationTest,PayCrossStoreIsolationTest,SvcCrossTenantIsolationTest'
+          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-audit,moozu-module-pay,moozu-module-service,moozu-module-marketing -am test
+          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest,AuditCrossTenantIsolationTest,PayCrossStoreIsolationTest,SvcCrossTenantIsolationTest,moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-marketing'
           -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 门店模块及其依赖的全部测试
-        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-audit,moozu-module-pay,moozu-module-service -am test
+        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-audit,moozu-module-pay,moozu-module-service,moozu-module-marketing -am test
 
       - name: 上传测试报告
         if: failure()
@@ -120,6 +121,7 @@ jobs:
           python3 -I scripts/e2e/clock_e2e.py
           python3 -I scripts/e2e/pay_e2e.py
           python3 -I scripts/e2e/service_e2e.py
+          python3 -I scripts/e2e/marketing_e2e.py
 
       - name: 行级安全测试（越权读写被拒、连接池复用不泄漏）
         working-directory: backend

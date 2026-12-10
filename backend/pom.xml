@@ -29,6 +29,7 @@
         <module>moozu-module-audit</module>
         <module>moozu-module-pay</module>
         <module>moozu-module-service</module>
+        <module>moozu-module-marketing</module>
     </modules>
 
     <name>${project.artifactId}</name>

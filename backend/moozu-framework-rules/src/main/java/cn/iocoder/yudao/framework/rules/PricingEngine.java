@@ -307,6 +307,54 @@ public final class PricingEngine {
         return out;
     }
 
+    // ---------------------------------------------------------------- 积分（仅 Java）
+
+    /**
+     * 会员积分：按结账时刻选规则版本；等级系数取 levelTable（未列出的等级系数 10000），表达式 points 结果必须 >= 0。
+     * 输入：ruleId、paidAt、currency、amount、svAmount、memberLevel、birthdayMonth；可选 ruleVersion。
+     */
+    public Map<String, Object> points(JsonNode in) {
+        Instant at = instant(text(in, "paidAt"));
+        long amount = in.path("amount").asLong();
+        long sv = in.path("svAmount").asLong(0);
+        if (amount < 0 || sv < 0 || sv > amount) {
+            throw new RuleException("INVALID_INPUT", "bad amount");
+        }
+        String level = in.path("memberLevel").asText("");
+        RuleBook.RuleSet rs = book.select(text(in, "ruleId"), "POINTS", pinned(in), at);
+        if (!rs.currency.equals(text(in, "currency"))) {
+            throw new RuleException("CURRENCY_MISMATCH", rs.currency + " vs " + text(in, "currency"));
+        }
+        long coefficient = rs.levelTable.stream().filter(r -> r.level().equals(level)).findFirst()
+                .map(RuleBook.LevelRow::coefficientBps).orElse(10000L);
+        CelSandbox.Compiled expr = rs.expression("points", CelSandbox.POINTS_VARS);
+        if (expr == null) {
+            throw new RuleException("COMPILE_ERROR", "missing points expression");
+        }
+        Map<String, Object> act = new HashMap<>();
+        act.put("amount", amount);
+        act.put("svAmount", sv);
+        act.put("cashAmount", amount - sv);
+        act.put("isMember", true);
+        act.put("memberLevel", level);
+        act.put("coefficientBps", coefficient);
+        act.put("birthdayMonth", in.path("birthdayMonth").asBoolean(false));
+        long p = expr.evalInt(act);
+        if (p < 0) {
+            throw new RuleException("INVALID_RESULT", "points < 0");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ruleId", rs.ruleId);
+        out.put("ruleVersion", rs.version);
+        out.put("currency", rs.currency);
+        out.put("memberLevel", level);
+        out.put("coefficientBps", coefficient);
+        out.put("amount", amount);
+        out.put("svAmount", sv);
+        out.put("points", p);
+        return out;
+    }
+
     // ---------------------------------------------------------------- 工具
 
     private static Long pinned(JsonNode in) {
