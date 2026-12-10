@@ -79,6 +79,9 @@ public class BillService {
     private org.springframework.beans.factory.ObjectProvider<SessionCloseGuard> closeGuards;
     @Resource
     private BrandMemberTradeApi memberApi;
+    /** 扩展点：敏感操作（折扣、赠送、冲销等）经理授权，由防飞单模块实现 */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard> tradeSensitiveOperationGuards;
 
     // ==================== 明细 ====================
 
@@ -101,6 +104,9 @@ public class BillService {
                 if (billMapper.nextItemSeqIfOpen(bill.getId()) != 1) {
                     throw exception(BILL_NOT_OPEN);
                 }
+                guardItemChange(new cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard.ItemChange(
+                        false, sessionId, bill.getId(), itemType, name, quantity, unitPrice,
+                        Math.multiplyExact(unitPrice, (long) quantity), null));
                 return insertItem(bill.getId(), itemType, name, quantity, unitPrice, null, idempotencyKey);
             });
         } catch (DuplicateKeyException e) {
@@ -125,6 +131,12 @@ public class BillService {
             return transactionTemplate.execute(status -> {
                 if (billMapper.nextItemSeqIfOpen(item.getBillId()) != 1) {
                     throw exception(BILL_NOT_OPEN);
+                }
+                if (itemMapper.selectByReversesItemId(item.getId()) == null) {
+                    guardItemChange(new cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard.ItemChange(
+                            true, billMapper.selectById(item.getBillId()).getSessionId(), item.getBillId(),
+                            item.getItemType(), item.getName(), item.getQuantity(), item.getUnitPrice(), item.getAmount(),
+                            item.getId()));
                 }
                 return insertItem(item.getBillId(), TYPE_VOID, "冲销：" + item.getName(), -item.getQuantity(),
                         item.getUnitPrice(), item.getId(), idempotencyKey);
@@ -435,6 +447,13 @@ public class BillService {
     }
 
     /** 调用方必须已对账单头做过占号更新（nextItemSeq / nextItemSeqIfOpen） */
+    /** 敏感操作守卫（已持有账单行锁；不是敏感操作或已授权则返回，否则抛异常回滚） */
+    private void guardItemChange(cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard.ItemChange change) {
+        if (tradeSensitiveOperationGuards != null) {
+            tradeSensitiveOperationGuards.orderedStream().forEach(g -> g.beforeItemChange(change));
+        }
+    }
+
     private BillItemDO insertItem(Long billId, String type, String name, int quantity, long unitPrice,
                                   Long reversesItemId, String idempotencyKey) {
         BillDO bill = billMapper.selectById(billId);

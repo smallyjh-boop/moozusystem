@@ -43,6 +43,9 @@
 - [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
   - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；Android App 外壳；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
 
+- [x] O：防飞单 + 报表 + AI 日报｜`backend/moozu-module-audit`、Flyway `postgresql/V3.5.0`（6 张门店级表 + 菜单 901300–901331）、交易扩展点 `SensitiveOperationGuard`（加单 / 冲销 / 误开台取消接入，钟房退钟接入）｜验收：`backend/scripts/e2e/audit_report_e2e.py` 59 项（48087 / moozu_o / Redis 11，`start_audit_server.sh`）+ 单元 / H2 交叉隔离 / 授权码一次性并发测试
+  - 剩余：改价（PRICE_CHANGE）等点单 / 商品目录（L / M）接入时调 `SensitiveOperationGuard.authorizeOverride`；网关离线时的授权码本地校验（离线放行现记 UNVERIFIED 进日报）；AI 日报接真实大模型（`LlmAiReportGenerator.LlmClient`）与 N 的统一触达通道；日终任务多实例部署改分布式锁 / 芋道定时任务；报表前端页面；跨营业日未结会话的核对；营业中的会话不做通电核对
+
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

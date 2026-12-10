@@ -15,6 +15,7 @@ import cn.iocoder.yudao.module.trade.event.RoomSessionEventPublisher;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
@@ -71,6 +72,9 @@ public class SessionCancelService {
     private TradeClock clock;
     @Resource
     private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard> closeGuards;
+    /** 扩展点：经理授权（授权码 / 远程审批），由防飞单模块实现；没有实现时只认 canOverride */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<SensitiveOperationGuard> tradeSensitiveOperationGuards;
 
     /** 是否需要授权：超过宽限期，或账单有未冲销的明细 */
     public static boolean needsOverride(Duration openFor, int graceMinutes, boolean hasItems) {
@@ -122,14 +126,23 @@ public class SessionCancelService {
                             cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard.Action.CANCEL));
                 }
                 // 2. 判断是否需要授权
-                boolean hasItems = hasEffectiveItems(itemMapper.selectListByBillIds(List.of(bill.getId())));
+                List<BillItemDO> items = itemMapper.selectListByBillIds(List.of(bill.getId()));
+                boolean hasItems = hasEffectiveItems(items);
                 Duration openFor = Duration.between(session.getOpenedAtUtc().toInstant(ZoneOffset.UTC), now);
                 if (openFor.isNegative()) {
                     openFor = Duration.ZERO;
                 }
                 boolean override = needsOverride(openFor, graceMinutes, hasItems);
-                if (override && !canOverride) {
-                    throw exception(SESSION_CANCEL_NEED_AUTH, graceMinutes);
+                Long authorizer = null;
+                if (override) {
+                    // 操作人有越权权限 → 本人授权；否则用请求携带的经理授权码 / 远程审批（扩展点，写授权审计）
+                    long amount = items.stream().mapToLong(i -> i.getAmount() == null ? 0 : i.getAmount()).sum();
+                    authorizer = authorizeOverride(new SensitiveOperationGuard.OverrideRequest(
+                            SensitiveOperationGuard.OpType.SESSION_CANCEL, sessionId, bill.getId(), "SESSION", sessionId,
+                            Math.max(0, amount), operatorUserId, canOverride, reason));
+                    if (authorizer == null) {
+                        throw exception(SESSION_CANCEL_NEED_AUTH, graceMinutes);
+                    }
                 }
                 if (override && StrUtil.isBlank(reason)) {
                     throw exception(SESSION_CANCEL_REASON_REQUIRED);
@@ -155,7 +168,7 @@ public class SessionCancelService {
                 audit.setHadItems(hasItems);
                 audit.setOverridden(override);
                 audit.setOperatorUserId(operatorUserId);
-                audit.setAuthorizerUserId(override ? operatorUserId : null);
+                audit.setAuthorizerUserId(override ? authorizer : null);
                 audit.setReason(StrUtil.isBlank(reason) ? null : reason.trim());
                 audit.setIdempotencyKey(idempotencyKey);
                 audit.setOrigin(TradeOrigin.get());
@@ -169,6 +182,14 @@ public class SessionCancelService {
             }
             throw exception(SESSION_NOT_OPEN);
         }
+    }
+
+    private Long authorizeOverride(SensitiveOperationGuard.OverrideRequest request) {
+        SensitiveOperationGuard guard = tradeSensitiveOperationGuards != null ? tradeSensitiveOperationGuards.getIfAvailable() : null;
+        if (guard == null) {
+            return request.operatorHasPermission() ? request.operatorUserId() : null;
+        }
+        return guard.authorizeOverride(request);
     }
 
     /** 按营业日查询取消记录（给日报 / 防飞单分析用） */

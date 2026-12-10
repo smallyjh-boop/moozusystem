@@ -68,6 +68,17 @@
     - 端到端 `backend/scripts/e2e/device_e2e.py` 72 项通过（`start_device_server.sh`：48089、库 moozu_r、Redis 13、离线阈值 6 秒）
     - `gateway/`（Go，正式版，`gateway-poc/` 保留）：config / clock / cloud / store / cmdlog / lease / pos / relay / printer / devicechan / app；本地权威规则（开台本地合闸、结清本地分闸、有未重放离线命令时不执行云端通电期望）、上报断网缓冲（带离线时间补报）、事件按 msgId 幂等、ESC/POS 模拟打印、systemd 单元、交叉编译 Makefile；`go test ./...` 通过
     - `playerbox/`（Kotlin/JVM，Maven）：队列状态机（与点歌层 QueueReducer 一致）、按指令 ID 幂等 / seq 顺序 / 缺口等待、resync、本地操作、快照 + 单调回报序号、断网缓冲与重连补齐、打分缓冲；HTTP 客户端按 J 工作树里的 `/karaoke/device-api/pull|report|score` 实现；模拟器 `--fake`；`docs/device-protocol.md` 定义两套协议与合并对齐点
+  - 子任务 O（2026-12-10）：防飞单 + 报表 + AI 日报（`moozu-module-audit`，Flyway `postgresql/V3.5.0__moozu_audit_report.sql`，菜单 901300–901331，错误码 1_113）
+    - 经理授权：交易新增扩展点 `trade/service/guard/SensitiveOperationGuard`（交易不依赖 audit）。`BillService.addItem / voidItem` 在持有账单行锁后调用 `beforeItemChange`（负数调整超 `audit.auth.discountFreeLimit` → DISCOUNT，抵掉整单 → FREE_BILL，零价商品 / 服务 → GIFT（`audit.auth.giftRequiresAuth`），冲销超 `audit.auth.voidFreeLimit` → VOID_ITEM；阈值默认 50 元）；`SessionCancelService.cancel`（误开台超时 / 有明细）和钟房 `ClockOrderService.cancel`（超时退钟）在需要越权时调用 `authorizeOverride`：操作人有原越权权限 → 本人授权；否则用请求头 `X-Moozu-Auth-Code`（授权码）/ `X-Moozu-Auth-Grant`（远程审批单号）；都没有 → 原错误码（保持原报错顺序，`hasCredential()`）。有 `audit:auth:grant` 的人自己做敏感明细操作 = 本人授权
+    - 授权码 `moozu_audit_auth_grant`：8 位数字，库里只存 HMAC-SHA256(`moozu.audit.code-pepper`, 租户:门店:码) 摘要，明文只在生成时返回；绑定操作类型集合、金额上限、可选单据；默认 5 分钟（`audit.auth.codeTtlMinutes`）；使用 = 业务事务内条件更新 ACTIVE→USED（业务回滚则不消耗，并发只成功一个）；错码按用户计数（Redis，10 分钟 5 次锁定）。远程审批：店员 `/audit/auth/remote/request` → 经理 `/remote/pending`、`/remote/decide`（不能审自己的）→ 申请人本人带审批单号重试，只能用一次
+    - 审计 `moozu_audit_sensitive_op`：放行与业务同事务；被拒用独立事务（REQUIRES_NEW）保留；网关离线重放 / 无登录用户不拦截记 UNVERIFIED
+    - 账实核对 `AnomalyDetectionService`（`moozu_audit_anomaly`，去重键 = 类型 + 对象，重跑只刷新证据不改处理状态）：开台时长 vs 通电时长（只核对装了继电器的包房、已关台 / 已取消会话，复用 `DevicePowerService.checkSession`；会话前后仍通电 = 高、会话内未通电 = 中，阈值 `audit.recon.powerDiffMinutes`）；通电无会话（通电区间中不被任何占用段覆盖的时长 > `powerNoSessionMinutes`，> `powerNoSessionHighMinutes` 为高）；钟单未入账（已下钟但无明细 / 明细被冲销 / 金额不符，高）；有点歌无有效开台（会话已取消 / 不存在，或点歌在开台前 / 关台后超过 `songOutsideSessionMinutes`）。处理 `/audit/anomaly/handle`（CONFIRMED / DISMISSED / RESOLVED）
+    - 营业日报：`moozu_report_store_daily`（每店每营业日一行）+ `moozu_report_store_daily_dim`（PAY_METHOD / CATEGORY / ROOM / TECHNICIAN / MEMBER_LEVEL / ANOMALY_TYPE）。口径见 `DailyReportCalculator`（纯函数）：营收 = 营业日内结清账单应收；品类按明细类型，冲销计入原品类，并入账单的明细计入目标账单；包房按主会话最后所在包房归属，利用率 = 营业日窗口内占用分钟 /（包房数 × 窗口分钟）；技师 = 已下钟钟单 + 提成存档；会员 = 结清账单的会话绑定会员。重跑：汇总行覆盖（generation + 1）、维度行整日物理删除重建，同一事务。查询只读汇总表
+    - 日终 `DayEndService`：账实核对 → 日报 → AI 日报（`EntitlementApi.hasFeature("ai-report")`）→ 推送。`@Scheduled`（`moozu.audit.day-end-interval-ms`，默认 10 分钟）扫全部租户全部门店，营业日结束 + `report.daily.delayMinutes`（默认 60）后补生成还没有日报的营业日（最多 3 天）；手工 `/report/daily/day-end/run` 随时重跑
+    - 多门店汇总 `/report/brand/summary`（品牌级，不带 store-id）：`StoreAccessChecker` 取可访问门店 → `StoreUtils.executeIgnore` 一次查询 `store_id IN (...)` → 结果再过滤一次；金额按币种分别合计（白名单已登记）
+    - AI 日报 `moozu_report_ai_daily`：`AiReportGenerator`（`TemplateAiReportGenerator` 规则模板：亮点 / 异常 / 建议，数字全部取汇总表；`LlmAiReportGenerator` 预留，`moozu.audit.ai-generator=llm` 启用，没有 `LlmClient` 实现时回退模板，不调用外部）；推送 `ReportPushChannel`（本模块最小接口，`MockReportPushChannel` 记内存 + 日志），对象为门店 STORE_MANAGER 员工；正文不变时重跑不重复推送；控制器 `@RequireFeature("ai-report")`
+    - 测试：单元（`AuditSensitiveOperationGuardTest` 判定与授权方式、`DailyReportCalculatorTest` 报表口径 / 账实规则 / 模板 / 营业日窗口 / 摘要）、H2 `AuthCodeOneTimeConcurrencyTest`（16 线程同一授权码只成功 1 个、业务回滚不消耗、远程审批 8 线程只成功 1 个、过期 / 类型 / 金额 / 门店 / 单据不符、错码锁定）、H2 交叉隔离 `AuditCrossTenantIsolationTest`（6 张表 CRUD + 全部手写 SQL，含物理删除只删本店、多门店查询只在本租户，已加进 CI 隔离测试列表）；隔离扫描、建表规范、ArchUnit 通过；交易 / 钟房原有单元测试通过
+    - 端到端 `audit_report_e2e.py` 59 项（PG 16、库 moozu_o、48087、`start_audit_server.sh` 日终扫描 3 秒）连跑两次通过；同一实例回归 config_cancel 42、trade_concurrency 33、clock 72、member 74、karaoke 51、rule_pricing 18、store_isolation 15 全部通过。注意：芋道租户列表缓存 1 分钟，新开品牌最多约 2 分钟后才进入日终扫描（端到端最多等 180 秒）；CI 的 48080 实例用默认 10 分钟间隔，加进 CI 时需单独起实例或调小间隔
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -174,6 +185,8 @@
 - 钟房派钟串行用"每店一行的锁行"而不是锁全部技师行：锁粒度清楚、不会与下钟（只锁自己的技师行）死锁；所有涉及同一会话的写操作都先锁账单头，锁顺序固定 账单头 → 队列锁行 / 钟单 → 技师状态
 - 钟房对交易模块只加了扩展点（SessionCloseGuard、BillMapper.lockIfOpen、BillService.getSessionGroup），交易模块不依赖钟房模块
 - 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
+- 防飞单授权走交易扩展点 `SensitiveOperationGuard` 而不是改交易接口参数：交易只上报"发生了什么"，判定、授权、审计全在 audit 模块；授权凭证放请求头，前端 / 网关不必改各业务请求体；授权码与业务同一事务消费（业务失败不浪费授权码，并发只成功一个）
+- 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
@@ -186,3 +199,4 @@
 - `rules-poc/`、`CLAUDE.md`、`docs/PLAN.md`、`.claude/`
 - 芋道租户隔离修复：biz-tenant（TenantContextHolder、TenantWriteGuardInnerInterceptor、YudaoTenantAutoConfiguration）、security（TransmittableThreadLocalSecurityContextHolderStrategy）、infra 文件（FileController、FileServiceImpl、FileTenantPathUtils、FileMapper、上传 VO）、system（TenantController、OAuth2TokenServiceImpl、pom 加 protection），补丁清单见 `backend/UPSTREAM.md`
 - T6：`backend/moozu-module-edge/`、Flyway V2.3.0、`moozu-module-trade`（TradeClock.callAt、TradeOrigin、origin 字段）、`application-local.yaml`（moozu.edge）、`backend/scripts/e2e/offline_drill_e2e.py`、`start_offline_drill_server.sh`、`gateway-poc/`
+- 子任务 O：新模块 `backend/moozu-module-audit/`、Flyway `postgresql/V3.5.0__moozu_audit_report.sql`、`moozu-module-trade`（新增 `service/guard/SensitiveOperationGuard`；`BillService.addItem/voidItem`、`SessionCancelService.cancel` 各加一处扩展点调用）、`moozu-module-clock`（`ClockOrderService.cancel` 超时退钟接扩展点）、`backend/pom.xml`、`yudao-server/pom.xml`、`application-local.yaml`（`moozu.audit.*`）、`isolation-allowlist.txt`、`.github/workflows/backend-ci.yml`（-pl 加模块、隔离测试加 `AuditCrossTenantIsolationTest`）、`scripts/e2e/start_audit_server.sh`、`scripts/e2e/audit_report_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
