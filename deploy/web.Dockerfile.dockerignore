@@ -1,0 +1,11 @@
+# Web 镜像构建上下文（仓库根目录）：只要两个前端的源码和 deploy/nginx
+*
+!frontend/admin/
+!frontend/miniapp/
+!deploy/nginx/
+frontend/**/node_modules/
+frontend/**/dist/
+frontend/**/dist-*/
+frontend/**/.env.local
+frontend/**/smoke/
+frontend/**/output/

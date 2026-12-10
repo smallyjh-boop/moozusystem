@@ -13,3 +13,7 @@ dump.rdb
 .claude/worktrees/
 __pycache__/
 *.pyc
+# 部署套件：本机证书、备份文件不进仓库（deploy/.env 已由上面的 .env 规则忽略）
+deploy/backups/
+deploy/nginx/certs/
+*.dump

@@ -1,0 +1,9 @@
+# 后端镜像构建上下文（仓库根目录）只需要 backend/ 源码；BuildKit 按 <Dockerfile>.dockerignore 读取本文件
+*
+!backend/
+!deploy/docker/
+backend/**/target/
+backend/**/.idea/
+backend/**/*.iml
+backend/**/node_modules/
+!backend/yudao-server/target/yudao-server.jar

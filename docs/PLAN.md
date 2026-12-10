@@ -75,6 +75,9 @@
 
 - [x] B2：补后端接口并接到前端｜交易 `/trade/bill/page`（按营业日列账单，只读）；收银支付单 / 退款 / 团购按营业日分页；可退余额按收款即时计算（未退过款也能查，防超退不变）；预订手动标记爽约（权限 + 原因 + 经理强制、定金按配置没收 / 退回、审计表）；隐藏芋道基线支付订单 / 退款订单菜单；顾客端点歌权限（无权限隐藏控制按钮，绑定本单后令牌补记会员）；管理后台按营业日选账单、日期框默认门店营业日、预订标记爽约｜Flyway `V3.9.1`（菜单 901700–901701）｜验收：`api_gaps_b2_e2e.py` 53 项 + pay / service / app / rule_confirm 回归，admin-a2 冒烟 24 步、小程序冒烟含点歌权限
 
+- [x] D2：多实例就绪 + 部署套件｜定时任务统一 Redis 分布式锁 `MoozuJobLock`（`moozu-framework-store`，SET NX PX + 续期 + 持有者校验释放 + lockAtLeast）：防飞单日终（全局 + 单店单营业日）、设备对账（门店锁 + 全量修正全局锁）、营销日任务（按品牌）、平台计费；设备长轮询事件队列改 Redis（`RedisDeviceEventStore` Lua 原子入队 / 取走）+ 跨实例唤醒（`RedisDeviceWakeBus` 发布订阅）；`deploy/`（后端 / Web Dockerfile 非 root、Nginx 模板、docker-compose 两实例 + demo PG/Redis + 备份容器、`.env.example`、`db/init-roles.sql`、`backup.sh` / `restore.sh`）、`application-prod.yaml`（密钥只读环境变量、debug / mock 全关、Quartz 集群、管理端口 48081 只暴露 health / info / prometheus）、actuator + Prometheus、日志滚动；`docs/DEPLOY.md`（上线清单 + 外部资料清单）｜验收：`MoozuJobLockTest` 10 项（两实例并发，Redis + 进程内）、`RedisPollingDeviceChannelTest` 3 项；两实例（48089 / 48093，moozu_d2，Redis 13）audit_report 59、marketing 74、device 72（设备 / 网关连另一实例）+ `multi_instance_check.py` 6 项；prod 配置启动；docker 构建 + compose 全栈健康；备份恢复演练
+  - 剩余：镜像内从源码构建未在本机验证（沙箱容器无外网）；调试时钟仍是进程内（仅调试）；平台运营 `/platform/ops/billing/run` 手动出账未加锁（依赖出账幂等）
+
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

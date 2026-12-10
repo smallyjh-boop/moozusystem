@@ -1,0 +1,24 @@
+# moozu Web 入口（nginx 官方镜像启动时用 envsubst 渲染本模板，只替换 NGINX_ 开头的变量）。
+#   /            管理后台（frontend/admin，history 路由）
+#   /h5/         顾客端 / 技师端 H5（frontend/miniapp，hash 路由）；扫码入口 moozu.app.h5-entry-url 指到这里
+#   /admin-api/  /app-api/  → 后端实例（NGINX_UPSTREAM_SERVERS，多实例轮询）
+#   /infra/ws    WebSocket
+#   /actuator /admin /druid /swagger-ui /v3/api-docs /doc.html → 一律 404（监控只走内网管理端口 48081）
+# 对公网 HTTPS：本机 Nginx 终止 TLS 时把 https.conf.example 复制到 templates/ 并挂载证书；云负载均衡终止 TLS 时用本文件即可。
+
+upstream moozu_backend {
+    ${NGINX_UPSTREAM_SERVERS}
+    keepalive 64;
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 8080;
+    server_name ${NGINX_SERVER_NAME};
+
+    include /etc/nginx/snippets/moozu-common.conf;
+}

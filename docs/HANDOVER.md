@@ -5,6 +5,11 @@
 
 ## 当前状态
 - 已完成：
+  - D2 多实例就绪 + 部署套件（2026-12-10，详见 `docs/DEPLOY.md`）：
+    - 定时任务锁 `moozu-framework-store` `core/lock/MoozuJobLock`（bean `moozuJobLock`，Redis SET NX PX + 每 1/3 租期续期 + Lua 比对 token 释放；`tryRun/tryCall` 拿不到即跳过，`lockAtLeast` 保证同周期只一个实例执行；`callExclusive` 等锁，超时 423；无 Redis 退化进程内锁）。接入：`DayEndService`（全局 `audit:day-end` + 单店单营业日锁，手工重跑也串行）、`DeviceReconcileService`（门店锁，手动 reconcileStore 等锁；全量修正 `device:power-sweep`）、`MarketingDailyJob`（按品牌 `marketing:daily:租户`，手动 /marketing/job/run 等锁）、`PlatformBillingJob`（`platform:billing`）。预订超时是惰性条件更新、点歌拉取查库，无需改
+    - 设备长轮询：`PollingDeviceChannel` 事件队列抽成 `DeviceEventStore`（`InMemoryDeviceEventStore` / `RedisDeviceEventStore`，键 `moozu:device:ev:<设备>:z|h|seq`，Lua 原子，单节点 / 主备 Redis），`RedisDeviceWakeBus` 跨实例唤醒（频道 `moozu:device:wake`）；配置 `moozu.device.polling-store`（默认 redis）、`event-ttl-ms`；接口与原测试不变
+    - 部署：`deploy/`（backend / web Dockerfile 非 root，`*-prebuilt` 目标用 CI 产物；Nginx 模板屏蔽 /actuator /admin/ /druid /swagger；compose 两实例 + `--profile demo` PG/Redis + `--profile backup`；`.env.example`；`db/init-roles.sql`、`backup.sh`、`restore.sh`、`demo-init.sh`）；`application-prod.yaml`（打进 jar，`SPRING_PROFILES_ACTIVE=prod`）；yudao-server 加 actuator + Prometheus；logback 可配保留与总量
+    - 验收：`MoozuJobLockTest` 10 项、`RedisPollingDeviceChannelTest` 3 项；两实例（`start_multi_instance_servers.sh`，48089 / 48093，moozu_d2，Redis 13）audit_report 59、marketing 74、device 72（`DEVICE_BASE_URL` 让设备 / Go 网关连实例 2）、`multi_instance_check.py` 6 项（日终 28 份 0 重复）；prod 配置本机启动；docker 镜像构建 + compose 全栈 healthy；备份 → 恢复到新库演练行数一致
   - 架构方案 v2（`docs/architecture-evaluation.md`），用户已全部确认
   - T1a–T1c：芋道 master-jdk25（SB 4.1.2）底座导入、裁剪、Flyway、启动与登录验证
   - T1d：门店层级（经营主体→门店→区域→楼层→包房→客位）、门店员工、全局身份（手机号 AES-GCM + 盲索引）、store_id 强制隔离；端到端验收 15 项通过
@@ -245,6 +250,12 @@
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- 多实例（D2）：
+  - 新定时任务 / 后台循环一律用 `MoozuJobLock`（字段名 `moozuJobLock`），不要再写裸 `@Scheduled`；按任务或按租户 / 门店选锁粒度，手动触发入口用 `callExclusive`
+  - Redis 必须是单节点 / 主备（非集群）：设备事件取走脚本一次操作多个键；`maxmemory-policy` 不能用 allkeys-*
+  - `application-prod.yaml` 里不要写 `${X:}` 形式的 Redis 口令：空口令也会发 AUTH，连不上；`.env` 里说明写在变量上一行（空值后的行内注释会被当成值）
+  - 调试时钟、模拟支付平台仍是进程内状态（生产关闭）：多实例跑端到端时调试时钟要每个实例都拨（device_e2e 的 `CLOCK_EXTRA_BASE_URLS`）
+  - device_e2e"会话外通电 0 秒"在机器很忙时偶发 1 秒（取整 + 延迟，与多实例无关），重跑即过
 - 规则确认单（R1）：
   - 新增"门店 / 品牌可能想不一样"的规则：在模块的 `*ConfigKeys` 登记并 `.withMeta(分类, 中文名, 条目编号)`，确认单自动出现；不加 withMeta 的会落到"其他"分类、名字显示为键
   - （已解决）`frontend/admin/.env` 被根 `.gitignore` 忽略：主线已把公共开关（租户登录、关闭接口加密，不含密钥）补进已跟踪的 `.env.<mode>`；冒烟脚本登录时显式填写租户 / 账号 / 密码
@@ -383,6 +394,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- D2 多实例 + 部署：`moozu-framework-store`（新 `core/lock/MoozuJobLock` + 测试、`MoozuStoreAutoConfiguration` 注册 bean）；`moozu-module-audit` `DayEndService`；`moozu-module-device`（`DeviceReconcileService`、`channel/{PollingDeviceChannel,DeviceEventStore,InMemoryDeviceEventStore,RedisDeviceEventStore,RedisDeviceWakeBus}`、`framework/{DeviceChannelConfiguration,DeviceProperties}`、测试 `RedisPollingDeviceChannelTest`）；`moozu-module-marketing` `MarketingDailyJob`；`moozu-module-platform` `PlatformBillingJob`；`yudao-server`（pom actuator / prometheus、`application-prod.yaml`、`logback-spring.xml`）；`backend/UPSTREAM.md`；`scripts/e2e/{start_multi_instance_servers.sh,multi_instance_check.py}`、`device_e2e.py`（`DEVICE_BASE_URL`、`CLOCK_EXTRA_BASE_URLS`）；`deploy/`（新目录）；`.gitignore`；`gateway/README.md`；`docs/DEPLOY.md`、HANDOVER、PLAN、CLAUDE.md
 - C4 播放盒外壳：`playerbox-shell/`（新目录）、CLAUDE.md、PLAN.md、HANDOVER.md
 - B1 补后端接口：`moozu-module-store`（新 `api/room/RoomSeatUsageChecker`；`RoomController`、`StoreController`、`LegalEntityController`；`RoomService(Impl)`、`StoreService(Impl)`；Mapper：`StoreFloorMapper`、`RoomMapper`、`RoomSeatMapper`、`StoreMapper`、`LegalEntityMapper`；VO：`FloorSaveReqVO`、`SeatSaveReqVO`、`RoomBatchCreateReqVO`、`LegalEntityStatusReqVO`、`StoreBrandRespVO`；`ErrorCodeConstants` 1_100_008_xxx；测试 `ApiGapsB1StoreTest`）；`moozu-module-clock`（`ClockSeatUsageChecker`、`ClockOrderService.dispatch` 锁客位行、`ClockBoardService.orderPage`、`ClockOrderMapper.selectPage`、`ClockController /order/page`、`controller/admin/vo/ClockOrderPage*`、`ClockErrorCodes`、隔离测试）；`moozu-module-member`（`MemberPageReqVO.nickname`、`BrandMemberMapper.selectPage`、`BrandMemberService.escapeLike`、隔离测试）；`moozu-module-marketing`（`MktCouponMapper.selectPage`、`MktCouponService.page`、`MarketingController /coupon/page`、`controller/admin/vo/MktCouponPage*`、错误码、隔离测试）；Flyway `V3.9.0__moozu_api_gaps_b1.sql`；`isolation-allowlist.txt`（1 条）；`.github/workflows/backend-ci.yml`（隔离测试加 `ApiGapsB1StoreTest`、e2e 加 `api_gaps_b1_e2e.py`）；`scripts/e2e/api_gaps_b1_e2e.py`；`frontend/admin`（`src/api/moozu/{storeBase,clock,member,marketing}.ts`、`src/views/store/{room,store,legalEntity}`、`src/views/clock/board`、`src/views/member/member`、`src/views/member/components/MemberPicker.vue`、新 `src/views/marketing/couponRecord/`、`smoke/admin-a1-smoke.cjs`）；CLAUDE.md、PLAN.md
 - W 技师手表：`frontend/miniapp/`（`src/pages-tech/watch.vue`、`src/components/HoldButton.vue`、`src/utils/watch.ts`、`src/utils/watchEvents.ts`、`src/api/tech.ts`（techRequest 续期 + requestExtensionQr）、`src/pages-tech/home.vue`（改用 requestExtensionQr）、`src/pages-tech/login.vue`（to=watch）、`src/pages.json`、`src/locale/{zh,en,th}.ts`（tech.watch）、`scripts/test-watch.mjs`、`smoke/watch-smoke.cjs`、`package.json`（test:watch、smoke:watch））、`watch-shell/`（新目录）、`.github/workflows/frontend-ci.yml`（miniapp 加 test:watch）、CLAUDE.md、PLAN.md

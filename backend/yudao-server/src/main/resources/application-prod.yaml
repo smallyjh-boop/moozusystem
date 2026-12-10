@@ -1,0 +1,297 @@
+# ==================================================================================================
+# 生产环境配置模板（SPRING_PROFILES_ACTIVE=prod）。部署说明见 docs/DEPLOY.md，变量清单见 deploy/.env.example。
+# 规则：
+#   1. 所有密钥 / 口令只从环境变量读取，且不给默认值 —— 缺了就启动失败（失败关闭），不会带着开发口令上线
+#   2. 所有 debug / mock 开关显式关闭；顾客侧微信能力走 REAL
+#   3. 数据源：Flyway 用表所有者 moozu_owner；应用用 moozu_app（受行级安全约束）；平台跨租户用 moozu_platform
+#   4. 多实例：定时任务有 Redis 分布式锁（MoozuJobLock）+ Quartz 集群模式；设备长轮询事件放 Redis
+#   5. 健康检查与 Prometheus 指标只在管理端口（默认 48081）暴露，管理端口不对公网开放、Nginx 不转发
+# ==================================================================================================
+
+server:
+  port: ${MOOZU_SERVER_PORT:48080}
+  shutdown: graceful # 发布 / 缩容时先停止接新请求，等进行中的请求（含设备长轮询）结束
+  forward-headers-strategy: framework # 在 Nginx / 负载均衡之后：按 X-Forwarded-* 取真实协议与客户端 IP
+  tomcat:
+    threads:
+      max: ${MOOZU_TOMCAT_MAX_THREADS:400} # 设备长轮询会长时间占线程，按设备数调大
+    max-connections: ${MOOZU_TOMCAT_MAX_CONNECTIONS:8192}
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 35s # 大于设备长轮询最长等待（moozu.device.long-poll-max-ms 25s）
+  autoconfigure:
+    # noinspection SpringBootApplicationYaml
+    exclude:
+      # 注意：生产不排除 Quartz（定时任务走 Quartz 集群模式，多实例只在一个实例触发）
+      - org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration
+      - org.springframework.ai.vectorstore.redis.autoconfigure.RedisVectorStoreAutoConfiguration
+      - org.springframework.ai.vectorstore.milvus.autoconfigure.MilvusVectorStoreAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeChatAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeAgentAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeImageAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeVideoAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeAudioSpeechAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeAudioTranscriptionAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeRerankAutoConfiguration
+      - com.alibaba.cloud.ai.autoconfigure.dashscope.DashScopeEmbeddingAutoConfiguration
+
+  # ---------------------------------------------------------------- 数据库（托管 PostgreSQL 16）
+  datasource:
+    druid:
+      web-stat-filter:
+        enabled: false # 生产关闭 Druid 监控页
+      stat-view-servlet:
+        enabled: false
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: ${MOOZU_SLOW_SQL_MS:500}
+          merge-sql: true
+        wall:
+          config:
+            multi-statement-allow: true
+    dynamic:
+      druid:
+        initial-size: ${MOOZU_DB_POOL_MIN:5}
+        min-idle: ${MOOZU_DB_POOL_MIN:5}
+        max-active: ${MOOZU_DB_POOL_MAX:40} # 每个实例的上限；实例数 × 此值 + Flyway / 运维连接 < 数据库 max_connections
+        max-wait: 10000
+        time-between-eviction-runs-millis: 60000
+        min-evictable-idle-time-millis: 600000
+        max-evictable-idle-time-millis: 1800000
+        validation-query: SELECT 1
+        test-while-idle: true
+        test-on-borrow: false
+        test-on-return: false
+        pool-prepared-statements: true
+        max-pool-prepared-statement-per-connection-size: 20
+      primary: master
+      datasource:
+        master: # 应用账号：受行级安全约束（NOBYPASSRLS）
+          url: ${MOOZU_DB_URL}
+          username: ${MOOZU_DB_APP_USER:moozu_app}
+          password: ${MOOZU_DB_APP_PASSWORD}
+        slave: # 只读副本（报表、只读查询）；没有只读副本时与主库相同
+          lazy: true
+          url: ${MOOZU_DB_READ_URL:${MOOZU_DB_URL}}
+          username: ${MOOZU_DB_APP_USER:moozu_app}
+          password: ${MOOZU_DB_APP_PASSWORD}
+        platform: # 平台跨租户操作专用（门店迁移、平台运营），RLS 由 platform_all 策略放行
+          lazy: true
+          url: ${MOOZU_DB_URL}
+          username: ${MOOZU_DB_PLATFORM_USER:moozu_platform}
+          password: ${MOOZU_DB_PLATFORM_PASSWORD}
+
+  # 迁移用表所有者执行（多个实例同时启动时 Flyway 用 PostgreSQL 咨询锁串行，只迁移一次）
+  flyway:
+    url: ${MOOZU_FLYWAY_URL:${MOOZU_DB_URL}}
+    user: ${MOOZU_FLYWAY_USER:moozu_owner}
+    password: ${MOOZU_FLYWAY_PASSWORD}
+    baseline-on-migrate: false # 生产库一律由 Flyway 从空库建，不做基线
+
+  # ---------------------------------------------------------------- 托管 Redis 7（主备，非集群模式）
+  data:
+    redis:
+      host: ${MOOZU_REDIS_HOST}
+      port: ${MOOZU_REDIS_PORT:6379}
+      database: ${MOOZU_REDIS_DB:0}
+      # 口令 / ACL 用户名用环境变量 SPRING_DATA_REDIS_PASSWORD / SPRING_DATA_REDIS_USERNAME 注入（不设即不认证）。
+      # 不能写成 ${X:} 空默认值：空口令也会发 AUTH，Redis 未设口令时直接连接失败
+      ssl:
+        enabled: ${MOOZU_REDIS_SSL:false}
+      timeout: 3s
+
+  # ---------------------------------------------------------------- 定时任务：Quartz 集群模式（表在 V1.0.1__quartz.sql）
+  quartz:
+    auto-startup: true
+    scheduler-name: schedulerName
+    job-store-type: jdbc
+    wait-for-jobs-to-complete-on-shutdown: true
+    properties:
+      org:
+        quartz:
+          scheduler:
+            instanceName: schedulerName
+            instanceId: AUTO
+          jobStore:
+            class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
+            driverDelegateClass: org.quartz.impl.jdbcjobstore.PostgreSQLDelegate # PostgreSQL 的 bytea 需要专用委托
+            isClustered: true # 多实例：同一触发只在一个实例执行
+            clusterCheckinInterval: 15000
+            misfireThreshold: 60000
+          threadPool:
+            threadCount: 10
+            threadPriority: 5
+            class: org.quartz.simpl.SimpleThreadPool
+    jdbc:
+      initialize-schema: NEVER
+
+  boot:
+    admin:
+      client:
+        enabled: false # 不向 Spring Boot Admin 注册；监控走 Prometheus
+      server:
+        enabled: false
+
+  # 生产关闭接口文档
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+knife4j:
+  enable: false
+  production: true
+
+# Lock4j（芋道分布式锁注解，底层 Redisson）
+lock4j:
+  acquire-timeout: 3000
+  expire: 30000
+
+# ---------------------------------------------------------------- 健康检查与指标（仅内网）
+management:
+  server:
+    port: ${MOOZU_MANAGEMENT_PORT:48081} # 独立管理端口：不经 Nginx，不对公网开放；Prometheus / 容器健康检查从内网访问
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health,info,prometheus # 只开放这三个；不开放 env、heapdump、loggers 等
+  endpoint:
+    health:
+      probes:
+        enabled: true # /actuator/health/liveness、/actuator/health/readiness
+      show-details: never
+      show-components: always
+  health:
+    defaults:
+      enabled: true
+  metrics:
+    tags:
+      application: moozu-server
+      instance: ${MOOZU_NODE_NAME:${HOSTNAME:unknown}}
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+# ---------------------------------------------------------------- 日志（文件按天 + 大小滚动，见 logback-spring.xml；容器 stdout 由 Docker 日志驱动滚动）
+logging:
+  file:
+    name: ${MOOZU_LOG_DIR:/app/logs}/moozu-server.log
+  level:
+    root: INFO
+    org.springframework.context.support.PostProcessorRegistrationDelegate: ERROR
+
+debug: false
+
+# ---------------------------------------------------------------- 芋道
+yudao:
+  captcha:
+    enable: ${MOOZU_CAPTCHA_ENABLE:true} # 管理后台登录图形验证码（前端 VITE_APP_CAPTCHA_ENABLE 要一致）
+  security:
+    mock-enable: false # 绝不允许模拟登录
+  access-log:
+    enable: true
+  demo: false
+  websocket:
+    sender-type: redis # 多实例：WebSocket 消息经 Redis 广播到所有实例
+  wxa-code:
+    env-version: release
+  wxa-subscribe-message:
+    miniprogram-state: formal
+  pay: # 芋道自带支付模块未使用（收银在 moozu-module-pay）；回调地址按域名填写
+    order-notify-url: ${MOOZU_PUBLIC_BASE_URL}/admin-api/pay/notify/order
+    refund-notify-url: ${MOOZU_PUBLIC_BASE_URL}/admin-api/pay/notify/refund
+    transfer-notify-url: ${MOOZU_PUBLIC_BASE_URL}/admin-api/pay/notify/transfer
+
+# 芋道自带的微信登录组件（公众号 / 小程序）；顾客端登录走 moozu.app.wechat，二者同一个小程序
+wx:
+  mp:
+    app-id: ${MOOZU_WX_MP_APP_ID:}
+    secret: ${MOOZU_WX_MP_SECRET:}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wx
+      http-client-type: HttpComponents
+  miniapp:
+    appid: ${MOOZU_WX_APP_ID}
+    secret: ${MOOZU_WX_APP_SECRET}
+    config-storage:
+      type: RedisTemplate
+      key-prefix: wa
+      http-client-type: HttpComponents
+
+justauth:
+  enabled: false # 管理后台第三方登录未启用
+  cache:
+    type: REDIS
+    prefix: 'social_auth_state:'
+    timeout: 24h
+
+# ---------------------------------------------------------------- moozu
+moozu:
+  log: # 日志文件滚动（logback-spring.xml）
+    max-history: ${MOOZU_LOG_MAX_HISTORY:30} # 保留天数
+    max-file-size: 100MB
+    total-size-cap: ${MOOZU_LOG_TOTAL_SIZE_CAP:10GB}
+  rls:
+    enable: true # PostgreSQL 行级安全：必须开启
+  debug: # 全部关闭：调试时钟、模拟支付 / 团购、模拟定金支付、模拟小程序支付
+    clock-enabled: false
+    pay-mock-enabled: false
+    mock-payment-enabled: false
+    app-pay-enabled: false
+  identity: # 手机号 AES-256-GCM 密钥与盲索引密钥（base64 32 字节）。一旦上线不可更换（更换需重加密迁移）
+    mobile-aes-key: ${MOOZU_IDENTITY_MOBILE_AES_KEY}
+    blind-index-key: ${MOOZU_IDENTITY_BLIND_INDEX_KEY}
+  edge:
+    lease-ttl-ms: 30000
+    shared-secret: ${MOOZU_EDGE_SECRET}
+  app:
+    h5-entry-url: ${MOOZU_APP_H5_ENTRY} # 例 https://h5.example.com/#/pages/index/index
+    wechat:
+      mode: REAL
+      app-id: ${MOOZU_WX_APP_ID}
+      app-secret: ${MOOZU_WX_APP_SECRET}
+      env-version: release
+      templates: # 订阅消息模板编号（小程序后台"订阅消息"里选用后填；没填的用途发送失败但不影响业务）
+        CLOCK_EXTENSION_PENDING: ${MOOZU_WX_TPL_CLOCK_EXTENSION:}
+        BILL_DUE: ${MOOZU_WX_TPL_BILL_DUE:}
+        RESERVATION_REMIND: ${MOOZU_WX_TPL_RESERVATION_REMIND:}
+        MARKETING_NOTICE: ${MOOZU_WX_TPL_MARKETING_NOTICE:}
+  karaoke:
+    device-master-key: ${MOOZU_KARAOKE_DEVICE_KEY}
+  platform:
+    entitlement:
+      unsubscribed-policy: DENY # 没有订阅的品牌按套餐权益拦截
+  device:
+    channel: ${MOOZU_DEVICE_CHANNEL:polling} # polling（HTTP 长轮询，事件队列在 Redis）/ nats
+    polling-store: redis # 多实例必须 redis
+    master-key: ${MOOZU_DEVICE_MASTER_KEY}
+    nats:
+      mqtt-url: ${MOOZU_NATS_MQTT_URL:tcp://127.0.0.1:1883}
+      client-id: moozu-cloud-${MOOZU_NODE_NAME:${HOSTNAME:node}} # 每个实例不同
+      username: ${MOOZU_NATS_USER:}
+      password: ${MOOZU_NATS_PASSWORD:}
+  audit:
+    code-pepper: ${MOOZU_AUDIT_CODE_PEPPER}
+    day-end-interval-ms: 600000 # 日终扫描间隔（多实例有分布式锁，同周期只一个实例执行）
+    ai-generator: ${MOOZU_AI_GENERATOR:template} # template / claude（需 MOOZU_ANTHROPIC_API_KEY）
+    claude:
+      model: claude-opus-5-5
+      base-url: https://api.anthropic.com
+      api-key-env: MOOZU_ANTHROPIC_API_KEY # 密钥只从这个环境变量读取
+      timeout-seconds: 60
+      max-tokens: 4000
+      effort: low
+      daily-call-limit-per-store: 3
+      refusal-fallback: true
+  pay:
+    secret-key: ${MOOZU_PAY_SECRET_KEY} # 子商户密钥加密（AES-256，base64 32 字节）
+    mock-channels-enabled: false # 真实支付通道接入前，生产不能收线上款（见 docs/DEPLOY.md 外部资料清单）
+    notify-base-url: ${MOOZU_PUBLIC_BASE_URL} # 支付回调地址前缀（公网 https）
+  service:
+    mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:} # 模拟定金支付已关闭，可留空
