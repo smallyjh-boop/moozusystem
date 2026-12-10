@@ -1,0 +1,36 @@
+{
+  "pages": [
+    {
+      "path": "pages/index/index",
+      "style": { "navigationBarTitleText": "moozu" }
+    }
+  ],
+  "subPackages": [
+    {
+      "root": "pages-customer",
+      "pages": [
+        { "path": "home", "style": { "navigationBarTitleText": "包房" } },
+        { "path": "map", "style": { "navigationBarTitleText": "楼层地图" } },
+        { "path": "karaoke", "style": { "navigationBarTitleText": "点歌" } },
+        { "path": "service", "style": { "navigationBarTitleText": "点单 / 呼叫 / 存酒" } },
+        { "path": "extension", "style": { "navigationBarTitleText": "确认加钟" } },
+        { "path": "member", "style": { "navigationBarTitleText": "会员中心" } },
+        { "path": "bill", "style": { "navigationBarTitleText": "账单" } }
+      ]
+    },
+    {
+      "root": "pages-tech",
+      "pages": [
+        { "path": "login", "style": { "navigationBarTitleText": "技师登录" } },
+        { "path": "home", "style": { "navigationBarTitleText": "我的钟" } },
+        { "path": "performance", "style": { "navigationBarTitleText": "我的业绩" } }
+      ]
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "moozu",
+    "navigationBarBackgroundColor": "#3b2a63",
+    "backgroundColor": "#f5f4f8"
+  }
+}

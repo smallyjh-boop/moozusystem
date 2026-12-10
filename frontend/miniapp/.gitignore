@@ -1,0 +1,7 @@
+node_modules/
+dist/
+unpackage/
+.pnpm-store/
+*.local
+# 冒烟截图不提交
+smoke/*.png
