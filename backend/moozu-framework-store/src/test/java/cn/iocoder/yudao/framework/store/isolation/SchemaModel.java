@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 /**
  * 解析 Flyway MySQL 脚本得到的表结构（只解析隔离规范需要的部分：列、索引、表注释）。
  *
- * 支持：CREATE TABLE、DROP TABLE、ALTER TABLE ADD [COLUMN] / ADD [UNIQUE] KEY|INDEX / DROP COLUMN / RENAME COLUMN、CREATE [UNIQUE] INDEX ... ON。
+ * 支持（PostgreSQL / MySQL 写法）：CREATE TABLE、COMMENT ON TABLE、DROP TABLE、ALTER TABLE ADD [COLUMN] / ADD [UNIQUE] KEY|INDEX / DROP COLUMN / RENAME COLUMN、CREATE [UNIQUE] INDEX ... ON。
  */
 final class SchemaModel {
 
@@ -51,8 +51,10 @@ final class SchemaModel {
             "DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?[`\"]?(\\w+)[`\"]?", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALTER_TABLE = Pattern.compile(
             "ALTER\\s+TABLE\\s+[`\"]?(\\w+)[`\"]?\\s+(.*?);", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern COMMENT_ON_TABLE = Pattern.compile(
+            "COMMENT\\s+ON\\s+TABLE\\s+[`\"]?(\\w+)[`\"]?\\s+IS\\s+'((?:[^']|'')*)'", Pattern.CASE_INSENSITIVE);
     private static final Pattern CREATE_INDEX = Pattern.compile(
-            "CREATE\\s+(UNIQUE\\s+)?INDEX\\s+[`\"]?(\\w+)[`\"]?\\s+ON\\s+[`\"]?(\\w+)[`\"]?\\s*\\(([^)]*)\\)",
+            "CREATE\\s+(UNIQUE\\s+)?INDEX\\s+[`\"]?(\\w+)[`\"]?\\s+ON\\s+[`\"]?(\\w+)[`\"]?\\s*(?:USING\\s+\\w+\\s*)?\\(([^)]*)\\)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern TABLE_COMMENT = Pattern.compile("COMMENT\\s*=?\\s*'((?:[^']|'')*)'", Pattern.CASE_INSENSITIVE);
 
@@ -147,6 +149,14 @@ final class SchemaModel {
                     table.keys.replaceAll(k -> new Key(k.name(), k.unique(),
                             k.columns().stream().map(col -> col.equals(from) ? to : col).toList(), k.script()));
                 }
+            }
+        }
+        // PostgreSQL：表注释写在 COMMENT ON TABLE 里
+        Matcher tableComment = COMMENT_ON_TABLE.matcher(clean);
+        while (tableComment.find()) {
+            Table table = tables.get(tableComment.group(1).toLowerCase());
+            if (table != null) {
+                table.comment = tableComment.group(2);
             }
         }
         Matcher index = CREATE_INDEX.matcher(clean);

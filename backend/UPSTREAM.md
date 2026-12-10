@@ -22,6 +22,9 @@
 | 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-module-trade 模块 | 交易核心 |
 | 2026-12-10 | `pom.xml` | 加入 moozu-framework-rules 模块 | 规则引擎 |
 | 2026-12-10 | `application-local.yaml` | 加 `moozu.debug.clock-enabled: true` | 本地演练调试时钟 |
+| 2026-12-10 | `yudao-server/pom.xml` | 去掉 flyway-mysql，加 org.postgresql:postgresql | 数据库切到 PostgreSQL |
+| 2026-12-10 | `application.yaml`、`application-local.yaml` | Flyway 用表所有者账号；数据源改 PG（moozu_app），新增 platform 数据源；Druid 校验 SQL 改 `SELECT 1`；`moozu.rls.enable` | 同上 + 行级安全 |
+| 2026-12-10 | `db/migration/mysql/` | 删除；新增 `postgresql/V1.0.2__fix_tenant_seq.sql`（芋道 PG 种子的租户序列起点与残留数据冲突） | 同上 |
 
 ## 合入上游记录
 （暂无）

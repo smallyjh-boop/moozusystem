@@ -304,7 +304,7 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 后端 | 芋道 ruoyi-vue-pro `master-jdk25`（JDK 25 + Spring Boot 4.x），模块化单体，一次性 fork | JDK 25 修复了虚拟线程 synchronized 钉住问题 |
-| 交易库 | MySQL 8（大陆 RDS / PolarDB，海外 Aurora MySQL） | 验证期花 1 天评估 PostgreSQL（行级安全可在数据库层强制租户隔离）；不过就在应用层补齐 |
+| 交易库 | **PostgreSQL 16（2026-12-10 已定）**：大陆阿里云 RDS / PolarDB PostgreSQL 版，海外 Aurora PostgreSQL | 理由与实测见 `docs/eval-postgresql.md`；moozu 业务表开启行级安全（数据库层第二道防线），平台跨租户用策略放行的专用角色，不依赖 BYPASSRLS |
 | 缓存 | Redis 7 | 锁、限流、房态快照 |
 | 消息 | 发件箱表 + Redis Stream（阶段 A）→ RocketMQ / Kafka（阶段 B） | 有发件箱，换型才无感 |
 | 设备通信 | NATS（MQTT） | Apache 2.0 |

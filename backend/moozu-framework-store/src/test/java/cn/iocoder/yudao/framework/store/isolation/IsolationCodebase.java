@@ -62,7 +62,11 @@ final class IsolationCodebase {
     }
 
     static Path migrationDir(Path backendRoot) {
-        return backendRoot.resolve("yudao-server/src/main/resources/db/migration/mysql");
+        return backendRoot.resolve("yudao-server/src/main/resources/db/migration/postgresql");
+    }
+
+    Path migrationDir() {
+        return migrationDir(backendRoot);
     }
 
     IsolationCodebase(Path backendRoot) {

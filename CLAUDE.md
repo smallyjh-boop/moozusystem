@@ -8,17 +8,17 @@
 
 ## 技术栈
 - 后端：芋道 ruoyi-vue-pro `master-jdk25` 一次性 fork（JDK 25 + Spring Boot 4.1），模块化单体，目录 `backend/`
-- 数据库：MySQL 8（默认）/ PostgreSQL（评估中），Flyway 管理；Redis 7
+- 数据库：**PostgreSQL 16**（已定，2026-12-10），Flyway 管理（表所有者 moozu_owner 执行迁移）；应用角色 moozu_app 受行级安全（RLS）约束；平台跨租户操作走 platform 数据源（moozu_platform）；Redis 7
 - 规则引擎：CEL + 决策表，Java 与 Go 共用同一份规则（原型 `rules-poc/`）
 - 实时与设备：NATS（MQTT）+ 设备影子，WebSocket 网关（原型 `realtime-poc/`）
 - 门店网关：Go；播放盒：Android（Kotlin）；前端：uni-app + Vue 3（尚未建）
 
 ## 常用命令（构建前必须 UTF-8 环境，芋道测试资源里有中文文件名）
 - 环境：`export LC_ALL=C.UTF-8 LANG=C.UTF-8 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64`
-- 起依赖：`service mysql start && redis-server --daemonize yes`（本地库 `ruoyi-vue-pro`，root/123456，仅开发用）
+- 起依赖：`service postgresql start && redis-server --daemonize yes`；首次建角色和库：`su postgres -c "psql -v ON_ERROR_STOP=1 -f backend/scripts/db/init-postgres.sql"`（本地库 `moozu`，口令仅开发用）
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
-- 测试：`cd backend && mvn -q -B test`
+- 测试：`cd backend && mvn -q -B test`；行级安全测试需要真实 PG：设置 `MOOZU_PG_URL=jdbc:postgresql://127.0.0.1:5432/moozu MOOZU_PG_USER=moozu_app MOOZU_PG_PASSWORD=app123 MOOZU_PG_PLATFORM_USER=moozu_platform MOOZU_PG_PLATFORM_PASSWORD=platform123` 后跑 `TenantRlsConnectionsPgTest`
 - 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则原型：`cd rules-poc/java && mvn -q test`；`cd rules-poc/go && go test ./...`
 
@@ -30,7 +30,7 @@
   - `moozu-framework-rules`：计价与提成规则引擎（CEL + 决策表，与 Go 网关共用共享用例）
   - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
   - `moozu-module-edge`：门店租约（fencing token）、交易写入租约守卫、网关离线命令重放、离线日报
-- `backend/yudao-server/src/main/resources/db/migration/{mysql,postgresql}/`：Flyway 脚本
+- `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `rules-poc/`、`realtime-poc/`、`gateway-poc/`（Go 门店网关）：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
@@ -40,7 +40,10 @@
 - 门店级表必须带 `tenant_id` + `store_id`；主键用雪花（`IdType.ASSIGN_ID`）；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
 - 金额：最小货币单位 long + 币种，绝不用浮点；时间存 UTC，门店带时区；营业日写入时算好存列
 - 账单明细只追加；储值用条件原子扣减 + 流水 + 幂等键；领域事件走发件箱表
-- 表结构变更只能新增 Flyway 脚本（`V<版本>__<说明>.sql`），先扩后缩，不改已发布脚本
+- 表结构变更只能新增 Flyway 脚本（`V<版本>__<说明>.sql`，PostgreSQL 语法），先扩后缩，不改已发布脚本
+- 新建带 tenant_id 的 moozu 表，必须在迁移里 `SELECT moozu_enable_tenant_rls('表名');`（CI 检查）；唯一索引用部分索引 `WHERE deleted = 0`
+- 手写 SQL 的列别名用小写下划线（PG 会把未加引号的别名转小写）；`deleted` 是 smallint，写 `deleted = 0` 不写 `false`
+- 跨租户（平台级）读写只能走 platform 数据源，并在隔离白名单登记
 - 不做进程内租户插件；定制走配置、规则、开放 API、Webhook
 - 新功能必须附带测试；资金类功能必须有并发测试
 - 提交信息：`feat: / fix: / refactor: / docs:` + 中文说明

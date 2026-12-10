@@ -8,7 +8,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 建表规范检查（进 CI）：解析 yudao-server 下 db/migration/mysql 的 V2 及以后脚本（V1 为芋道基线，不检查）。
+ * 建表规范检查（进 CI）：解析 yudao-server 下 db/migration/postgresql 的 V2 及以后脚本（V1 为芋道基线，不检查）。
  * <ul>
  *     <li>有 store_id 的表必须有 tenant_id</li>
  *     <li>非平台级表必须有 tenant_id；UNIQUE KEY 和普通 KEY 必须以 tenant_id 开头</li>
@@ -77,7 +77,8 @@ class MigrationConventionTest {
         assertTrue(schema.tables.containsKey("system_users"), "V1 基线没解析到");
         assertFalse(ownTables().isEmpty(), "没解析到 V2 及以后的表");
         SchemaModel.Table room = schema.tables.get("moozu_room");
-        assertEquals(List.of("tenant_id", "store_id", "room_no", "deleted"),
+        // PostgreSQL：唯一索引是部分索引（WHERE deleted = 0），列里不再带 deleted
+        assertEquals(List.of("tenant_id", "store_id", "room_no"),
                 room.keys.stream().filter(k -> k.unique()).findFirst().orElseThrow().columns());
     }
 
@@ -90,6 +91,48 @@ class MigrationConventionTest {
             }
         }
         assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /**
+     * PostgreSQL 行级安全：V2.4.2 的批量脚本覆盖了当时已有的 moozu 租户表；之后新建的带 tenant_id 的 moozu 表，
+     * 必须在迁移里调用 moozu_enable_tenant_rls('表名')（数据库层第二道防线）。
+     */
+    @Test
+    void newTenantTablesEnableRowLevelSecurity() throws java.io.IOException {
+        java.nio.file.Path dir = codebase.migrationDir();
+        StringBuilder all = new StringBuilder();
+        try (var files = java.nio.file.Files.list(dir)) {
+            for (java.nio.file.Path f : files.sorted().toList()) {
+                all.append(java.nio.file.Files.readString(f)).append('\n');
+            }
+        }
+        String sql = all.toString();
+        List<String> problems = new ArrayList<>();
+        for (SchemaModel.Table t : ownTables()) {
+            if (!t.name.startsWith("moozu_") || !t.hasColumn("tenant_id") || !isAfterBulkRls(t.script)) {
+                continue;
+            }
+            if (!sql.contains("moozu_enable_tenant_rls('" + t.name + "')")) {
+                problems.add(t.name + "（" + t.script + "）有 tenant_id，但没有调用 moozu_enable_tenant_rls('" + t.name + "') 开启行级安全");
+            }
+        }
+        assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
+
+    /** 脚本版本是否晚于 V2.4.2（批量开启 RLS 的脚本） */
+    static boolean isAfterBulkRls(String script) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^V(\\d+)\\.(\\d+)\\.(\\d+)__").matcher(script);
+        if (!m.find()) {
+            return false;
+        }
+        int[] v = {Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
+        int[] bulk = {2, 4, 2};
+        for (int k = 0; k < 3; k++) {
+            if (v[k] != bulk[k]) {
+                return v[k] > bulk[k];
+            }
+        }
+        return false;
     }
 
     @Test

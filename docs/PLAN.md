@@ -9,7 +9,8 @@
 - [x] T1c：启动服务，管理员登录接口可用｜验收：`/admin-api/system/auth/login` 返回 token
 - [x] T1d：新建 `moozu-framework-store` + `moozu-module-store`：经营主体、门店、区域、楼层、包房、客位；`store_id` 强制上下文；全局身份表｜验收："平台开通品牌 → 品牌建门店 → 店长只看本店"跑通
   - 剩余：全局身份的登录接入（小程序登录时查目录 → 找到全局账号 → 进入品牌）；PG 版 V2 脚本（等 T1e 结论）
-- [x] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜结论见 `docs/eval-postgresql.md`：推荐 PG 16+，有三个前提，待用户决定
+- [x] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜结论见 `docs/eval-postgresql.md`；**用户已定 PG**，已切换并对 moozu 业务表开启 RLS（V2.4.2），五套端到端在 PG 上全部通过
+  - 剩余：芋道系统表逐个盘点 @TenantIgnore 后再扩大 RLS 范围；门店级（app.store_id）RLS；云上（阿里云 RDS PG / Aurora PG）验证角色、策略与 set_config 往返开销；上 PgBouncer 前把非事务路径改为只在事务内注入
 - [x] T2：租户、门店隔离测试框架 + Mapper SQL 静态扫描，接入 CI｜验收：故意漏租户条件的用例被拦下
   - 遗留：上游风险点（TenantContextHolder 随线程继承、实体 tenantId 覆盖上下文、SmsCodeDO、文件不分租户）待决定是否打补丁
 - [x] T3：交易核心：开台会话、转房并房、追加明细账单、储值条件扣减、幂等重放、每日对账｜验收：并发测试通过（`backend/scripts/e2e/trade_concurrency_e2e.py` 30 项）

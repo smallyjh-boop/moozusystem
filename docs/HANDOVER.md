@@ -20,10 +20,13 @@
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. 等用户决定数据库（MySQL / PostgreSQL）；若选 PG，所有 V2.x 迁移脚本补 PG 版并加 RLS
+  1. 合入子代理：芋道隔离补丁（F）、计价约定配置化 + 误开台取消（G，迁移 V2.5.0，合入后要给新表补 moozu_enable_tenant_rls）
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- **数据库已切 PostgreSQL 16**（2026-12-10）：本地 `service postgresql start`，角色/库用 `backend/scripts/db/init-postgres.sql` 初始化；MySQL 不再使用
+- RLS：应用连接经 `TenantRlsConnections` 把 TenantContextHolder 写入 `app.tenant_id`（事务内 SET LOCAL，非事务会话级并在归还时重置）；没有租户上下文时 moozu 租户表返回 0 行；`@TenantIgnore` 不放开 RLS，跨租户必须走 platform 数据源（见 StoreMigrationService）
+- PG 坑：未加引号的列别名会被转小写；`deleted` 是 smallint；jsonb 列靠 URL `stringtype=unspecified`
 - 构建必须 UTF-8 环境（芋道测试资源有中文文件名）：`export LC_ALL=C.UTF-8 LANG=C.UTF-8`
 - 芋道种子数据含示例云密钥，已清除；以后合入上游 SQL 要先扫密钥（GitHub 推送保护会拦）
 - Flyway 关闭了占位符替换（种子数据里有 `${...}`）
@@ -31,7 +34,6 @@
 - 唯一键带 `deleted`（bit）：同一键逻辑删除两次会冲突，芋道同样的问题，后续统一改为删除时间戳
 - 雪花 ID 的 workerId 目前用 MyBatis Plus 默认算法，多节点部署前要显式配置
 - 原型压测会占满临时端口，可能抢到 48080：已用 `sysctl -w net.ipv4.ip_local_reserved_ports=48080` 规避（容器重启需重设）
-- PG 的 V2 脚本还没写，等用户对 T1e 结论拍板
 - "0 时长不收低消"、"赠送从最后一段扣"、"转房低消取各段最大"是规则原型自定的业务约定，待产品确认
 - Flyway 版本：V2.2.0 由主线占用，T6 用 V2.3.0（`V2.3.0__moozu_edge.sql`）；已跑过 V2.3.0 但没有 V2.2.0 的库（如演练库 moozu_t6）合入主线后会报乱序，直接删库重建
 - 交易写接口（`/admin-api/trade/**` 的 POST）现在经过租约守卫：门店租约在网关且未过期时，非网关来源返回 1_102_000_000；网关来源必须带签名与当前 fencing token

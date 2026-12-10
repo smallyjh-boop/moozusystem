@@ -15,8 +15,8 @@ public interface SvLedgerMapper extends BaseMapperX<SvLedgerDO> {
         return selectOne(SvLedgerDO::getIdempotencyKey, key);
     }
 
-    /** 每个账户的流水合计（对账用）；租户条件由拦截器追加 */
-    @Select("SELECT account_id AS accountId, SUM(principal_delta) AS principalSum, SUM(bonus_delta) AS bonusSum, "
+    /** 每个账户的流水合计（对账用）；租户条件由拦截器追加。别名用小写下划线（PostgreSQL 会把未加引号的别名转小写） */
+    @Select("SELECT account_id, SUM(principal_delta) AS principal_sum, SUM(bonus_delta) AS bonus_sum, "
             + "COUNT(*) AS entries FROM moozu_sv_ledger WHERE deleted = 0 GROUP BY account_id")
     List<Map<String, Object>> sumByAccount();
 

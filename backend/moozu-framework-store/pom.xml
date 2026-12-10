@@ -37,6 +37,12 @@
             <artifactId>yudao-spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 行级安全的真实 PostgreSQL 测试（设置 MOOZU_PG_URL 时运行） -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- 测试 MQ 消费路径的租户上下文（TenantRedisMessageInterceptor） -->
         <dependency>
             <groupId>cn.iocoder.boot</groupId>

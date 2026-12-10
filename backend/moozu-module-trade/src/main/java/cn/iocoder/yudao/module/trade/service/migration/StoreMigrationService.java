@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import com.baomidou.dynamic.datasource.DynamicRoutingDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,7 +23,8 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 /**
  * 门店迁移（同一单元内）：把一家门店及其门店级数据从原品牌迁到目标品牌。
  *
- * 平台级操作：直接用 JDBC 执行，每条 SQL 都显式带 tenant_id / store_id 条件，不经过租户和门店拦截器。
+ * 平台级操作：用平台数据源（数据库角色 moozu_platform）直接 JDBC 执行，每条 SQL 都显式带 tenant_id / store_id 条件，
+ * 不经过租户和门店拦截器，也不受行级安全的租户策略约束。
  * 门店级表从 MyBatis Plus 元数据中自动发现（所有继承 StoreBaseDO 的实体），新模块的表不会漏迁。
  *
  * 规则：
@@ -37,18 +40,32 @@ public class StoreMigrationService {
 
     private static final String STAFF_TABLE = "moozu_store_staff";
 
+    /** 平台数据源名（数据库角色 moozu_platform，RLS 由 platform_all 策略放行） */
+    public static final String PLATFORM_DS = "platform";
+
     @Resource
     private DataSource dataSource;
-    @Resource
-    private TransactionTemplate transactionTemplate;
 
-    private NamedParameterJdbcTemplate jdbc;
+    private volatile NamedParameterJdbcTemplate jdbc;
+    private volatile TransactionTemplate transactionTemplate;
 
+    /** 平台级跨租户操作必须走平台数据源：应用数据源在 PostgreSQL 行级安全下只能看到当前租户 */
     private NamedParameterJdbcTemplate jdbc() {
         if (jdbc == null) {
-            jdbc = new NamedParameterJdbcTemplate(dataSource);
+            synchronized (this) {
+                if (jdbc == null) {
+                    DataSource platform = ((DynamicRoutingDataSource) dataSource).getDataSource(PLATFORM_DS);
+                    transactionTemplate = new TransactionTemplate(new DataSourceTransactionManager(platform));
+                    jdbc = new NamedParameterJdbcTemplate(platform);
+                }
+            }
         }
         return jdbc;
+    }
+
+    private TransactionTemplate tx() {
+        jdbc();
+        return transactionTemplate;
     }
 
     @Data
@@ -120,7 +137,7 @@ public class StoreMigrationService {
             return report;
         }
         try {
-            transactionTemplate.executeWithoutResult(status -> {
+            tx().executeWithoutResult(status -> {
                 move(req, report);
                 report.setAfter(snapshot(req.getToTenantId(), req.getStoreId(), report.getExclusiveSvAccountIds(),
                         report.getStoreTables()));
@@ -176,7 +193,7 @@ public class StoreMigrationService {
                 "SELECT account_id, SUM(CASE WHEN occurred_store_id = :store THEN 1 ELSE 0 END) AS here, "
                         + "SUM(CASE WHEN occurred_store_id IS NULL OR occurred_store_id <> :store THEN 1 ELSE 0 END) AS elsewhere "
                         + "FROM moozu_sv_ledger WHERE tenant_id = :from AND deleted = 0 GROUP BY account_id "
-                        + "HAVING here > 0", params(req));
+                        + "HAVING SUM(CASE WHEN occurred_store_id = :store THEN 1 ELSE 0 END) > 0", params(req));
         for (Map<String, Object> row : rows) {
             Long accountId = ((Number) row.get("account_id")).longValue();
             if (((Number) row.get("elsewhere")).longValue() == 0) {

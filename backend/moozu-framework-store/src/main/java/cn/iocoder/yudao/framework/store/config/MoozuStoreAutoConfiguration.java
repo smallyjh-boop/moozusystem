@@ -41,6 +41,16 @@ public class MoozuStoreAutoConfiguration {
         return new MybatisExceptionTranslatorWarmup(templates);
     }
 
+    /**
+     * PostgreSQL 行级安全：把租户上下文同步到会话变量 app.tenant_id（数据库层第二道防线，见 V2.4.2 迁移）。
+     * static：BeanPostProcessor 要尽早注册。
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix = "moozu.rls", name = "enable", havingValue = "true")
+    public static cn.iocoder.yudao.framework.store.core.rls.TenantRlsDataSourcePostProcessor tenantRlsDataSourcePostProcessor() {
+        return new cn.iocoder.yudao.framework.store.core.rls.TenantRlsDataSourcePostProcessor();
+    }
+
     @Bean
     public StoreIgnoreAspect storeIgnoreAspect() {
         return new StoreIgnoreAspect();

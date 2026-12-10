@@ -54,8 +54,8 @@ public class ReconcileService {
     private void checkStoredValue(Report report) {
         Map<Long, long[]> sums = new HashMap<>();
         for (Map<String, Object> row : ledgerMapper.sumByAccount()) {
-            sums.put(((Number) row.get("accountId")).longValue(), new long[]{
-                    ((Number) row.get("principalSum")).longValue(), ((Number) row.get("bonusSum")).longValue()});
+            sums.put(((Number) row.get("account_id")).longValue(), new long[]{
+                    ((Number) row.get("principal_sum")).longValue(), ((Number) row.get("bonus_sum")).longValue()});
         }
         for (SvAccountDO account : accountMapper.selectList()) {
             long[] sum = sums.getOrDefault(account.getId(), new long[]{0, 0});
