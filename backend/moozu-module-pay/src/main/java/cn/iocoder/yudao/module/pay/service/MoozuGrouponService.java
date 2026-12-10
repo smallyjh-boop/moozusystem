@@ -169,6 +169,12 @@ public class MoozuGrouponService {
                 idempotencyKey);
     }
 
+    /** 本店按营业日分页（可选状态、平台） */
+    public cn.iocoder.yudao.framework.common.pojo.PageResult<MoozuPayGrouponDO> page(java.time.LocalDate businessDate,
+            String status, String platform, cn.iocoder.yudao.framework.common.pojo.PageParam page) {
+        return moozuPayGrouponMapper.selectPageByBusinessDate(page, businessDate, status, platform);
+    }
+
     public List<MoozuPayGrouponDO> listByBill(Long billId) {
         return moozuPayGrouponMapper.selectListByBillId(billId);
     }

@@ -79,6 +79,90 @@
       </el-table-column>
     </el-table>
   </ContentWrap>
+
+  <ContentWrap>
+    <el-form inline @submit.prevent>
+      <el-form-item label="营业日">
+        <el-date-picker
+          v-model="dayList.date"
+          type="date"
+          value-format="YYYY-MM-DD"
+          :clearable="false"
+          style="width: 150px"
+          data-testid="groupon-day"
+          @change="loadDay(1)"
+        />
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select
+          v-model="dayList.status"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="loadDay(1)"
+        >
+          <el-option label="核销中" value="REDEEMING" />
+          <el-option label="已核销" value="REDEEMED" />
+          <el-option label="已撤销" value="REVOKED" />
+          <el-option label="失败" value="FAILED" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="平台">
+        <el-select
+          v-model="dayList.platform"
+          clearable
+          placeholder="全部"
+          style="width: 100px"
+          @change="loadDay(1)"
+        >
+          <el-option label="美团" value="MEITUAN" />
+          <el-option label="抖音" value="DOUYIN" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button data-testid="groupon-day-query" @click="loadDay(1)">查询当日核销</el-button>
+      </el-form-item>
+    </el-form>
+    <el-table
+      :data="dayList.rows"
+      size="small"
+      data-testid="groupon-day-table"
+      empty-text="当日没有核销"
+    >
+      <el-table-column label="账单" min-width="170">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="billId = String(row.billId)">{{
+            row.billId
+          }}</el-button>
+        </template>
+      </el-table-column>
+      <el-table-column label="平台" width="80">
+        <template #default="{ row }">{{ CHANNEL_LABELS[row.platform] || row.platform }}</template>
+      </el-table-column>
+      <el-table-column label="券码" prop="couponCode" width="160" />
+      <el-table-column label="套餐" prop="dealName" min-width="140" />
+      <el-table-column label="面值" width="110">
+        <template #default="{ row }">{{ fmtMoney(row.amount) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="核销时间" width="160">
+        <template #default="{ row }">{{ fmtTime(row.redeemedAtUtc || row.createdAtUtc) }}</template>
+      </el-table-column>
+    </el-table>
+    <el-pagination
+      v-if="dayList.total > dayList.pageSize"
+      class="mt-8px"
+      layout="total, prev, pager, next"
+      :total="dayList.total"
+      :page-size="dayList.pageSize"
+      :current-page="dayList.pageNo"
+      @current-change="loadDay"
+    />
+  </ContentWrap>
 </template>
 
 <script lang="ts" setup>
@@ -88,7 +172,14 @@ import * as PayApi from '@/api/moozu/pay'
 import type { GrouponCouponInfo, GrouponVO } from '@/api/moozu/pay'
 import { fmtMoney, IdempotentAction } from '@/views/moozu/common'
 import BillPicker from '@/views/moozu/backoffice/BillPicker.vue'
-import { CHANNEL_LABELS, fmtTime, statusLabel, statusType } from '@/views/moozu/backoffice/labels'
+import {
+  CHANNEL_LABELS,
+  fmtTime,
+  statusLabel,
+  statusType,
+  useStoreDay
+} from '@/views/moozu/backoffice/labels'
+import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'MoozuPayGroupon' })
 
@@ -103,6 +194,30 @@ const load = async () => {
   list.value = billId.value ? await PayApi.listGrouponsByBill(billId.value) : []
 }
 watch(billId, load)
+
+// 当日核销记录（按营业日分页）
+const dayList = reactive({
+  date: useStoreDay(),
+  status: '',
+  platform: '',
+  rows: [] as GrouponVO[],
+  total: 0,
+  pageNo: 1,
+  pageSize: 20
+})
+const loadDay = async (pageNo = dayList.pageNo) => {
+  dayList.pageNo = pageNo
+  const page = await PayApi.pageGroupons({
+    businessDate: dayList.date,
+    status: dayList.status || undefined,
+    platform: dayList.platform || undefined,
+    pageNo,
+    pageSize: dayList.pageSize
+  })
+  dayList.rows = page.list
+  dayList.total = page.total
+}
+useStorePage(() => loadDay(1))
 
 const doPrepare = async () => {
   coupon.value = await PayApi.prepareGroupon({ platform: form.platform, code: form.code.trim() })
@@ -124,6 +239,7 @@ const doRedeem = async () => {
     form.code = ''
     coupon.value = undefined
     await load()
+    await loadDay()
   } finally {
     busy.value = false
   }
@@ -139,5 +255,6 @@ const doRevoke = async (row: GrouponVO) => {
   )
   ElMessage.success('已撤销')
   await load()
+  await loadDay()
 }
 </script>

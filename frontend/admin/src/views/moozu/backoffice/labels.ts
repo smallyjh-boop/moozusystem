@@ -1,6 +1,8 @@
-// 后台管理页（收银 / 包房服务 / 报表与防飞单 / 设备 / 平台运营）共用：状态文案、时间格式化、最近账单。
+// 后台管理页（收银 / 包房服务 / 报表与防飞单 / 设备 / 平台运营）共用：状态文案、时间格式化、门店营业日。
 
-import { getStoreId } from '@/utils/auth'
+import { ref, watch } from 'vue'
+import { useMoozuStoreWithOut } from '@/store/modules/moozuStore'
+import { storeBusinessDate } from '@/views/moozu/adminHelpers'
 
 /** 收款方式（与后端 MoozuPayMethods、交易 BillService 一致） */
 export const PAY_METHOD_LABELS: Record<string, string> = {
@@ -126,12 +128,8 @@ export const fmtTime = (v?: number | string | null) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-/** 本地日期 yyyy-MM-dd（营业日默认取今天；凌晨营业日切换前的单据请手动选前一天） */
-export const todayStr = (offsetDays = 0) => {
-  const d = new Date(Date.now() + offsetDays * 86400000)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-}
+/** 当前门店营业日 yyyy-MM-dd（可加减天数）：按门店时区和营业日切换时间计算，见 storeToday */
+export const todayStr = (offsetDays = 0) => storeToday(offsetDays)
 
 /**
  * 门店当地"墙上时间"（预订等按门店当地时间提交的字段用；浏览器时区可能和门店不同）。
@@ -168,35 +166,37 @@ export const wallClockStr = (d: Date) => {
 export const fmtBps = (bps?: number | null) =>
   bps === undefined || bps === null ? '-' : (bps / 100).toFixed(2) + '%'
 
-// ==================== 最近账单（收银台写入，收银各页选账单用） ====================
-// 后端没有"按营业日列账单"的接口（见 HANDOVER 待补），退款 / 团购 / 支付单 / 打印这些按账单查询的页面
-// 用"当前在台会话 + 本机最近处理过的账单"作为候选，也可直接输入账单编号。
+// ==================== 门店营业日 ====================
 
-export interface RecentBill {
-  billId: string
-  sessionId: string
-  label: string
-  at: number
+/**
+ * 当前门店的营业日 yyyy-MM-dd（门店时区 + 营业日切换时间，见 adminHelpers.storeBusinessDate），可加减天数。
+ * 门店信息未加载时退回浏览器本地日期。收银 / 服务 / 报表 / 设备各页的日期框默认值都用它。
+ */
+export const storeToday = (offsetDays = 0) => {
+  const base = storeBusinessDate(useMoozuStoreWithOut().currentStore as any)
+  if (!offsetDays) return base
+  const [y, m, d] = base.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays))
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${dt.getUTCFullYear()}-${p(dt.getUTCMonth() + 1)}-${p(dt.getUTCDate())}`
 }
 
-const recentKey = () => 'moozu-recent-bills:' + (getStoreId() || '')
-
-export const getRecentBills = (): RecentBill[] => {
-  try {
-    return JSON.parse(localStorage.getItem(recentKey()) || '[]')
-  } catch {
-    return []
-  }
-}
-
-export const rememberBill = (b: Omit<RecentBill, 'at'>) => {
-  if (!b.billId) return
-  const list = getRecentBills().filter((x) => x.billId !== String(b.billId))
-  list.unshift({
-    billId: String(b.billId),
-    sessionId: String(b.sessionId),
-    label: b.label,
-    at: Date.now()
-  })
-  localStorage.setItem(recentKey(), JSON.stringify(list.slice(0, 30)))
+/**
+ * 日期框用的营业日 ref：默认当前门店营业日；门店列表加载完成 / 切换门店时，若用户还没手动改过日期则跟着更新。
+ */
+export const useStoreDay = (offsetDays = 0) => {
+  const moozuStore = useMoozuStoreWithOut()
+  const day = ref(storeToday(offsetDays))
+  let auto = day.value
+  watch(
+    () => moozuStore.currentStore,
+    () => {
+      if (day.value === auto) {
+        auto = storeToday(offsetDays)
+        day.value = auto
+      }
+    },
+    { flush: 'sync' }
+  )
+  return day
 }

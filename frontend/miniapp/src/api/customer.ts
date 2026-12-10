@@ -183,6 +183,10 @@ const k = (p: string) => newIdempotencyKey(p).slice(0, 40)
 export const karaokeCapabilities = () =>
   request<RoomCapabilities>('/karaoke/capabilities', { auth: roomAuth(), api: 'app' })
 
+/** 当前顾客能否切歌 / 删歌 / 置顶 / 控制播放（门店配置 karaoke.guest.controlPermission：ALL / BOUND_MEMBER） */
+export const karaokeControlPermission = () =>
+  request<boolean>('/karaoke/control-permission', { auth: roomAuth(), api: 'app' })
+
 export const searchSongs = (keyword: string, pageNo = 1, pageSize = 20) =>
   request<{ total: number; list: SongInfo[] }>('/karaoke/song/search', {
     query: { keyword, pageNo, pageSize },

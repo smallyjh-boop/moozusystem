@@ -93,4 +93,14 @@ class SvcRulesTest {
         assertTrue(g.create(1, 2, 3, "R1", 100, "CNY").paymentRef().startsWith("MOCK-"));
     }
 
+    @Test
+    void noShowDepositHandling() {
+        // 已收：按配置没收 / 退回；待支付：作废；其余不变
+        assertEquals("FORFEITED", ReservationService.noShowDepositStatus("PAID", true));
+        assertEquals("REFUNDED", ReservationService.noShowDepositStatus("PAID", false));
+        assertEquals("NONE", ReservationService.noShowDepositStatus("PENDING", true));
+        assertEquals("NONE", ReservationService.noShowDepositStatus("PENDING", false));
+        assertEquals("NONE", ReservationService.noShowDepositStatus("NONE", true));
+    }
+
 }

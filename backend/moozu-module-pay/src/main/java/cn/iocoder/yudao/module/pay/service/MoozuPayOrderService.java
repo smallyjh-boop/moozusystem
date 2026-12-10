@@ -451,6 +451,12 @@ public class MoozuPayOrderService {
         return new OrderRef(o.getOrderNo(), o.getChannel(), o.getSubMchId());
     }
 
+    /** 本店按营业日分页（可选状态、通道） */
+    public cn.iocoder.yudao.framework.common.pojo.PageResult<MoozuPayOrderDO> page(java.time.LocalDate businessDate, String status,
+            String channel, cn.iocoder.yudao.framework.common.pojo.PageParam page) {
+        return moozuPayOrderMapper.selectPageByBusinessDate(page, businessDate, status, channel);
+    }
+
     public List<MoozuPayOrderDO> listByBill(Long billId) {
         return moozuPayOrderMapper.selectListByBillId(billId);
     }

@@ -6,8 +6,10 @@ import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.member.dal.dataobject.BrandMemberDO;
 import cn.iocoder.yudao.module.member.service.BrandMemberService;
+import cn.iocoder.yudao.module.roomsvc.dal.dataobject.ReservationAuditDO;
 import cn.iocoder.yudao.module.roomsvc.dal.dataobject.ReservationDO;
 import cn.iocoder.yudao.module.roomsvc.dal.dataobject.ReservationLockDO;
+import cn.iocoder.yudao.module.roomsvc.dal.mysql.ReservationAuditMapper;
 import cn.iocoder.yudao.module.roomsvc.dal.mysql.ReservationLockMapper;
 import cn.iocoder.yudao.module.roomsvc.dal.mysql.ReservationMapper;
 import cn.iocoder.yudao.module.roomsvc.framework.SvcConfigKeys;
@@ -61,6 +63,8 @@ public class ReservationService {
     private ReservationMapper reservationMapper;
     @Resource
     private ReservationLockMapper reservationLockMapper;
+    @Resource
+    private ReservationAuditMapper reservationAuditMapper;
     @Resource
     private RoomMapper roomMapper;
     @Resource
@@ -307,6 +311,80 @@ public class ReservationService {
             }
         });
         return view(reservationMapper.selectById(r.getId()));
+    }
+
+    // ==================== 手动标记爽约 ====================
+
+    /**
+     * 手动标记爽约（B2）：只能标记待到店（BOOKED）的预订；须已过保留时间，否则要经理强制（force 且有强制权限）。
+     * 定金按配置 service.reservation.forfeitDepositOnNoShow 处理：已收的没收（FORFEITED）或退回（REFUNDED，线上走通道退款，
+     * 现金当面退）；未付的作废（NONE）。状态条件更新与审计记录同一事务（并发标记 / 到店 / 取消只有一个成功）。
+     *
+     * @param canForce 操作人是否有 service:reservation:no-show-force
+     */
+    public ReservationView markNoShow(Long reservationId, String reason, boolean force, Long operator, boolean canForce) {
+        if (StrUtil.isBlank(reason)) {
+            throw exception(RESERVATION_NO_SHOW_REASON_REQUIRED);
+        }
+        ReservationDO r = validate(reservationId);
+        if (!ReservationDO.BOOKED.equals(r.getStatus())) {
+            throw exception(RESERVATION_STATUS_INVALID, r.getStatus(), "标记爽约");
+        }
+        LocalDateTime now = svcContext.nowUtc();
+        boolean due = !r.getHoldUntilUtc().isAfter(now);
+        if (!due && !force) {
+            throw exception(RESERVATION_NO_SHOW_NOT_DUE, SvcContext.toLocal(svcContext.store(), r.getHoldUntilUtc()).toString());
+        }
+        if (!due && !canForce) {
+            throw exception(RESERVATION_NO_SHOW_FORCE_DENIED);
+        }
+        boolean forfeit = configService.getBool(SvcConfigKeys.RESERVATION_FORFEIT_ON_NO_SHOW);
+        String depositBefore = r.getDepositStatus();
+        String depositAfter = noShowDepositStatus(depositBefore, forfeit);
+        boolean forced = !due;
+        transactionTemplate.executeWithoutResult(tx -> {
+            String text = (forced ? "经理强制标记爽约：" : "手动标记爽约：") + reason.trim();
+            if (reservationMapper.markNoShow(r.getId(), now, StrUtil.maxLength(text, 250), depositAfter, forced) != 1) {
+                throw exception(RESERVATION_STATUS_INVALID, reservationMapper.selectById(r.getId()).getStatus(), "标记爽约");
+            }
+            ReservationAuditDO a = new ReservationAuditDO();
+            a.setReservationId(r.getId());
+            a.setReservationNo(r.getReservationNo());
+            a.setAction(ReservationAuditDO.ACTION_NO_SHOW);
+            a.setForced(forced);
+            a.setReason(StrUtil.maxLength(reason.trim(), 250));
+            a.setStatusBefore(r.getStatus());
+            a.setDepositStatusBefore(depositBefore);
+            a.setDepositStatusAfter(depositAfter);
+            a.setDepositAmount(r.getDepositAmount());
+            a.setHoldUntilUtc(r.getHoldUntilUtc());
+            a.setBusinessDate(r.getBusinessDate());
+            a.setOccurredAtUtc(now);
+            a.setOperatorUserId(operator);
+            reservationAuditMapper.insert(a);
+            if (ReservationDO.DEPOSIT_REFUNDED.equals(depositAfter) && !DEPOSIT_CASH.equals(r.getDepositMethod())) {
+                DepositPaymentGateway gateway = depositGateways.getIfAvailable();
+                if (gateway != null) {
+                    gateway.refund(r.getDepositPaymentRef(), r.getDepositAmount(), r.getCurrency());
+                }
+            }
+        });
+        return view(reservationMapper.selectById(r.getId()));
+    }
+
+    /** 爽约时的定金状态：已收 → 没收 / 退回（按配置）；待支付 → 作废；其余不变 */
+    static String noShowDepositStatus(String depositStatus, boolean forfeit) {
+        if (ReservationDO.DEPOSIT_PAID.equals(depositStatus)) {
+            return forfeit ? ReservationDO.DEPOSIT_FORFEITED : ReservationDO.DEPOSIT_REFUNDED;
+        }
+        if (ReservationDO.DEPOSIT_PENDING.equals(depositStatus)) {
+            return ReservationDO.DEPOSIT_NONE;
+        }
+        return depositStatus;
+    }
+
+    public List<ReservationAuditDO> audits(Long reservationId, LocalDate businessDate) {
+        return reservationAuditMapper.selectListByFilter(reservationId, businessDate);
     }
 
     /** 取消时是否退定金：freeCancelMinutes = 0 一律退；否则距开始不少于该分钟数才退 */

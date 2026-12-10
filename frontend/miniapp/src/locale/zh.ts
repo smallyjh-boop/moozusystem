@@ -90,7 +90,8 @@ export default {
     added: '已点：{title}',
     topped: '已置顶',
     removed: '已删除',
-    sent: '已发送'
+    sent: '已发送',
+    noControl: '本店只允许本单绑定的会员切歌、删歌、置顶和控制播放；你仍可以点歌。到「会员中心」登录并绑定本单后即可操作'
   },
   service: {
     order: '点单',

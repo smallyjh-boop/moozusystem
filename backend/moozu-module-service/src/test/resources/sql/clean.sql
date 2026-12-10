@@ -12,6 +12,7 @@ DELETE FROM "moozu_svc_wine";
 DELETE FROM "moozu_svc_wine_log";
 DELETE FROM "moozu_svc_reservation";
 DELETE FROM "moozu_svc_reservation_lock";
+DELETE FROM "moozu_svc_reservation_audit";
 DELETE FROM "moozu_svc_corp_customer";
 DELETE FROM "moozu_svc_corp_signer";
 DELETE FROM "moozu_svc_corp_charge";

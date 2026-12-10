@@ -55,6 +55,7 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
     @Resource private WineLogMapper wineLogMapper;
     @Resource private ReservationMapper reservationMapper;
     @Resource private ReservationLockMapper reservationLockMapper;
+    @Resource private ReservationAuditMapper reservationAuditMapper;
     @Resource private SvcCategoryMapper svcCategoryMapper;
     @Resource private SvcProductMapper svcProductMapper;
     @Resource private SvcSkuMapper svcSkuMapper;
@@ -90,7 +91,8 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
                 new StoreLevel<>("moozu_svc_wine", wineDepositMapper, () -> wine(3), WineDepositDO::getId, WineDepositDO::setId),
                 new StoreLevel<>("moozu_svc_wine_log", wineLogMapper, () -> wineLog(0L), WineLogDO::getId, WineLogDO::setId),
                 new StoreLevel<>("moozu_svc_reservation", reservationMapper, this::reservation, ReservationDO::getId, ReservationDO::setId),
-                new StoreLevel<>("moozu_svc_reservation_lock", reservationLockMapper, this::lockRow, ReservationLockDO::getId, ReservationLockDO::setId));
+                new StoreLevel<>("moozu_svc_reservation_lock", reservationLockMapper, this::lockRow, ReservationLockDO::getId, ReservationLockDO::setId),
+                new StoreLevel<>("moozu_svc_reservation_audit", reservationAuditMapper, this::rsvAudit, ReservationAuditDO::getId, ReservationAuditDO::setId));
         for (long tenant : List.of(T1, T2)) {
             TenantUtils.execute(tenant, () -> {
                 SvcCategoryDO c = new SvcCategoryDO();
@@ -276,6 +278,20 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         r.setDepositPaymentRef("MOCK-SAME");
         r.setIdempotencyKey("same-rsv");
         return r;
+    }
+
+    private ReservationAuditDO rsvAudit() {
+        ReservationAuditDO a = new ReservationAuditDO();
+        a.setReservationId(1L);
+        a.setReservationNo("R0001");
+        a.setAction(ReservationAuditDO.ACTION_NO_SHOW);
+        a.setForced(false);
+        a.setReason("没来");
+        a.setStatusBefore(ReservationDO.BOOKED);
+        a.setDepositAmount(10000L);
+        a.setBusinessDate(DAY);
+        a.setOccurredAtUtc(T0);
+        return a;
     }
 
     private ReservationLockDO lockRow() {
@@ -482,6 +498,33 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         for (long other : others(own)) {
             assertEquals(ReservationDO.BOOKED, raw("moozu_svc_reservation", row("moozu_svc_reservation", other)).get("status"));
         }
+    }
+
+    @Test
+    void manualNoShowAndAuditStayInStore() {
+        long own = s(T1, 1);
+        Long ownId = row("moozu_svc_reservation", own);
+        // 审计列表（按预订 / 营业日）只看本店
+        assertEquals(List.of(row("moozu_svc_reservation_audit", own)), in(T1, own, () ->
+                reservationAuditMapper.selectListByFilter(1L, DAY)).stream().map(ReservationAuditDO::getId).toList());
+        assertEquals(1, in(T1, own, () -> reservationAuditMapper.selectListByFilter(null, null)).size());
+        for (long other : others(own)) {
+            Long otherId = row("moozu_svc_reservation", other);
+            assertEquals(0, in(T1, own, () -> reservationMapper.markNoShow(otherId, T0.plusMinutes(20), "x",
+                    ReservationDO.DEPOSIT_FORFEITED, true)), "强制标记也改不到别的门店 / 品牌");
+            assertEquals(ReservationDO.BOOKED, raw("moozu_svc_reservation", otherId).get("status"));
+        }
+        // 未过保留时间：不强制改不了；强制可以；只改一次
+        assertEquals(0, in(T1, own, () -> reservationMapper.markNoShow(ownId, T0, "x", ReservationDO.DEPOSIT_REFUNDED, false)));
+        assertEquals(1, in(T1, own, () -> reservationMapper.markNoShow(ownId, T0, "强制", ReservationDO.DEPOSIT_REFUNDED, true)));
+        assertEquals(0, in(T1, own, () -> reservationMapper.markNoShow(ownId, T0, "again", ReservationDO.DEPOSIT_FORFEITED, true)));
+        Map<String, Object> mine = raw("moozu_svc_reservation", ownId);
+        assertEquals(ReservationDO.NO_SHOW, mine.get("status"));
+        assertEquals(ReservationDO.DEPOSIT_REFUNDED, mine.get("deposit_status"));
+        // 已过保留时间：不强制也可以（另一家本租户门店的另一行，在它自己的上下文里）
+        long own2 = s(T1, 2);
+        Long id2 = row("moozu_svc_reservation", own2);
+        assertEquals(1, in(T1, own2, () -> reservationMapper.markNoShow(id2, T0.plusMinutes(15), "过时", ReservationDO.DEPOSIT_FORFEITED, false)));
     }
 
     @Test

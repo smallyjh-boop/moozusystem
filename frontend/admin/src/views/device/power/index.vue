@@ -112,12 +112,12 @@ import type { RoomStatusVO } from '@/api/moozu'
 import * as DeviceApi from '@/api/moozu/device'
 import type { PowerIntervalVO, SessionPowerCheckVO } from '@/api/moozu/device'
 import { fmtMinutes } from '@/views/moozu/common'
-import { fmtTime, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'MoozuDevicePower' })
 
-const date = ref(todayStr())
+const date = useStoreDay()
 const roomId = ref('')
 const sessionId = ref('')
 const rooms = ref<RoomStatusVO[]>([])

@@ -146,7 +146,13 @@ import { ElMessage } from 'element-plus'
 import * as AuditApi from '@/api/moozu/audit'
 import type { StoreDailyDimVO, StoreDailyReportVO } from '@/api/moozu/audit'
 import { fmtMoney } from '@/views/moozu/common'
-import { PAY_METHOD_LABELS, fmtBps, fmtTime, todayStr } from '@/views/moozu/backoffice/labels'
+import {
+  PAY_METHOD_LABELS,
+  fmtBps,
+  fmtTime,
+  todayStr,
+  useStoreDay
+} from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'ReportDaily' })
@@ -168,7 +174,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   ADJUST: '调整'
 }
 
-const date = ref(todayStr())
+const date = useStoreDay()
 const report = ref<StoreDailyReportVO | null>(null)
 const dims = ref<StoreDailyDimVO[]>([])
 const recent = ref<StoreDailyReportVO[]>([])

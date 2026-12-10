@@ -195,7 +195,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as AuditApi from '@/api/moozu/audit'
 import type { AuthGrantVO, GeneratedCodeVO, SensitiveOpLogVO } from '@/api/moozu/audit'
 import { fmtMoney, toMinorUnits } from '@/views/moozu/common'
-import { fmtTime, statusLabel, statusType, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, statusLabel, statusType, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'AuditAuth' })
@@ -223,7 +223,7 @@ const opNames = (s?: string) =>
     .join('、')
 
 const tab = ref('code')
-const date = ref(todayStr())
+const date = useStoreDay()
 const gen = reactive({
   opTypes: ['DISCOUNT', 'VOID_ITEM'] as string[],
   maxAmount: '100',

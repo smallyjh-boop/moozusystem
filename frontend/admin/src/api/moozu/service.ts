@@ -355,6 +355,34 @@ export const listReservations = (params: {
   mobile?: string
 }): Promise<ReservationViewVO[]> => request.get({ url: '/service/reservation/list', params })
 
+/** 手动标记爽约：必填原因；未过保留时间需 force（经理权限）；定金按门店配置没收或退回 */
+export const markReservationNoShow = (data: {
+  reservationId: Id
+  reason: string
+  force?: boolean
+}): Promise<ReservationViewVO> => request.post({ url: '/service/reservation/no-show', data })
+
+export interface ReservationAuditVO {
+  id: Id
+  reservationId: Id
+  reservationNo: string
+  action: string
+  forced: boolean
+  reason: string
+  statusBefore: string
+  depositStatusBefore?: string
+  depositStatusAfter?: string
+  depositAmount: number
+  businessDate: string
+  occurredAtUtc: number
+  operatorUserId?: Id
+}
+
+export const listReservationAudits = (params: {
+  reservationId?: Id
+  businessDate?: string
+}): Promise<ReservationAuditVO[]> => request.get({ url: '/service/reservation/audit/list', params })
+
 export const getNoShowCount = (mobile: string, countryCode?: string): Promise<number> =>
   request.get({ url: '/service/reservation/no-show-count', params: { mobile, countryCode } })
 

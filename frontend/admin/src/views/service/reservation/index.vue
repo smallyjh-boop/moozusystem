@@ -103,7 +103,7 @@
             }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="270" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
             <template v-if="row.reservation.status === 'BOOKED'">
               <el-button
@@ -125,6 +125,14 @@
                 到店开台
               </el-button>
               <el-button link type="danger" @click="doCancel(row)">取消</el-button>
+              <el-button
+                link
+                type="warning"
+                :data-testid="'rsv-noshow-' + row.reservation.guestName"
+                @click="openNoShow(row)"
+              >
+                标记爽约
+              </el-button>
             </template>
             <el-button
               v-if="row.reservation.sessionId"
@@ -132,7 +140,12 @@
               @click="goCashier(row.reservation.sessionId)"
               >去收银</el-button
             >
-            <el-button link @click="current = row">详情</el-button>
+            <el-button
+              link
+              :data-testid="'rsv-detail-' + row.reservation.guestName"
+              @click="current = row"
+              >详情</el-button
+            >
           </template>
         </el-table-column>
       </el-table>
@@ -140,7 +153,7 @@
         type="info"
         :closable="false"
         class="mt-8px"
-        title="超过保留时间未到店的预订由定时任务自动标为爽约（按门店配置没收定金）；取消时可选择是否退定金。到店开台后，结账时可在收银台用定金抵扣。"
+        title="超过保留时间未到店的预订会自动标为爽约，也可手动「标记爽约」（必填原因；还没过保留时间要经理强制）；定金按门店配置没收或退回。取消时可选择是否退定金。到店开台后，结账时可在收银台用定金抵扣。"
       />
     </template>
   </ContentWrap>
@@ -179,7 +192,71 @@
         current.reservation.remark || '-'
       }}</el-descriptions-item>
     </el-descriptions>
+    <template v-if="audits.length">
+      <div class="font-bold my-8px">操作审计</div>
+      <el-table :data="audits" size="small" data-testid="rsv-audit-table">
+        <el-table-column label="时间" width="150">
+          <template #default="{ row }">{{ fmtTime(row.occurredAtUtc) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">{{ row.forced ? '强制标记爽约' : '标记爽约' }}</template>
+        </el-table-column>
+        <el-table-column label="定金">
+          <template #default="{ row }"
+            >{{ statusLabel(row.depositStatusBefore) }} →
+            {{ statusLabel(row.depositStatusAfter) }}</template
+          >
+        </el-table-column>
+        <el-table-column label="原因" prop="reason" show-overflow-tooltip />
+      </el-table>
+    </template>
   </el-drawer>
+
+  <el-dialog v-model="noShowDlg.visible" title="标记爽约" width="460px">
+    <el-form label-width="90px" @submit.prevent>
+      <el-form-item label="预订">
+        {{ noShowDlg.row?.reservation.guestName }} · {{ noShowDlg.row?.roomNo || '只订房型' }} ·
+        {{ noShowDlg.row?.startLocal?.slice(0, 16).replace('T', ' ') }}
+      </el-form-item>
+      <el-form-item label="保留至">
+        {{ fmtTime(noShowDlg.row?.reservation.holdUntilUtc) }}
+        <el-tag v-if="!noShowDlg.due" size="small" type="warning" class="ml-8px"
+          >未过保留时间</el-tag
+        >
+      </el-form-item>
+      <el-form-item label="定金">
+        <span v-if="noShowDlg.row?.reservation.depositStatus === 'PAID'">
+          {{
+            fmtMoney(noShowDlg.row?.reservation.depositAmount, noShowDlg.row?.reservation.currency)
+          }}
+          已收，按门店配置没收或退回
+        </span>
+        <span v-else
+          >{{ statusLabel(noShowDlg.row?.reservation.depositStatus) }}（未收的作废）</span
+        >
+      </el-form-item>
+      <el-form-item label="原因" required>
+        <el-input
+          v-model="noShowDlg.reason"
+          type="textarea"
+          :rows="2"
+          maxlength="200"
+          data-testid="rsv-noshow-reason"
+        />
+      </el-form-item>
+      <el-form-item v-if="!noShowDlg.due" label="经理强制">
+        <el-checkbox v-model="noShowDlg.force" data-testid="rsv-noshow-force"
+          >还没过保留时间，确认强制标记（需经理权限）</el-checkbox
+        >
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="noShowDlg.visible = false">取消</el-button>
+      <el-button type="warning" data-testid="rsv-noshow-confirm" @click="doNoShow"
+        >确认标记爽约</el-button
+      >
+    </template>
+  </el-dialog>
 
   <el-dialog v-model="form.visible" title="新建预订" width="520px">
     <el-form label-width="90px" @submit.prevent>
@@ -253,15 +330,15 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as Api from '@/api/moozu'
 import type { RoomStatusVO } from '@/api/moozu'
 import * as SvcApi from '@/api/moozu/service'
-import type { ReservationViewVO } from '@/api/moozu/service'
+import type { ReservationAuditVO, ReservationViewVO } from '@/api/moozu/service'
 import { ROOM_TYPES, fmtMoney, toMinorUnits, IdempotentAction } from '@/views/moozu/common'
 import {
   fmtTime,
   statusLabel,
   statusType,
   storeWallClock,
-  todayStr,
-  wallClockStr
+  wallClockStr,
+  useStoreDay
 } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
@@ -269,14 +346,18 @@ defineOptions({ name: 'SvcReservation' })
 
 const router = useRouter()
 const actions = new IdempotentAction()
-const date = ref(todayStr())
+const date = useStoreDay()
 const statusFilter = ref('')
 const rooms = ref<RoomStatusVO[]>([])
 const list = ref<ReservationViewVO[]>([])
 const current = ref<ReservationViewVO>()
 const detailVisible = ref(false)
 const noShow = ref(0)
-watch(current, (v) => (detailVisible.value = !!v))
+const audits = ref<ReservationAuditVO[]>([])
+watch(current, async (v) => {
+  detailVisible.value = !!v
+  audits.value = v ? await SvcApi.listReservationAudits({ reservationId: v.reservation.id }) : []
+})
 watch(detailVisible, (v) => !v && (current.value = undefined))
 
 // ==================== 时间轴 ====================
@@ -440,6 +521,43 @@ const doCancel = async (row: ReservationViewVO) => {
     refundDeposit: refund
   })
   ElMessage.success('已取消')
+  await load()
+}
+
+// ==================== 标记爽约 ====================
+const noShowDlg = reactive<{
+  visible: boolean
+  row?: ReservationViewVO
+  due: boolean
+  reason: string
+  force: boolean
+}>({ visible: false, due: true, reason: '', force: false })
+
+const openNoShow = (row: ReservationViewVO) => {
+  noShowDlg.row = row
+  noShowDlg.due = Number(row.reservation.holdUntilUtc) <= Date.now()
+  noShowDlg.reason = ''
+  noShowDlg.force = false
+  noShowDlg.visible = true
+}
+
+const doNoShow = async () => {
+  if (!noShowDlg.row) return
+  if (!noShowDlg.reason.trim()) {
+    ElMessage.error('请填写爽约原因')
+    return
+  }
+  if (!noShowDlg.due && !noShowDlg.force) {
+    ElMessage.error('还没过保留时间，需勾选「经理强制」')
+    return
+  }
+  const r = await SvcApi.markReservationNoShow({
+    reservationId: noShowDlg.row.reservation.id,
+    reason: noShowDlg.reason.trim(),
+    force: !noShowDlg.due && noShowDlg.force
+  })
+  ElMessage.success(`已标记爽约，定金：${statusLabel(r.reservation.depositStatus)}`)
+  noShowDlg.visible = false
   await load()
 }
 

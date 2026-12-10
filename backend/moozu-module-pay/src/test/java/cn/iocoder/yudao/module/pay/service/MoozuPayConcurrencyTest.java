@@ -138,6 +138,8 @@ class MoozuPayConcurrencyTest extends BaseDbUnitTest {
             }
         });
         when(billService.getPayment(anyLong())).thenAnswer(i -> paymentsById.get(i.<Long>getArgument(0)));
+        when(billService.getPayments(BILL)).thenAnswer(i -> paymentsById.values().stream()
+                .filter(p -> p.getBillId().equals(BILL)).sorted(Comparator.comparing(BillPaymentDO::getId)).toList());
     }
 
     private BillPaymentDO payment(String method, long amount, String key) {
@@ -267,6 +269,60 @@ class MoozuPayConcurrencyTest extends BaseDbUnitTest {
             assertEquals(200, moozuPayRefundableMapper.selectByPaymentId(cash2.getId()).getRefundedAmount());
             return null;
         });
+    }
+
+    @Test
+    void refundableBeforeAnyRefundIsComputedFromPayments() {
+        billStatus = "PAID";
+        BillPaymentDO cash = payment("CASH", 1000, "q-cash");
+        BillPaymentDO wx = payment("WECHAT", 2000, "q-wx");
+        payment("CREDIT", 700, "q-credit"); // 挂账不能原路退：不列出
+        BillPaymentDO reversal = payment("CASH", -100, "q-rev"); // 负数冲销行：不列出
+        reversal.setStatus("SUCCESS");
+        // 从未退过款：没有可退余额行，直接查也要返回全额可退
+        List<MoozuPayRefundableDO> before = inStore(() -> moozuPayRefundService.refundableByBill(BILL));
+        assertEquals(List.of(cash.getId(), wx.getId()), before.stream().map(MoozuPayRefundableDO::getPaymentId).toList());
+        assertTrue(before.stream().allMatch(r -> r.getRefundedAmount() == 0 && r.getId() == null));
+        assertEquals(List.of(1000L, 2000L), before.stream().map(MoozuPayRefundableDO::getPaidAmount).toList());
+        inStore(() -> {
+            assertNull(moozuPayRefundableMapper.selectByPaymentId(cash.getId()), "查询不建行（只读）");
+            return null;
+        });
+        // 退过一次之后以余额行为准
+        inStore(() -> moozuPayRefundService.refundPayment(BILL, cash.getId(), 300L, "少收", "q-r1"));
+        List<MoozuPayRefundableDO> after = inStore(() -> moozuPayRefundService.refundableByBill(BILL));
+        MoozuPayRefundableDO c = after.stream().filter(r -> r.getPaymentId().equals(cash.getId())).findFirst().orElseThrow();
+        assertEquals(300, c.getRefundedAmount());
+        assertNotNull(c.getId());
+        assertEquals(0, after.stream().filter(r -> r.getPaymentId().equals(wx.getId())).findFirst().orElseThrow().getRefundedAmount());
+    }
+
+    @Test
+    void concurrentRefundableQueriesAndRefundsNeverExceed() throws Exception {
+        billStatus = "PAID";
+        BillPaymentDO cash = payment("CASH", 1000, "cq-cash");
+        AtomicInteger n = new AtomicInteger();
+        List<Object> results = race(16, () -> {
+            int i = n.getAndIncrement();
+            if (i % 2 == 0) {
+                return moozuPayRefundService.refundableByBill(BILL);
+            }
+            return moozuPayRefundService.refundPayment(BILL, cash.getId(), 300L, "并发退款", "cq-" + i);
+        });
+        long ok = results.stream().filter(r -> r instanceof MoozuPayRefundDO).count();
+        assertEquals(3, ok, results.toString());
+        for (Object r : results) {
+            if (r instanceof List<?> list) {
+                MoozuPayRefundableDO row = (MoozuPayRefundableDO) list.get(0);
+                assertEquals(1000, row.getPaidAmount());
+                assertTrue(row.getRefundedAmount() >= 0 && row.getRefundedAmount() <= 900
+                        && row.getRefundedAmount() % 300 == 0, String.valueOf(row.getRefundedAmount()));
+            } else if (r instanceof ServiceException e) {
+                assertEquals(REFUND_EXCEEDS.getCode(), e.getCode());
+            }
+        }
+        MoozuPayRefundableDO fin = inStore(() -> moozuPayRefundService.refundableByBill(BILL)).get(0);
+        assertEquals(900, fin.getRefundedAmount());
     }
 
     @Test

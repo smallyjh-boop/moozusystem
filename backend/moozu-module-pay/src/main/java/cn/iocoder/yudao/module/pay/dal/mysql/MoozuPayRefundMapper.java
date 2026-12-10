@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.pay.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.pay.dal.dataobject.*;
@@ -34,6 +36,13 @@ public interface MoozuPayRefundMapper extends BaseMapperX<MoozuPayRefundDO> {
 
     default List<MoozuPayRefundDO> selectListByBusinessDate(LocalDate date) {
         return selectList(MoozuPayRefundDO::getBusinessDate, date);
+    }
+
+    /** 按营业日分页（可选状态、收款方式），新的在前（B2） */
+    default PageResult<MoozuPayRefundDO> selectPageByBusinessDate(PageParam page, LocalDate date, String status, String method) {
+        return selectPage(page, new LambdaQueryWrapperX<MoozuPayRefundDO>().eq(MoozuPayRefundDO::getBusinessDate, date)
+                .eqIfPresent(MoozuPayRefundDO::getStatus, status).eqIfPresent(MoozuPayRefundDO::getMethod, method)
+                .orderByDesc(MoozuPayRefundDO::getCreatedAtUtc).orderByDesc(MoozuPayRefundDO::getId));
     }
 
     default List<MoozuPayRefundDO> selectListByStatus(String status) {

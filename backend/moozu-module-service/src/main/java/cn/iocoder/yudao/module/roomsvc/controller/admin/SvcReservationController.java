@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.roomsvc.controller.admin;
 
+import cn.iocoder.yudao.framework.common.biz.system.permission.PermissionCommonApi;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
+import cn.iocoder.yudao.module.roomsvc.dal.dataobject.ReservationAuditDO;
 import cn.iocoder.yudao.module.roomsvc.service.ReservationService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,6 +37,18 @@ public class SvcReservationController {
 
     @Resource
     private ReservationService reservationService;
+    @Resource
+    private PermissionCommonApi permissionApi;
+
+    public static final String PERMISSION_NO_SHOW_FORCE = "service:reservation:no-show-force";
+
+    @Data
+    public static class NoShowReq {
+        @NotNull private Long reservationId;
+        @NotBlank @Size(max = 200) private String reason;
+        /** 未过保留时间时经理强制标记（需 service:reservation:no-show-force） */
+        private boolean force;
+    }
 
     @Data
     public static class CreateReq {
@@ -105,6 +119,24 @@ public class SvcReservationController {
     @PreAuthorize("@ss.hasPermission('service:reservation:operate')")
     public CommonResult<ReservationService.ReservationView> cancel(@Valid @RequestBody CancelReq req) {
         return success(reservationService.cancel(req.getReservationId(), req.getReason(), req.getRefundDeposit()));
+    }
+
+    @PostMapping("/no-show")
+    @Operation(summary = "手动标记爽约（必填原因；须已过保留时间，否则需经理强制权限；定金按配置没收或退回；写审计）")
+    @PreAuthorize("@ss.hasAnyPermissions('service:reservation:no-show', 'service:reservation:no-show-force')")
+    public CommonResult<ReservationService.ReservationView> noShow(@Valid @RequestBody NoShowReq req) {
+        Long userId = getLoginUserId();
+        boolean canForce = permissionApi.hasAnyPermissions(userId, PERMISSION_NO_SHOW_FORCE);
+        return success(reservationService.markNoShow(req.getReservationId(), req.getReason(), req.isForce(), userId, canForce));
+    }
+
+    @GetMapping("/audit/list")
+    @Operation(summary = "预订人工操作审计（手动 / 强制标记爽约），可按预订或营业日")
+    @PreAuthorize("@ss.hasPermission('service:reservation:query')")
+    public CommonResult<List<ReservationAuditDO>> audits(
+            @RequestParam(value = "reservationId", required = false) Long reservationId,
+            @RequestParam(value = "businessDate", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
+        return success(reservationService.audits(reservationId, businessDate));
     }
 
     @PostMapping("/deposit/collect")

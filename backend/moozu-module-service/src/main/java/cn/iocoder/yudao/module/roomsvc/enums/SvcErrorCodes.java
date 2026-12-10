@@ -60,6 +60,9 @@ public interface SvcErrorCodes {
     ErrorCode DEPOSIT_CALLBACK_INVALID = new ErrorCode(1_110_005_010, "支付回调签名或金额不正确");
     ErrorCode RESERVATION_NOT_FOR_BILL = new ErrorCode(1_110_005_011, "该预订不是这张账单的开台会话");
     ErrorCode RESERVATION_OWNER_REQUIRED = new ErrorCode(1_110_005_012, "预订必须填写手机号或会员");
+    ErrorCode RESERVATION_NO_SHOW_NOT_DUE = new ErrorCode(1_110_005_013, "还没过保留时间（{}），需要经理强制标记爽约");
+    ErrorCode RESERVATION_NO_SHOW_REASON_REQUIRED = new ErrorCode(1_110_005_014, "标记爽约必须填写原因");
+    ErrorCode RESERVATION_NO_SHOW_FORCE_DENIED = new ErrorCode(1_110_005_015, "没有强制标记爽约的权限（service:reservation:no-show-force）");
 
     // ========== 企业挂账 1-110-006-xxx ==========
     ErrorCode CORP_NOT_EXISTS = new ErrorCode(1_110_006_000, "挂账单位不存在");

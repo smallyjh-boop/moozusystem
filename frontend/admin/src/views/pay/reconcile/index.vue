@@ -66,7 +66,7 @@ import { ref } from 'vue'
 import * as PayApi from '@/api/moozu/pay'
 import type { StatementReportVO } from '@/api/moozu/pay'
 import { fmtMoney } from '@/views/moozu/common'
-import { CHANNEL_LABELS, todayStr } from '@/views/moozu/backoffice/labels'
+import { CHANNEL_LABELS, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'MoozuPayReconcile' })
@@ -79,7 +79,7 @@ const DIFF_TYPES: Record<string, string> = {
 }
 
 const channel = ref('WECHAT')
-const date = ref(todayStr())
+const date = useStoreDay()
 const report = ref<StatementReportVO>()
 
 const load = async () => {

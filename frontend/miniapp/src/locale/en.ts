@@ -90,7 +90,8 @@ export default {
     added: 'Added: {title}',
     topped: 'Moved to top',
     removed: 'Removed',
-    sent: 'Sent'
+    sent: 'Sent',
+    noControl: 'Only the member bound to this bill can skip, remove, move to top or control playback here; you can still add songs. Log in and bind this bill in Member Center to get control'
   },
   service: {
     order: 'Order',

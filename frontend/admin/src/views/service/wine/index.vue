@@ -133,7 +133,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as SvcApi from '@/api/moozu/service'
 import type { WineLogVO, WineVO } from '@/api/moozu/service'
 import { IdempotentAction } from '@/views/moozu/common'
-import { fmtTime, statusLabel, statusType, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, statusLabel, statusType, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'SvcWine' })
@@ -150,7 +150,7 @@ const actions = new IdempotentAction()
 const tab = ref('search')
 const q = reactive({ mobile: '', memberId: '', status: 'STORED' })
 const wines = ref<WineVO[]>([])
-const date = ref(todayStr())
+const date = useStoreDay()
 const ledger = ref<WineLogVO[]>([])
 const dep = reactive({
   visible: false,

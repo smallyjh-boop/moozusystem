@@ -264,6 +264,42 @@ async function main() {
   await shot(cp, 'c3-karaoke-queue')
   step(`点歌：已点 ${queued} 首（后端队列 ${serverCount} 首），切歌已发送`)
 
+  // 点歌权限：门店配置 BOUND_MEMBER → 另一位未绑定会员的顾客（新浏览器上下文扫同一包房码）看不到切歌 / 删歌 / 置顶 / 播放控制，
+  // 显示提示但仍可点歌；本单绑定的会员（上面的顾客）仍能看到控制按钮。结束后恢复 ALL
+  await api('POST', '/store/config/set', {
+    token: d.token,
+    store: d.store,
+    body: { key: 'karaoke.guest.controlPermission', level: 'STORE', value: 'BOUND_MEMBER' }
+  })
+  const anonCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'zh-CN' })
+  const ap = await anonCtx.newPage()
+  watch(ap, 'anon')
+  await ap.goto(`${FRONT}/#/pages/index/index?scene=${encodeURIComponent(d.scene)}`)
+  await tid(ap, 'room-name').waitFor({ timeout: 20000 })
+  await tid(ap, 'tile-karaoke').click()
+  await tid(ap, 'karaoke-no-control').waitFor({ timeout: 15000 })
+  await ap.locator('.song-add').first().waitFor({ timeout: 15000 })
+  if ((await tid(ap, 'btn-next').count()) || (await tid(ap, 'karaoke-controls').count())) {
+    throw new Error('未绑定会员的顾客仍看到播放控制按钮')
+  }
+  // 未绑定会员的顾客仍能点歌
+  await ap.locator('.song-add').nth(2).click()
+  await ap.waitForTimeout(800)
+  await tid(ap, 'tab-queue').click()
+  await ap.locator('.queue-item').first().waitFor({ timeout: 10000 })
+  if ((await ap.locator('.queue-item .btn-danger').count()) > 0) throw new Error('未绑定会员的顾客仍看到删歌按钮')
+  await shot(ap, 'c3b-karaoke-no-control')
+  await anonCtx.close()
+  await cp.reload()
+  await tid(cp, 'karaoke-controls').waitFor({ timeout: 15000 })
+  await tid(cp, 'btn-next').waitFor({ timeout: 15000 })
+  await api('POST', '/store/config/set', {
+    token: d.token,
+    store: d.store,
+    body: { key: 'karaoke.guest.controlPermission', level: 'STORE', value: 'ALL' }
+  })
+  step('点歌权限 BOUND_MEMBER：未绑定会员的顾客只见提示、无切歌 / 删歌 / 置顶 / 播放按钮（仍可点歌）；本单会员仍可控制')
+
   // 扫加钟确认码 → 确认
   await cp.goto(extUrl)
   await tid(cp, 'ext-preview').waitFor({ timeout: 15000 })

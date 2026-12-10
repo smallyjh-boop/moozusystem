@@ -2,10 +2,13 @@ package cn.iocoder.yudao.module.trade.controller.admin;
 
 import cn.iocoder.yudao.framework.common.biz.system.permission.PermissionCommonApi;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
+import cn.iocoder.yudao.module.trade.service.bill.BillQueryService;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
 import cn.iocoder.yudao.module.trade.service.cancel.SessionCancelService;
 import cn.iocoder.yudao.module.trade.service.reconcile.ReconcileService;
@@ -55,6 +58,8 @@ public class TradeController {
     private SessionCancelService cancelService;
     @Resource
     private PermissionCommonApi permissionApi;
+    @Resource
+    private BillQueryService billQueryService;
 
     @Data
     public static class OpenReq {
@@ -192,6 +197,17 @@ public class TradeController {
                 "bill", bill,
                 "items", billService.getItems(id),
                 "payments", billService.getPayments(bill.getId())));
+    }
+
+    @GetMapping("/bill/page")
+    @Operation(summary = "本店按营业日分页列账单（可选状态 OPEN / SETTLING / PAID / CANCELLED / MERGED、包房）；收银各页选账单用")
+    @PreAuthorize("@ss.hasAnyPermissions('trade:session:query', 'pay:order:query', 'pay:refund:query', 'pay:groupon:query', 'pay:print:query')")
+    public CommonResult<PageResult<BillQueryService.BillRow>> billPage(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "roomId", required = false) Long roomId,
+            @Valid PageParam page) {
+        return success(billQueryService.page(businessDate, status == null || status.isBlank() ? null : status, roomId, page));
     }
 
     @PostMapping("/bill/add-item")

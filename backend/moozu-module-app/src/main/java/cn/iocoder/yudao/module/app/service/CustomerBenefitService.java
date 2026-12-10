@@ -58,6 +58,8 @@ public class CustomerBenefitService {
     @Resource
     private RoomSessionMapper roomSessionMapper;
     @Resource
+    private cn.iocoder.yudao.module.app.dal.mysql.MiniRoomTokenMapper miniRoomTokenMapper;
+    @Resource
     private TradeClock tradeClock;
 
     @Data
@@ -216,6 +218,10 @@ public class CustomerBenefitService {
             }
             if (session.getMemberId() == null) {
                 roomSessionService.bindMember(room.sessionId(), memberId);
+            }
+            // 扫码时还没登录 / 没建档的顾客：令牌补记会员，点歌控制等"本单绑定的会员"权限立即生效（不用重新扫码）
+            if (room.memberId() == null) {
+                miniRoomTokenMapper.attachMember(room.tokenId(), m.tokenId(), memberId, m.openId());
             }
             BindResult r = new BindResult();
             r.setSessionId(room.sessionId());

@@ -124,7 +124,7 @@ import * as Api from '@/api/moozu'
 import type { RoomStatusVO } from '@/api/moozu'
 import * as SvcApi from '@/api/moozu/service'
 import type { SvcCallVO } from '@/api/moozu/service'
-import { fmtTime, statusLabel, statusType, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, statusLabel, statusType, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'SvcCall' })
@@ -140,7 +140,7 @@ const CALL_TYPES: Record<string, string> = {
 const rooms = ref<RoomStatusVO[]>([])
 const active = ref<SvcCallVO[]>([])
 const history = ref<SvcCallVO[]>([])
-const date = ref(todayStr())
+const date = useStoreDay()
 const create = reactive({ visible: false, sessionId: '', callType: 'WAITER', note: '' })
 
 const sessions = computed(() =>

@@ -2,7 +2,9 @@
  * 管理后台第二批页面冒烟（Playwright）：收银 / 包房服务 / 报表与防飞单 / 设备 / 平台运营。
  *
  * 流程：建商品上架 → 开台 → 员工点单 → 收银台模拟微信扫码收一部分、团购券收一部分、现金收完 → 部分退款 → 交班
- *      → 建预订并到店 → 建挂账单位、挂账结账 → 出月结单 → 生成授权码 → 营业日报、AI 日报 → 设备注册一台
+ *      → B2：退款页按营业日选账单（日期框默认门店营业日）、未退过款的微信收款直接显示可退、当日退款 / 核销 / 支付单按营业日列表
+ *      → 建预订并到店；再建一个预订「标记爽约」（经理强制）并在详情看到审计
+ *      → 建挂账单位、挂账结账 → 出月结单 → 生成授权码 → 营业日报、AI 日报 → 设备注册一台
  *      → 平台超管看套餐和看板 → 其余新页面逐个打开；全程收集控制台错误，有则失败。
  *
  * 前提：后端已启动且打开调试开关（moozu.debug.pay-mock-enabled、mock-channels-enabled，本地配置默认打开），
@@ -287,6 +289,44 @@ async function main() {
   await shot('refund')
   step('部分退款 现金 5.00（原路、只追加）')
 
+  // 8b. B2：按营业日选账单 / 列表（不再依赖"在台会话 + 本机最近账单"）
+  const sessV101 = await api('GET', '/trade/session/get?id=' + v101.sessionId, { store: storeId })
+  const bizDay = sessV101.session.businessDate
+  // 清掉旧版本留下的"本机最近账单"缓存，证明选账单不靠它
+  await page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('moozu-recent-bills'))
+      .forEach((k) => localStorage.removeItem(k))
+  )
+  await go('/moozu-pay/refund', tid('bill-picker'))
+  const refundDay = await page
+    .locator('[data-testid="bill-picker-wrap"] .el-date-editor input')
+    .first()
+    .inputValue()
+  if (refundDay !== bizDay) throw new Error(`日期框默认不是门店营业日：${refundDay} ≠ ${bizDay}`)
+  await tid('bill-picker').click()
+  await pickOption('V101')
+  await tid('refund-WECHAT').waitFor({ timeout: 15000 })
+  const wxRow = await page
+    .locator('[data-testid="refundable-table"] .el-table__row', { hasText: '微信' })
+    .innerText()
+  if (!wxRow.includes('20.00')) throw new Error('未退过款的微信收款没有显示全额可退：' + wxRow)
+  await page
+    .locator('[data-testid="refund-day-table"]', { hasText: '冒烟：顾客少要一瓶' })
+    .waitFor({ timeout: 15000 })
+  await shot('refund-by-day')
+  step(
+    `退款页：日期框默认门店营业日 ${bizDay}，按营业日选 V101 账单；未退过款的微信 20.00 直接可退；当日退款列表可见`
+  )
+
+  await go('/moozu-pay/groupon', tid('groupon-day-table'))
+  await page
+    .locator('[data-testid="groupon-day-table"]', { hasText: coupon })
+    .waitFor({ timeout: 15000 })
+  await go('/moozu-pay/order', tid('order-table'))
+  await page.locator('[data-testid="order-table"]', { hasText: '成功' }).waitFor({ timeout: 15000 })
+  step('团购当日核销列表、支付单按营业日列表（默认当日）可见')
+
   // 9. 交班
   await go('/moozu-pay/shift', tid('shift-expected'))
   const expected = (await tid('shift-expected').innerText()).replace('¥', '')
@@ -313,6 +353,36 @@ async function main() {
   await toast('已到店开台')
   await page.locator('[data-testid="rsv-table"]', { hasText: '已到店' }).waitFor()
   step('建预订（V102）并到店开台')
+
+  // 10b. B2：另建一个预订（V103），未过保留时间 → 经理强制标记爽约 → 详情里看到审计
+  // 到店后页面会打开详情抽屉，先关掉
+  if (await page.locator('.el-drawer:visible').count()) {
+    await page.keyboard.press('Escape')
+    await page.locator('.el-overlay.is-drawer').first().waitFor({ state: 'hidden', timeout: 10000 })
+  }
+  await tid('rsv-create-open').click()
+  await selectIn('rsv-room', 'V103')
+  await fill('rsv-guest', '赵先生' + SUFFIX)
+  await fill('rsv-mobile', '13700003333')
+  await tid('rsv-create').click()
+  await toast('已预订')
+  await tid(`rsv-noshow-赵先生${SUFFIX}`).waitFor({ timeout: 15000 })
+  await tid(`rsv-noshow-赵先生${SUFFIX}`).click()
+  await fill('rsv-noshow-reason', '冒烟：电话说不来了')
+  await tid('rsv-noshow-force').click()
+  await tid('rsv-noshow-confirm').click()
+  await toast('已标记爽约')
+  await page
+    .locator('[data-testid="rsv-table"] .el-table__row', { hasText: '赵先生' + SUFFIX })
+    .filter({ hasText: '爽约' })
+    .waitFor({ timeout: 15000 })
+  await tid(`rsv-detail-赵先生${SUFFIX}`).click()
+  await page
+    .locator('[data-testid="rsv-audit-table"]', { hasText: '强制标记爽约' })
+    .waitFor({ timeout: 15000 })
+  await shot('reservation-no-show')
+  await page.keyboard.press('Escape')
+  step('预订 V103 经理强制标记爽约（必填原因），详情里有审计')
 
   // 11. 挂账单位 + 签单人
   await go('/moozu-service/corp', tid('corp-add'))
@@ -383,6 +453,15 @@ async function main() {
       await page.waitForTimeout(800)
     }
   }
+  const setPickerDate = async (d) => {
+    const input = page.locator('[data-testid="bill-picker-wrap"] .el-date-editor input').first()
+    await input.waitFor()
+    if ((await input.inputValue()) !== d) {
+      await input.fill(d)
+      await input.press('Enter')
+      await page.waitForTimeout(800)
+    }
+  }
   await go('/moozu-audit/daily', tid('daily-generate'))
   await setDate()
   await tid('daily-generate').click()
@@ -443,8 +522,10 @@ async function main() {
   for (const [p, testId] of others) {
     await go(p, testId ? tid(testId) : page.locator('.el-tabs').first())
   }
-  // 支付单页：按刚才的账单查询，应看到微信支付单
+  // 支付单页：切到"按账单"，按营业日选刚才的账单查询，应看到微信支付单（日报步骤前拨了调试时钟，日期框选会话的营业日）
   await go('/moozu-pay/order', tid('order-query'))
+  await page.locator('[data-testid="order-mode"]').getByText('按账单').click()
+  await setPickerDate(bizDate)
   await tid('bill-picker').click()
   await pickOption('V101')
   await tid('order-query').click()
@@ -453,6 +534,7 @@ async function main() {
   await toast('已同步')
   // 打印预览
   await go('/moozu-pay/print', tid('print-template'))
+  await setPickerDate(bizDate)
   await tid('bill-picker').click()
   await pickOption('V101')
   await tid('print-preview').click()

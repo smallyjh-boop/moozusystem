@@ -59,7 +59,7 @@ public class SvcConfigKeys implements ConfigDefinitionProvider {
                 ConfigDefinition.ofInt(RESERVATION_MAX_HOURS, 12, 1, 48, BRAND_STORE, OWNER,
                         "单个预订最长时长（小时）")
                         .withMeta(RuleCategories.SERVICE, "单个预订最长时长（小时）", ""),
-                bool(RESERVATION_FORFEIT_ON_NO_SHOW, true, "爽约（超时自动释放）时已收定金是否没收；false 时保持已收，由门店手工退还")
+                bool(RESERVATION_FORFEIT_ON_NO_SHOW, true, "爽约时已收定金是否没收；false 时：超时自动释放的保持已收、由门店手工退还，前台手动标记爽约的直接退回")
                         .withMeta(RuleCategories.SERVICE, "爽约没收定金", "39")
                         .withOptions("true", "没收", "false", "不没收（门店手工退）"),
                 ConfigDefinition.ofInt(RESERVATION_FREE_CANCEL_MINUTES, 0, 0, 10080, BRAND_STORE, OWNER,

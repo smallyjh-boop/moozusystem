@@ -53,6 +53,15 @@ public interface ReservationMapper extends BaseMapperX<ReservationDO> {
             + "WHERE status = 'BOOKED' AND hold_until_utc <= #{now} AND deleted = 0")
     int releaseOverdue(@Param("now") LocalDateTime now, @Param("forfeit") boolean forfeit);
 
+    /**
+     * 手动标记爽约（B2）：BOOKED → NO_SHOW，须已过保留时间，或 force（经理强制）；定金状态由调用方按配置算好。
+     */
+    @Update("UPDATE moozu_svc_reservation SET status = 'NO_SHOW', released_at_utc = #{now}, release_reason = #{reason}, "
+            + "deposit_status = #{depositStatus} "
+            + "WHERE id = #{id} AND status = 'BOOKED' AND (hold_until_utc <= #{now} OR #{force}) AND deleted = 0")
+    int markNoShow(@Param("id") Long id, @Param("now") LocalDateTime now, @Param("reason") String reason,
+                   @Param("depositStatus") String depositStatus, @Param("force") boolean force);
+
     @Update("UPDATE moozu_svc_reservation SET status = 'CANCELLED', released_at_utc = #{now}, release_reason = #{reason}, "
             + "deposit_status = #{depositStatus} WHERE id = #{id} AND status = 'BOOKED' AND deleted = 0")
     int cancel(@Param("id") Long id, @Param("now") LocalDateTime now, @Param("reason") String reason,

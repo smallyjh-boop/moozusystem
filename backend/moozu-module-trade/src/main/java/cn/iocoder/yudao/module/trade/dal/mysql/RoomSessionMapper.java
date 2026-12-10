@@ -16,6 +16,10 @@ public interface RoomSessionMapper extends BaseMapperX<RoomSessionDO> {
         return selectOne(RoomSessionDO::getIdempotencyKey, key);
     }
 
+    default List<RoomSessionDO> selectListByBusinessDate(java.time.LocalDate businessDate) {
+        return selectList(RoomSessionDO::getBusinessDate, businessDate);
+    }
+
     default List<RoomSessionDO> selectListByMergedInto(Long sessionId) {
         return selectList(RoomSessionDO::getMergedIntoSessionId, sessionId);
     }
