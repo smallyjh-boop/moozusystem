@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 /**
  * 解析 Flyway MySQL 脚本得到的表结构（只解析隔离规范需要的部分：列、索引、表注释）。
  *
- * 支持：CREATE TABLE、DROP TABLE、ALTER TABLE ADD [COLUMN] / ADD [UNIQUE] KEY|INDEX、CREATE [UNIQUE] INDEX ... ON。
+ * 支持：CREATE TABLE、DROP TABLE、ALTER TABLE ADD [COLUMN] / ADD [UNIQUE] KEY|INDEX / DROP COLUMN / RENAME COLUMN、CREATE [UNIQUE] INDEX ... ON。
  */
 final class SchemaModel {
 
@@ -136,6 +136,16 @@ final class SchemaModel {
                     parseItem(table, rest, scriptName, major);
                 } else if (c.regionMatches(true, 0, "DROP COLUMN", 0, 11)) {
                     table.columns.remove(unquote(c.substring(11).trim().split("\\s+")[0]));
+                } else if (c.regionMatches(true, 0, "RENAME COLUMN", 0, 13)) {
+                    // RENAME COLUMN a TO b：列和引用该列的索引一起改名
+                    String[] parts = c.substring(13).trim().split("\\s+");
+                    String from = unquote(parts[0]);
+                    String to = unquote(parts[2]);
+                    if (table.columns.remove(from)) {
+                        table.columns.add(to);
+                    }
+                    table.keys.replaceAll(k -> new Key(k.name(), k.unique(),
+                            k.columns().stream().map(col -> col.equals(from) ? to : col).toList(), k.script()));
                 }
             }
         }

@@ -1,0 +1,155 @@
+{
+  "broker_connections": 18000,
+  "broker_kb_per_device": "139.4",
+  "broker_rss_delta_mb": 2450,
+  "cloud_publish_puback": {
+    "N": 1023,
+    "P50ms": "13605.55",
+    "P90ms": "26264.24",
+    "P99ms": "29337.79",
+    "P999ms": "29646.92",
+    "MaxMs": "29999.49"
+  },
+  "config": {
+    "broker_inbound_msgs_per_s": 5000,
+    "devices": 18000,
+    "dur": "1m0s",
+    "procs": 3,
+    "pub_conns": 8,
+    "song_rate": 2500,
+    "storm": false
+  },
+  "connect_all_duration": "19.092048029s",
+  "connect_rate_per_s": "943",
+  "device_connect_latency": {
+    "N": 18000,
+    "P50ms": "132.69",
+    "P90ms": "245.97",
+    "P99ms": "356.19",
+    "P999ms": "434.42",
+    "MaxMs": "467.73"
+  },
+  "dups": 0,
+  "jsz": {
+    "bytes": 18357548,
+    "consumers": 36001,
+    "memory": 0,
+    "messages": 36023,
+    "storage": 18357548,
+    "streams": 5
+  },
+  "mirrors_recv_by_cloud": 2390,
+  "procs_connect": [
+    {
+      "avg_cpu_pct": 114,
+      "fds": 18014,
+      "last_rss_mb": 2466,
+      "peak_cpu_pct": 165,
+      "peak_rss_mb": 2466,
+      "pid": 15963,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 15,
+      "fds": 6005,
+      "last_rss_mb": 242,
+      "peak_cpu_pct": 35,
+      "peak_rss_mb": 242,
+      "pid": 15980,
+      "proc": "devices0"
+    },
+    {
+      "avg_cpu_pct": 16,
+      "fds": 6005,
+      "last_rss_mb": 244,
+      "peak_cpu_pct": 40,
+      "peak_rss_mb": 244,
+      "pid": 15981,
+      "proc": "devices1"
+    },
+    {
+      "avg_cpu_pct": 16,
+      "fds": 6005,
+      "last_rss_mb": 249,
+      "peak_cpu_pct": 34,
+      "peak_rss_mb": 249,
+      "pid": 15985,
+      "proc": "devices2"
+    }
+  ],
+  "procs_msgs": [
+    {
+      "avg_cpu_pct": 100,
+      "fds": 18020,
+      "last_rss_mb": 2743,
+      "peak_cpu_pct": 109,
+      "peak_rss_mb": 2743,
+      "pid": 15963,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 3,
+      "fds": 6005,
+      "last_rss_mb": 255,
+      "peak_cpu_pct": 6,
+      "peak_rss_mb": 255,
+      "pid": 15980,
+      "proc": "devices0"
+    },
+    {
+      "avg_cpu_pct": 3,
+      "fds": 6005,
+      "last_rss_mb": 255,
+      "peak_cpu_pct": 7,
+      "peak_rss_mb": 255,
+      "pid": 15981,
+      "proc": "devices1"
+    },
+    {
+      "avg_cpu_pct": 3,
+      "fds": 6005,
+      "last_rss_mb": 255,
+      "peak_cpu_pct": 6,
+      "peak_rss_mb": 255,
+      "pid": 15985,
+      "proc": "devices2"
+    }
+  ],
+  "pub_err": 0,
+  "pub_timeout": 112593,
+  "round_trip_cloud_device_cloud": {
+    "N": 2390,
+    "P50ms": "35535.05",
+    "P90ms": "66421.78",
+    "P99ms": "72789.47",
+    "P999ms": "73724.45",
+    "MaxMs": "73782.37"
+  },
+  "song_catchup_after_storm": {
+    "N": 0,
+    "P50ms": "0.00",
+    "P90ms": "0.00",
+    "P99ms": "0.00",
+    "P999ms": "0.00",
+    "MaxMs": "0.00"
+  },
+  "song_cloud_to_device": {
+    "N": 2390,
+    "P50ms": "35534.34",
+    "P90ms": "66421.32",
+    "P99ms": "72788.90",
+    "P999ms": "73721.80",
+    "MaxMs": "73782.12"
+  },
+  "songs_recv_by_devices": 2390,
+  "songs_sent": 150000,
+  "storm": null,
+  "varz": {
+    "connections": 18009,
+    "cpu": 96,
+    "in_msgs": 22298,
+    "mem": 2876297216,
+    "out_msgs": 2390,
+    "slow_consumers": 0
+  }
+}

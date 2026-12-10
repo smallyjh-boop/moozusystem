@@ -173,8 +173,8 @@ public class StoreMigrationService {
 
     private void classifySvAccounts(Request req, Report report) {
         List<Map<String, Object>> rows = jdbc().queryForList(
-                "SELECT account_id, SUM(CASE WHEN store_id = :store THEN 1 ELSE 0 END) AS here, "
-                        + "SUM(CASE WHEN store_id IS NULL OR store_id <> :store THEN 1 ELSE 0 END) AS elsewhere "
+                "SELECT account_id, SUM(CASE WHEN occurred_store_id = :store THEN 1 ELSE 0 END) AS here, "
+                        + "SUM(CASE WHEN occurred_store_id IS NULL OR occurred_store_id <> :store THEN 1 ELSE 0 END) AS elsewhere "
                         + "FROM moozu_sv_ledger WHERE tenant_id = :from AND deleted = 0 GROUP BY account_id "
                         + "HAVING here > 0", params(req));
         for (Map<String, Object> row : rows) {
@@ -264,7 +264,7 @@ public class StoreMigrationService {
 
     private Long saveRecord(Request req, Report report) {
         long id = IdWorker.getId();
-        jdbc().update("INSERT INTO moozu_store_migration (id, store_id, from_tenant_id, to_tenant_id, "
+        jdbc().update("INSERT INTO moozu_store_migration (id, migrated_store_id, from_tenant_id, to_tenant_id, "
                         + "to_legal_entity_id, status, consistent, report_json) VALUES (:id, :store, :from, :to, :entity, "
                         + ":status, :consistent, :report)",
                 params(req).addValue("id", id)

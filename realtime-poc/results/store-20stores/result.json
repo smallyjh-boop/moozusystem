@@ -1,0 +1,146 @@
+{
+  "config": {
+    "churn": 0,
+    "cust_per_room": 4,
+    "rooms": 50,
+    "song_dur": "30s",
+    "song_rate": 500,
+    "staff": 20,
+    "stores": 20
+  },
+  "connections": {
+    "customer_ws": 4000,
+    "devices": 1000,
+    "staff_ws": 400
+  },
+  "consistency": {
+    "churn_drops": 0,
+    "client_reconnects": 0,
+    "client_snapshots": 4400,
+    "gateway": {
+      "accepted": 4400,
+      "cmds": 16000,
+      "conns": 4400,
+      "denied": 0,
+      "gaps": 0,
+      "kicked": 0,
+      "msgs_out": 434435,
+      "resumes": 0,
+      "snapshots": 4400
+    },
+    "staff_seq_gaps": 0,
+    "view_mismatch": 0
+  },
+  "open_room": {
+    "cmd_to_device_desired": {
+      "N": 1000,
+      "P50ms": "297.62",
+      "P90ms": "778.87",
+      "P99ms": "842.29",
+      "P999ms": "842.70",
+      "MaxMs": "842.71"
+    },
+    "cmd_to_staff_open_confirmed": {
+      "N": 20000,
+      "P50ms": "373.70",
+      "P90ms": "785.35",
+      "P99ms": "850.28",
+      "P999ms": "851.20",
+      "MaxMs": "851.33"
+    },
+    "cmd_to_staff_opening": {
+      "N": 20000,
+      "P50ms": "121.88",
+      "P90ms": "258.51",
+      "P99ms": "319.87",
+      "P999ms": "326.85",
+      "MaxMs": "327.32"
+    }
+  },
+  "procs_open_phase": [
+    {
+      "avg_cpu_pct": 84,
+      "fds": 1023,
+      "last_rss_mb": 210,
+      "peak_cpu_pct": 102,
+      "peak_rss_mb": 210,
+      "pid": 29193,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 4,
+      "fds": 14,
+      "last_rss_mb": 20,
+      "peak_cpu_pct": 6,
+      "peak_rss_mb": 20,
+      "pid": 29201,
+      "proc": "cloud"
+    },
+    {
+      "avg_cpu_pct": 28,
+      "fds": 4407,
+      "last_rss_mb": 187,
+      "peak_cpu_pct": 36,
+      "peak_rss_mb": 187,
+      "pid": 29202,
+      "proc": "ws-gateway"
+    }
+  ],
+  "procs_song_phase": [
+    {
+      "avg_cpu_pct": 68,
+      "fds": 1023,
+      "last_rss_mb": 265,
+      "peak_cpu_pct": 116,
+      "peak_rss_mb": 265,
+      "pid": 29193,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 12,
+      "fds": 14,
+      "last_rss_mb": 21,
+      "peak_cpu_pct": 22,
+      "peak_rss_mb": 22,
+      "pid": 29201,
+      "proc": "cloud"
+    },
+    {
+      "avg_cpu_pct": 19,
+      "fds": 4407,
+      "last_rss_mb": 226,
+      "peak_cpu_pct": 44,
+      "peak_rss_mb": 226,
+      "pid": 29202,
+      "proc": "ws-gateway"
+    }
+  ],
+  "song": {
+    "customer_to_box": {
+      "N": 15000,
+      "P50ms": "1.23",
+      "P90ms": "8.72",
+      "P99ms": "33.44",
+      "P999ms": "72.57",
+      "MaxMs": "94.66"
+    },
+    "customer_to_room_customers": {
+      "N": 60000,
+      "P50ms": "2.87",
+      "P90ms": "16.19",
+      "P99ms": "56.71",
+      "P999ms": "110.04",
+      "MaxMs": "132.68"
+    },
+    "customer_to_staff": {
+      "N": 300000,
+      "P50ms": "2.87",
+      "P90ms": "16.20",
+      "P99ms": "55.71",
+      "P999ms": "102.86",
+      "MaxMs": "135.85"
+    },
+    "send_err": 0,
+    "sent": 15000
+  }
+}

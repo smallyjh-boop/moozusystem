@@ -108,7 +108,7 @@ public class StoredValueService {
                                     String refType, Long refId, String key, Long storeId) {
         SvLedgerDO ledger = new SvLedgerDO();
         ledger.setAccountId(after.getId());
-        ledger.setStoreId(storeId);
+        ledger.setOccurredStoreId(storeId);
         ledger.setEntryType(type);
         ledger.setPrincipalDelta(principalDelta);
         ledger.setBonusDelta(bonusDelta);

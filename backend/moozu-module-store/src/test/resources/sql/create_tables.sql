@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS "moozu_store" (
     "locale" varchar(16) NOT NULL DEFAULT 'zh-CN',
     "business_day_cutover" time NOT NULL DEFAULT '06:00:00',
     "room_quota" int,
+    "room_pricing_rule_id" varchar(64),
     "address" varchar(255),
     "contact_phone" varchar(32),
     "creator" varchar(64) DEFAULT '',

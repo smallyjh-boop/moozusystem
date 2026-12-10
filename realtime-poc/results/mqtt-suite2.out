@@ -1,0 +1,54 @@
+=== mqtt-1acct-1000-r250: -devices 1000 -procs 2 -song-rate 250 -dur 30s -storm=false
+08:22:01.910629 devices connected=1000 in 2.016176562s; broker RSS +153MB (156.8 KB/device); jsz consumers=2001 streams=5
+08:22:46.961395 sent=7500 recv=7500 dups=0 mirrors=7500 pubErr=0 pubTimeout=0
+08:22:46.962030 puback       n=7500 p50=0.72ms p90=3.91ms p99=19.48ms p99.9=78.87ms max=105.75ms
+08:22:46.984401 cloud->device n=7500 p50=0.61ms p90=3.37ms p99=21.93ms p99.9=78.26ms max=105.45ms
+08:22:46.984418 catchup      n=0
+08:22:46.986427 round-trip   n=7500 p50=1.80ms p90=5.40ms p99=25.17ms p99.9=82.99ms max=110.59ms
+08:22:46.986437 storm        []
+08:22:47.005332   nats-broker  pid=24306   peakRSS=   241MB lastRSS=   241MB avgCPU=   26% peakCPU=   48% fds=1024
+=== mqtt-1acct-1000-r500: -devices 1000 -procs 2 -song-rate 500 -dur 30s -storm=false
+08:22:52.881425 devices connected=1000 in 2.017672159s; broker RSS +139MB (142.6 KB/device); jsz consumers=2001 streams=5
+08:23:37.935045 sent=15000 recv=15000 dups=0 mirrors=15000 pubErr=0 pubTimeout=0
+08:23:37.937538 puback       n=15000 p50=2.31ms p90=20.05ms p99=214.55ms p99.9=370.72ms max=493.68ms
+08:23:37.940342 cloud->device n=15000 p50=2.28ms p90=26.75ms p99=250.22ms p99.9=413.50ms max=520.82ms
+08:23:37.940414 catchup      n=0
+08:23:37.944618 round-trip   n=15000 p50=4.23ms p90=31.17ms p99=257.66ms p99.9=420.92ms max=528.31ms
+08:23:37.944644 storm        []
+08:23:37.944655   nats-broker  pid=24644   peakRSS=   249MB lastRSS=   249MB avgCPU=   43% peakCPU=   77% fds=1024
+=== mqtt-1acct-1000-r1000: -devices 1000 -procs 2 -song-rate 1000 -dur 30s -storm=false
+08:23:43.190429 devices connected=1000 in 1.514620501s; broker RSS +148MB (151.9 KB/device); jsz consumers=2001 streams=5
+08:24:28.288309 sent=30000 recv=30000 dups=0 mirrors=30000 pubErr=0 pubTimeout=0
+08:24:28.293164 puback       n=30000 p50=3681.75ms p90=7769.95ms p99=9707.05ms p99.9=10062.58ms max=10183.85ms
+08:24:28.323798 cloud->device n=30000 p50=3731.97ms p90=7811.26ms p99=9741.26ms p99.9=10075.25ms max=10191.32ms
+08:24:28.323827 catchup      n=0
+08:24:28.335017 round-trip   n=30000 p50=3748.18ms p90=7829.20ms p99=9757.27ms p99.9=10112.66ms max=10343.87ms
+08:24:28.335036 storm        []
+08:24:28.335055   nats-broker  pid=24920   peakRSS=   286MB lastRSS=   286MB avgCPU=   61% peakCPU=   95% fds=1024
+=== mqtt-1acct-18k-mixed: -devices 18000 -procs 3 -song-rate 2500 -song-qos 0 -report-qos 1 -dur 60s -storm=false
+08:24:53.400539 devices connected=18000 in 21.205000056s; broker RSS +1587MB (90.3 KB/device); jsz consumers=18001 streams=5
+08:26:09.501637 sent=150000 recv=150000 dups=0 mirrors=150000 pubErr=0 pubTimeout=0
+08:26:09.533717 puback       n=150000 p50=0.06ms p90=0.36ms p99=9.37ms p99.9=35.32ms max=98.07ms
+08:26:09.584898 cloud->device n=150000 p50=2.45ms p90=79.00ms p99=838.04ms p99.9=1181.48ms max=1496.74ms
+08:26:09.584932 catchup      n=0
+08:26:09.644111 round-trip   n=150000 p50=5.77ms p90=171.97ms p99=1251.18ms p99.9=2746.27ms max=3811.94ms
+08:26:09.644148 storm        []
+08:26:09.644164   nats-broker  pid=25182   peakRSS=  2448MB lastRSS=  2448MB avgCPU=   23% peakCPU=   63% fds=18020
+=== mqtt-1acct-18k-mixed-storm: -devices 18000 -procs 3 -song-rate 2500 -song-qos 0 -report-qos 1 -dur 60s -storm=true
+08:26:33.220785 devices connected=18000 in 18.188554876s; broker RSS +1469MB (83.6 KB/device); jsz consumers=18001 streams=5
+08:27:48.681833 sent=149998 recv=140483 dups=0 mirrors=140522 pubErr=0 pubTimeout=0
+08:27:48.691026 puback       n=149998 p50=0.04ms p90=0.12ms p99=0.80ms p99.9=4.21ms max=18.53ms
+08:27:48.702035 cloud->device n=140483 p50=0.20ms p90=0.74ms p99=20.73ms p99.9=145.10ms max=319.94ms
+08:27:48.702060 catchup      n=0
+08:27:48.720070 round-trip   n=140522 p50=0.44ms p90=1.64ms p99=51.88ms p99.9=779.97ms max=11937.78ms
+08:27:48.720094 storm        [devices2: 6000 devices reconnected in 1.722329067s]
+08:27:48.720117   nats-broker  pid=26042   peakRSS=  2243MB lastRSS=  2243MB avgCPU=   44% peakCPU=  167% fds=18022
+=== mqtt-1acct-18k-clean: -devices 18000 -procs 3 -song-rate 2500 -song-qos 0 -report-qos 0 -desired-qos 0 -clean -dur 30s -storm=false
+08:27:57.496166 devices connected=18000 in 4.016173382s; broker RSS +727MB (41.3 KB/device); jsz consumers=1 streams=5
+08:28:43.373789 sent=75000 recv=75000 dups=0 mirrors=75000 pubErr=0 pubTimeout=0
+08:28:43.378329 puback       n=75000 p50=0.04ms p90=0.20ms p99=1.55ms p99.9=5.49ms max=16.13ms
+08:28:43.399948 cloud->device n=75000 p50=0.22ms p90=1.01ms p99=4.69ms p99.9=13.73ms max=29.21ms
+08:28:43.399978 catchup      n=0
+08:28:43.415360 round-trip   n=75000 p50=0.41ms p90=1.97ms p99=7.07ms p99.9=19.27ms max=53.68ms
+08:28:43.415408 storm        []
+08:28:43.415427   nats-broker  pid=26530   peakRSS=  1171MB lastRSS=  1171MB avgCPU=   22% peakCPU=   57% fds=18024

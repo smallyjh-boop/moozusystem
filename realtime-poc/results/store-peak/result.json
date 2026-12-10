@@ -1,0 +1,146 @@
+{
+  "config": {
+    "churn": 0,
+    "cust_per_room": 4,
+    "rooms": 50,
+    "song_dur": "1m0s",
+    "song_rate": 50,
+    "staff": 20,
+    "stores": 1
+  },
+  "connections": {
+    "customer_ws": 200,
+    "devices": 50,
+    "staff_ws": 20
+  },
+  "consistency": {
+    "churn_drops": 0,
+    "client_reconnects": 0,
+    "client_snapshots": 220,
+    "gateway": {
+      "accepted": 220,
+      "cmds": 3050,
+      "conns": 220,
+      "denied": 0,
+      "gaps": 0,
+      "kicked": 0,
+      "msgs_out": 74708,
+      "resumes": 0,
+      "snapshots": 220
+    },
+    "staff_seq_gaps": 0,
+    "view_mismatch": 0
+  },
+  "open_room": {
+    "cmd_to_device_desired": {
+      "N": 50,
+      "P50ms": "23.66",
+      "P90ms": "24.04",
+      "P99ms": "24.07",
+      "P999ms": "24.07",
+      "MaxMs": "24.11"
+    },
+    "cmd_to_staff_open_confirmed": {
+      "N": 1000,
+      "P50ms": "28.44",
+      "P90ms": "30.60",
+      "P99ms": "31.20",
+      "P999ms": "31.29",
+      "MaxMs": "31.33"
+    },
+    "cmd_to_staff_opening": {
+      "N": 1000,
+      "P50ms": "14.38",
+      "P90ms": "24.40",
+      "P99ms": "24.94",
+      "P999ms": "25.06",
+      "MaxMs": "25.09"
+    }
+  },
+  "procs_open_phase": [
+    {
+      "avg_cpu_pct": 79,
+      "fds": 73,
+      "last_rss_mb": 31,
+      "peak_cpu_pct": 79,
+      "peak_rss_mb": 31,
+      "pid": 27580,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 19,
+      "fds": 14,
+      "last_rss_mb": 14,
+      "peak_cpu_pct": 19,
+      "peak_rss_mb": 14,
+      "pid": 27588,
+      "proc": "cloud"
+    },
+    {
+      "avg_cpu_pct": 19,
+      "fds": 227,
+      "last_rss_mb": 23,
+      "peak_cpu_pct": 19,
+      "peak_rss_mb": 23,
+      "pid": 27589,
+      "proc": "ws-gateway"
+    }
+  ],
+  "procs_song_phase": [
+    {
+      "avg_cpu_pct": 6,
+      "fds": 73,
+      "last_rss_mb": 38,
+      "peak_cpu_pct": 12,
+      "peak_rss_mb": 38,
+      "pid": 27580,
+      "proc": "nats-broker"
+    },
+    {
+      "avg_cpu_pct": 1,
+      "fds": 14,
+      "last_rss_mb": 18,
+      "peak_cpu_pct": 6,
+      "peak_rss_mb": 19,
+      "pid": 27588,
+      "proc": "cloud"
+    },
+    {
+      "avg_cpu_pct": 2,
+      "fds": 227,
+      "last_rss_mb": 33,
+      "peak_cpu_pct": 6,
+      "peak_rss_mb": 33,
+      "pid": 27589,
+      "proc": "ws-gateway"
+    }
+  ],
+  "song": {
+    "customer_to_box": {
+      "N": 3000,
+      "P50ms": "0.73",
+      "P90ms": "1.54",
+      "P99ms": "4.45",
+      "P999ms": "102.66",
+      "MaxMs": "165.00"
+    },
+    "customer_to_room_customers": {
+      "N": 12000,
+      "P50ms": "1.92",
+      "P90ms": "3.98",
+      "P99ms": "8.62",
+      "P999ms": "106.62",
+      "MaxMs": "171.69"
+    },
+    "customer_to_staff": {
+      "N": 60000,
+      "P50ms": "1.93",
+      "P90ms": "3.97",
+      "P99ms": "8.54",
+      "P999ms": "108.28",
+      "MaxMs": "171.74"
+    },
+    "send_err": 0,
+    "sent": 3000
+  }
+}

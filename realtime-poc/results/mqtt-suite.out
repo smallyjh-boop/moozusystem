@@ -1,0 +1,48 @@
+=== mqtt-1acct-1000: -devices 1000 -procs 2 -song-rate 2500 -dur 30s -storm=false
+08:10:54.593629 devices connected=1000 in 1.007731887s; broker RSS +152MB (155.4 KB/device); jsz consumers=2001 streams=5
+08:11:39.683574 sent=75000 recv=62046 dups=0 mirrors=62046 pubErr=0 pubTimeout=0
+08:11:39.691083 puback       n=62364 p50=10956.30ms p90=19141.07ms p99=22960.13ms p99.9=23815.64ms max=23924.40ms
+08:11:39.702184 cloud->device n=62046 p50=10899.48ms p90=19038.10ms p99=22851.68ms p99.9=23751.63ms max=23878.53ms
+08:11:39.702204 catchup      n=0
+08:11:39.715626 round-trip   n=62046 p50=10918.59ms p90=19040.01ms p99=22852.17ms p99.9=23752.35ms max=23881.34ms
+08:11:39.715641 storm        []
+=== mqtt-1acct-2000: -devices 2000 -procs 2 -song-rate 2500 -dur 30s -storm=false
+08:11:45.427203 devices connected=2000 in 2.005115051s; broker RSS +260MB (132.9 KB/device); jsz consumers=4001 streams=5
+08:12:30.683061 sent=75000 recv=27869 dups=0 mirrors=27869 pubErr=0 pubTimeout=12292
+08:12:30.685245 puback       n=25825 p50=13401.35ms p90=25020.69ms p99=29519.37ms p99.9=29856.04ms max=29999.03ms
+08:12:30.724426 cloud->device n=27869 p50=14236.27ms p90=29058.48ms p99=34203.52ms p99.9=34881.75ms max=35179.79ms
+08:12:30.724448 catchup      n=0
+08:12:30.736385 round-trip   n=27869 p50=14237.34ms p90=29067.33ms p99=34209.79ms p99.9=34886.47ms max=35185.74ms
+08:12:30.736416 storm        []
+=== mqtt-1acct-4000: -devices 4000 -procs 2 -song-rate 2500 -dur 30s -storm=false
+08:12:42.194771 devices connected=4000 in 7.043189815s; broker RSS +558MB (142.9 KB/device); jsz consumers=8001 streams=5
+08:13:27.460506 sent=75000 recv=7113 dups=0 mirrors=7113 pubErr=0 pubTimeout=32784
+08:13:27.461274 puback       n=5359 p50=15063.06ms p90=26994.96ms p99=29712.82ms p99.9=29988.20ms max=30000.96ms
+08:13:27.465570 cloud->device n=7113 p50=21993.79ms p90=36422.75ms p99=41553.68ms p99.9=41995.78ms max=42671.95ms
+08:13:27.465625 catchup      n=0
+08:13:27.466903 round-trip   n=7113 p50=21997.51ms p90=36426.04ms p99=41567.24ms p99.9=41997.23ms max=42692.98ms
+08:13:27.466920 storm        []
+=== mqtt-18acct-18k: -devices 18000 -procs 3 -accounts 18 -song-rate 2500 -dur 60s -storm=false
+08:14:44.499429 devices connected=18000 in 1m11.118204638s; broker RSS +2588MB (147.2 KB/device); jsz consumers=36018 streams=90
+08:16:02.766850 sent=144683 recv=4933 dups=462 mirrors=5411 pubErr=8 pubTimeout=78586
+08:16:02.815196 puback       n=52206 p50=13994.16ms p90=27063.45ms p99=29677.01ms p99.9=29979.06ms max=30659.50ms
+08:16:02.815642 cloud->device n=4933 p50=38825.96ms p90=50766.95ms p99=72882.92ms p99.9=75446.62ms max=75631.65ms
+08:16:02.815652 catchup      n=0
+08:16:02.817288 round-trip   n=5411 p50=40110.18ms p90=67916.33ms p99=74421.24ms p99.9=75283.59ms max=75952.13ms
+08:16:02.817323 storm        []
+=== mqtt-18acct-18k-storm: -devices 18000 -procs 3 -accounts 18 -song-rate 2500 -dur 60s -storm=true
+08:17:14.744572 devices connected=18000 in 1m0.481136287s; broker RSS +2466MB (140.3 KB/device); jsz consumers=36018 streams=90
+08:18:30.864207 sent=149999 recv=21859 dups=580 mirrors=21660 pubErr=14 pubTimeout=62482
+08:18:30.876487 puback       n=68019 p50=8997.72ms p90=23968.98ms p99=29415.95ms p99.9=29943.73ms max=30000.06ms
+08:18:30.878299 cloud->device n=17015 p50=43969.35ms p90=68315.52ms p99=72924.79ms p99.9=74042.00ms max=74632.82ms
+08:18:30.878865 catchup      n=4844 p50=63066.69ms p90=70124.77ms p99=73188.42ms p99.9=74154.49ms max=74570.74ms
+08:18:30.881169 round-trip   n=21660 p50=52991.14ms p90=69341.04ms p99=73725.80ms p99.9=74636.44ms max=74904.68ms
+08:18:30.881176 storm        [devices2: 6000 devices reconnected in 37.494726375s]
+=== mqtt-1acct-18k-qos0: -devices 18000 -procs 3 -song-rate 2500 -song-qos 0 -report-qos 0 -dur 60s -storm=false
+08:19:10.747930 devices connected=18000 in 28.804892457s; broker RSS +1645MB (93.6 KB/device); jsz consumers=18001 streams=5
+08:20:26.393937 sent=150000 recv=150000 dups=0 mirrors=150000 pubErr=0 pubTimeout=0
+08:20:26.415928 puback       n=150000 p50=0.03ms p90=0.49ms p99=3.29ms p99.9=10.06ms max=35.16ms
+08:20:26.452462 cloud->device n=150000 p50=0.42ms p90=1.96ms p99=13.28ms p99.9=112.12ms max=303.59ms
+08:20:26.452521 catchup      n=0
+08:20:26.493195 round-trip   n=150000 p50=0.92ms p90=3.93ms p99=19.29ms p99.9=118.51ms max=307.69ms
+08:20:26.493225 storm        []
