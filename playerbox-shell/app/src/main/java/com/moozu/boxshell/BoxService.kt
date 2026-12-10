@@ -32,6 +32,13 @@ object Box {
     var driver: AndroidDriver? = null
     @Volatile
     var config: BoxConfig? = null
+
+    /** 播放界面的画面（新引擎挂上时把画面交给新的播放器） */
+    @Volatile
+    var surface: android.view.SurfaceHolder? = null
+
+    /** 引擎换代：旧同步线程退出后才启动新引擎（设置保存后重启服务不会有两个核心同时写状态文件） */
+    val runner = EngineRunner(log = { Log.w("MoozuBox", it) })
 }
 
 /**
@@ -62,7 +69,7 @@ class BoxService : Service() {
             )
         }
 
-        /** 设置改了：重建引擎 */
+        /** 设置改了：重建引擎（旧引擎停稳后才启动新的，见 [EngineRunner]） */
         fun restart(ctx: Context) {
             ctx.stopService(Intent(ctx, BoxService::class.java))
             start(ctx)
@@ -72,6 +79,9 @@ class BoxService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    /** 主线程读写 */
+    private var destroyed = false
+    private var myEngine: BoxEngine? = null
     private val tick = object : Runnable {
         override fun run() {
             try {
@@ -105,19 +115,28 @@ class BoxService : Service() {
         val cfg = BoxPrefs(this).load().normalized()
         if (cfg.validate().isEmpty()) {
             Box.config = cfg
-            val driver = AndroidDriver { Box.config ?: cfg }
-            val core = PlayerBoxCore(FileStorage(File(filesDir, "box.json")))
-            val api = HttpKaraokeDeviceApi(cfg.baseUrl, cfg.tenantId, cfg.storeId, cfg.deviceCode, cfg.secret)
-            val engine = BoxEngine(core, api, driver, log = { Log.i(TAG, it) })
-            Box.driver = driver
-            Box.engine = engine
-            engine.start()
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = engine.wakeNow()
+            // 在换代线程里等旧引擎停稳再建核心（读状态文件）和新引擎，建好后回主线程挂上
+            Box.runner.start(this, factory = {
+                val driver = AndroidDriver { Box.config ?: cfg }
+                val core = PlayerBoxCore(FileStorage(File(filesDir, "box.json")))
+                val api = HttpKaraokeDeviceApi(cfg.baseUrl, cfg.tenantId, cfg.storeId, cfg.deviceCode, cfg.secret)
+                BoxEngine(core, api, driver, log = { Log.i(TAG, it) })
+            }) { engine ->
+                handler.post {
+                    if (destroyed) return@post // 服务已销毁：随后的 stop 会停掉它
+                    val driver = engine.driver as AndroidDriver
+                    driver.setDisplay(Box.surface)
+                    Box.driver = driver
+                    Box.engine = engine
+                    myEngine = engine
+                    val cb = object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) = engine.wakeNow()
+                    }
+                    getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
+                    netCallback = cb
+                    handler.post(tick)
+                }
             }
-            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(cb)
-            netCallback = cb
-            handler.post(tick)
         } else {
             Log.w(TAG, "未完成设置，服务只保活不同步")
         }
@@ -126,12 +145,16 @@ class BoxService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        destroyed = true
         handler.removeCallbacks(tick)
         netCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
-        Box.engine?.stop()
-        Box.driver?.apply(PlayerAction.Stop)
-        Box.engine = null
-        Box.driver = null
+        if (myEngine != null && Box.engine === myEngine) {
+            Box.driver?.apply(PlayerAction.Stop)
+            Box.engine = null
+            Box.driver = null
+        }
+        // 不在主线程等：换代线程里停引擎；下一个服务实例的启动排在它后面，等旧同步线程退出后才建新核心
+        Box.runner.stop(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }

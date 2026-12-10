@@ -20,6 +20,7 @@ import cn.iocoder.yudao.module.karaoke.provider.spi.ProviderMode;
 import cn.iocoder.yudao.module.karaoke.provider.spi.ScoreReport;
 import cn.iocoder.yudao.module.karaoke.queue.QueueCommand;
 import cn.iocoder.yudao.module.karaoke.queue.QueueState;
+import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
 import cn.iocoder.yudao.module.trade.dal.dataobject.RoomOccupancyDO;
@@ -34,10 +35,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.karaoke.enums.KaraokeErrorCodes.*;
@@ -81,11 +81,26 @@ public class KaraokeDeviceService {
 
     // ========== 登记（员工） ==========
 
-    /** 登记结果：secret 只在登记 / 轮换时返回一次，写进播放盒 */
-    public record DeviceSecret(String deviceCode, Long roomId, int secretVersion, String secret) {
+    /**
+     * 登记结果：secret 只在登记 / 轮换时返回一次，写进播放盒。
+     * bindUri 是登记二维码内容（moozubox://bind?base=&tenant=&store=&device=&secret=&room=），含密钥，同样只返回这一次；
+     * 播放盒外壳扫码一次填好全部设置。
+     */
+    public record DeviceSecret(String deviceCode, Long roomId, int secretVersion, String secret,
+                               Long tenantId, Long storeId, String roomNo, String baseUrl, String bindUri) {
+    }
+
+    /** 播放盒列表（不含密钥） */
+    public record DeviceView(String deviceCode, Long roomId, String roomNo, int secretVersion, int status,
+                             LocalDateTime lastSeenAtUtc) {
     }
 
     public DeviceSecret register(Long roomId, String deviceCode) {
+        return register(roomId, deviceCode, null);
+    }
+
+    /** @param requestBaseUrl 本次请求的云端地址（未配置 moozu.karaoke.device-base-url 时写进二维码） */
+    public DeviceSecret register(Long roomId, String deviceCode, String requestBaseUrl) {
         if (roomMapper.selectById(roomId) == null) {
             throw exception(ROOM_NOT_EXISTS);
         }
@@ -102,17 +117,21 @@ public class KaraokeDeviceService {
         } catch (DuplicateKeyException e) {
             throw exception(DEVICE_EXISTS);
         }
-        return secretOf(d);
+        return secretOf(d, requestBaseUrl);
+    }
+
+    public DeviceSecret rotateKey(String deviceCode) {
+        return rotateKey(deviceCode, null);
     }
 
     /** 轮换密钥（旧密钥立即失效；也用于停用后重新启用） */
-    public DeviceSecret rotateKey(String deviceCode) {
+    public DeviceSecret rotateKey(String deviceCode, String requestBaseUrl) {
         KaraokeDeviceDO d = karaokeDeviceMapper.selectByCode(deviceCode);
         if (d == null) {
             throw exception(DEVICE_NOT_EXISTS);
         }
         karaokeDeviceMapper.rotateKey(d.getId());
-        return secretOf(karaokeDeviceMapper.selectById(d.getId()));
+        return secretOf(karaokeDeviceMapper.selectById(d.getId()), requestBaseUrl);
     }
 
     public void disable(String deviceCode) {
@@ -124,14 +143,58 @@ public class KaraokeDeviceService {
         karaokeDeviceMapper.updateById(d);
     }
 
-    private DeviceSecret secretOf(KaraokeDeviceDO d) {
+    /** 本店播放盒（按设备编号排序） */
+    public List<DeviceView> list() {
+        List<KaraokeDeviceDO> devices = karaokeDeviceMapper.selectList();
+        Map<Long, String> roomNos = new HashMap<>();
+        if (!devices.isEmpty()) {
+            roomMapper.selectByIds(devices.stream().map(KaraokeDeviceDO::getRoomId).distinct().toList())
+                    .forEach(r -> roomNos.put(r.getId(), r.getRoomNo()));
+        }
+        return devices.stream()
+                .sorted(Comparator.comparing(KaraokeDeviceDO::getDeviceCode))
+                .map(d -> new DeviceView(d.getDeviceCode(), d.getRoomId(), roomNos.get(d.getRoomId()),
+                        d.getSecretVersion(), d.getStatus(), d.getLastSeenAtUtc()))
+                .toList();
+    }
+
+    private DeviceSecret secretOf(KaraokeDeviceDO d, String requestBaseUrl) {
         if (StrUtil.isBlank(properties.getDeviceMasterKey())) {
             throw exception(DEVICE_AUTH_FAILED, "云端未配置播放盒主密钥");
         }
-        String secret = DeviceAuthenticator.deriveSecret(properties.getDeviceMasterKey(),
-                TenantContextHolder.getRequiredTenantId(), StoreContextHolder.getRequiredStoreId(),
+        Long tenantId = TenantContextHolder.getRequiredTenantId();
+        Long storeId = StoreContextHolder.getRequiredStoreId();
+        String secret = DeviceAuthenticator.deriveSecret(properties.getDeviceMasterKey(), tenantId, storeId,
                 d.getDeviceCode(), d.getSecretVersion());
-        return new DeviceSecret(d.getDeviceCode(), d.getRoomId(), d.getSecretVersion(), secret);
+        RoomDO room = roomMapper.selectById(d.getRoomId());
+        String roomNo = room == null ? null : room.getRoomNo();
+        String baseUrl = StrUtil.blankToDefault(properties.getDeviceBaseUrl(), requestBaseUrl);
+        baseUrl = baseUrl == null ? null : StrUtil.removeSuffix(baseUrl.trim(), "/");
+        return new DeviceSecret(d.getDeviceCode(), d.getRoomId(), d.getSecretVersion(), secret, tenantId, storeId,
+                roomNo, baseUrl, bindUri(baseUrl, tenantId, storeId, d.getDeviceCode(), secret, roomNo));
+    }
+
+    /** 登记二维码内容（与 playerbox-shell 的 BoxConfig.parseBindCode 对应；空值的参数省略） */
+    public static String bindUri(String baseUrl, Long tenantId, Long storeId, String deviceCode, String secret,
+                                 String roomNo) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("base", baseUrl);
+        params.put("tenant", String.valueOf(tenantId));
+        params.put("store", String.valueOf(storeId));
+        params.put("device", deviceCode);
+        params.put("secret", secret);
+        params.put("room", roomNo);
+        StringBuilder sb = new StringBuilder("moozubox://bind?");
+        params.forEach((k, v) -> {
+            if (StrUtil.isBlank(v)) {
+                return;
+            }
+            if (sb.charAt(sb.length() - 1) != '?') {
+                sb.append('&');
+            }
+            sb.append(k).append('=').append(URLEncoder.encode(v, StandardCharsets.UTF_8).replace("+", "%20"));
+        });
+        return sb.toString();
     }
 
     // ========== 设备接口 ==========

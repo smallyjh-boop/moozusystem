@@ -11,6 +11,9 @@ import kotlin.random.Random
  *
  * 断网（IOException）：本地照常唱（[PlayerBoxCore] 以本地为准），按指数退避 + 随机抖动重连（避免全店同时重连冲击云端）；
  * 重连后带 sessionId + appliedSeq 拉取，云端补齐断网期间的指令（或要求 resync），再回报最新快照。
+ *
+ * 云端明确拒绝设备身份（已停用 / 密钥失效，[CloudException.credentialRejected]）：记下 [rejected] 并停止同步，
+ * 不再退避重试（重试不会好，还白白打云端）；外壳据此提示"设备已停用，请联系管理员重新绑定"，重新绑定后建新的 SyncLoop。
  */
 class SyncLoop(
     private val core: PlayerBoxCore,
@@ -31,6 +34,13 @@ class SyncLoop(
 
     @Volatile
     private var running = true
+
+    /** 云端拒绝了本设备身份（停止同步的原因）；为 null 表示正常 */
+    @Volatile
+    var rejected: CloudException? = null
+        private set
+
+    val stopped: Boolean get() = !running
 
     fun stop() {
         running = false
@@ -57,6 +67,11 @@ class SyncLoop(
         log("云端拒绝（${e.code}）：${e.message}")
         online = false
         failures++
+        if (e.credentialRejected) {
+            rejected = e
+            running = false
+            log("设备身份被拒绝，停止同步，等待重新绑定")
+        }
         false
     }
 
@@ -69,7 +84,7 @@ class SyncLoop(
 
     fun run() {
         while (running) {
-            if (!once()) sleep(backoffMs())
+            if (!once() && running) sleep(backoffMs())
         }
     }
 
@@ -86,6 +101,7 @@ class SyncLoop(
             try {
                 api.score(s.sessionId, s.entryId, s.score)
             } catch (e: CloudException) {
+                if (e.credentialRejected) throw e
                 log("打分被拒，丢弃：${e.message}")
             }
             core.scoreSent(s)

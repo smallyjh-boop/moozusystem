@@ -144,6 +144,19 @@ public abstract class KaraokeProviderContractTest {
         assertFalse(info.qrContent() == null || info.qrContent().isBlank());
     }
 
+    @Test
+    void mediaUrlIsOptionalAndHttp() {
+        // 可选能力：没有返回 null；有则必须是 http(s) 地址；不得抛异常
+        SongInfo song = has(Capability.SEARCH) && has(Capability.SONG_DETAIL)
+                ? provider().search(context(), new SearchQuery("", null, 1, 1)).list().getFirst()
+                : new SongInfo(provider().code(), "S1", "歌", "歌手", "zh", "g", "gs", 1, 200, true, true);
+        String url = assertDoesNotThrow(() -> provider().mediaUrl(context(), song));
+        assertTrue(url == null || url.startsWith("http://") || url.startsWith("https://"), String.valueOf(url));
+        if (has(Capability.SONG_DETAIL)) {
+            assertTrue(song.durationSec() >= 0, "时长不能为负");
+        }
+    }
+
     private String anySongId() {
         if (has(Capability.SEARCH)) {
             return provider().search(context(), new SearchQuery("", null, 1, 1)).list().getFirst().songId();

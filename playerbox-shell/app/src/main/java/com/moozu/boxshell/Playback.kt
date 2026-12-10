@@ -61,6 +61,8 @@ class CommandTap(private val inner: KaraokeDeviceApi) : KaraokeDeviceApi {
 
     override fun score(sessionId: Long, entryId: String, score: Double) = inner.score(sessionId, entryId, score)
 
+    override fun close() = inner.close()
+
     /** 核心已执行到 [appliedSeq] 时，有没有尚未处理的重唱；别的会话的记录直接丢弃 */
     fun takeReplay(sessionId: Long?, appliedSeq: Long): Boolean = synchronized(replays) {
         val due = replays.filter { it.first != sessionId || it.second <= appliedSeq }
@@ -82,11 +84,18 @@ interface PlaybackDriver {
 }
 
 /**
- * 占位播放：没有真实媒体（模拟曲库）时只计时，按 [durationMs] 结束；暂停期间不计时。
+ * 占位播放：没有真实媒体（模拟曲库）时只计时，按每首的时长（[durationOf]，默认都用 [defaultDurationMs]）结束；暂停期间不计时。
  * 也用于真实媒体打不开时兜底，保证歌曲会结束并回报，不卡住队列。
  */
-class PlaceholderDriver(val durationMs: Long, private val nowMs: () -> Long = System::currentTimeMillis) :
-    PlaybackDriver {
+class PlaceholderDriver(
+    val defaultDurationMs: Long,
+    private val durationOf: (QueueEntry) -> Long = { defaultDurationMs },
+    // 放最后：测试里 PlaceholderDriver(10_000) { now } 的尾随 lambda 是时钟
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) : PlaybackDriver {
+    /** 当前歌曲的占位时长 */
+    var durationMs: Long = defaultDurationMs
+        private set
     var current: QueueEntry? = null
         private set
     var paused = false
@@ -105,6 +114,7 @@ class PlaceholderDriver(val durationMs: Long, private val nowMs: () -> Long = Sy
         when (action) {
             is PlayerAction.Start -> {
                 current = action.entry; vocal = action.vocal; pitch = action.pitch
+                durationMs = durationOf(action.entry).takeIf { it > 0 } ?: defaultDurationMs
                 elapsedBefore = 0; resumedAt = nowMs(); paused = action.paused; finished = null
             }
             PlayerAction.Stop -> { current = null; paused = false; finished = null }

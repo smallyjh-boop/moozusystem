@@ -15,6 +15,10 @@ data class QueueEntry(
     val artist: String? = null,
     val requestedBy: Long? = null,
     val memberId: Long? = null,
+    /** 曲目媒体地址（可空，曲库适配器给出；老云端没有此字段）：外壳优先用它播放 */
+    val mediaUrl: String? = null,
+    /** 曲目时长（秒，可空）：没有真实媒体时占位画面按它计时 */
+    val durationSec: Int? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("entryId", entryId)
@@ -24,6 +28,8 @@ data class QueueEntry(
         artist?.let { put("artist", it) }
         requestedBy?.let { put("requestedBy", it) }
         memberId?.let { put("memberId", it) }
+        mediaUrl?.let { put("mediaUrl", it) }
+        durationSec?.let { put("durationSec", it) }
     }
 
     companion object {
@@ -36,6 +42,8 @@ data class QueueEntry(
                 artist = it.optStringOrNull("artist"),
                 requestedBy = it.optLongOrNull("requestedBy"),
                 memberId = it.optLongOrNull("memberId"),
+                mediaUrl = it.optStringOrNull("mediaUrl")?.takeIf { u -> u.isNotBlank() },
+                durationSec = it.optLongOrNull("durationSec")?.takeIf { d -> d in 1..86_400 }?.toInt(),
             )
         }
     }

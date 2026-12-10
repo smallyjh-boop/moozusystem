@@ -141,4 +141,76 @@ class PlaybackTest {
         assertEquals(listOf("C"), engine.view().let { listOfNotNull(it.next?.title) })
         engine.stop()
     }
+
+    @Test
+    fun placeholderUsesEntryDuration() {
+        var now = 0L
+        val d = PlaceholderDriver(10_000, durationOf = { e -> e.durationSec?.let { it * 1000L } ?: 10_000 }) { now }
+        d.apply(PlayerAction.Start(a.copy(durationSec = 3), "ACCOMPANIMENT", 0, false))
+        assertEquals(3_000, d.durationMs())
+        now = 3_000; assertEquals("e1", d.takeFinished())
+        d.apply(PlayerAction.Start(b, "ACCOMPANIMENT", 0, false))
+        assertEquals(10_000, d.durationMs())
+    }
+
+    /** 云端拒绝设备身份：同步停止、播放停止、遥控器无效，界面拿到原因 */
+    @Test
+    fun revokedStopsSyncAndPlayback() {
+        val cloud = FakeKaraokeCloud()
+        val driver = PlaceholderDriver(30_000)
+        val engine = BoxEngine(PlayerBoxCore(MemoryStorage()), cloud, driver)
+        cloud.openSession(3)
+        cloud.song("A")
+        engine.loop.once(0)
+        engine.tick()
+        assertEquals("A", driver.current?.title)
+        cloud.rejectCode = moozu.playerbox.net.CloudException.DEVICE_REVOKED
+        assertFalse(engine.loop.once(0))
+        assertTrue(engine.loop.stopped)
+        assertEquals(listOf(PlayerAction.Stop), engine.tick())
+        assertNull(driver.current)
+        engine.remote(RemoteAction.NEXT)
+        assertEquals(emptyList<PlayerAction>(), engine.tick())
+        assertEquals("模拟拒绝", engine.view().rejected)
+        engine.stop()
+    }
+
+    /** 设置保存后重启：新引擎在旧同步线程退出后才创建，旧线程迟到的结果不写回状态文件 */
+    @Test
+    fun runnerStartsNewEngineOnlyAfterOldStopped() {
+        val storage = moozu.playerbox.core.MemoryStorage()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val inPull = java.util.concurrent.CountDownLatch(1)
+        // 慢云端：长轮询卡住，close() 也不响应（模拟网络栈卡死），直到放行后才返回一条新指令
+        val slow = object : moozu.playerbox.net.KaraokeDeviceApi {
+            override fun pull(sessionId: Long?, appliedSeq: Long, waitMs: Long): moozu.playerbox.net.PullResponse {
+                if (sessionId == null) return moozu.playerbox.net.PullResponse(5, 9, 0, true, QueueState(), emptyList())
+                inPull.countDown()
+                release.await()
+                return moozu.playerbox.net.PullResponse(5, 9, 1, false, null,
+                    listOf(moozu.playerbox.queue.QueueCommand("late", 1, "ADD", QueueEntry("late", title = "迟到"))))
+            }
+            override fun report(req: moozu.playerbox.net.ReportRequest) = moozu.playerbox.net.ReportResponse(true, 0, 0, 0)
+            override fun score(sessionId: Long, entryId: String, score: Double) {}
+        }
+        val runner = EngineRunner(stopTimeoutMs = 5_000)
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var old: BoxEngine? = null
+        runner.start("svc1", { BoxEngine(PlayerBoxCore(storage), slow, PlaceholderDriver(1_000), pollWaitMs = 0) }) {
+            old = it
+        }.get()
+        assertTrue(inPull.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        runner.stop("svc1")
+        val started = runner.start("svc2", {
+            order += "create-new:oldAlive=" + !old!!.awaitStopped(0)
+            BoxEngine(PlayerBoxCore(storage), FakeKaraokeCloud(), PlaceholderDriver(1_000), pollWaitMs = 0)
+        })
+        Thread.sleep(300)
+        assertTrue("旧线程未退出前不创建新引擎", order.isEmpty())
+        release.countDown() // 旧长轮询迟到返回
+        started.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(listOf("create-new:oldAlive=false"), order)
+        assertNull("旧核心关闭后迟到的指令不写回", PlayerBoxCore(storage).state.nowPlaying)
+        runner.stop("svc2").get()
+    }
 }

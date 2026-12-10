@@ -98,6 +98,13 @@
       <el-form-item label="名称">
         <el-input v-model="reg.name" />
       </el-form-item>
+      <el-alert
+        v-if="reg.deviceType === 'PLAYER_BOX'"
+        type="info"
+        :closable="false"
+        class="mb-8px"
+        title="点歌播放盒（playerbox 外壳）请到“点歌 → 播放盒”登记：那里会直接生成登记二维码供盒子扫码。这里注册的播放盒只用于设备通道（升级 / 在线）。"
+      />
       <el-form-item label="绑定包房">
         <el-select v-model="reg.roomId" clearable filterable placeholder="继电器 / 播放盒需要">
           <el-option

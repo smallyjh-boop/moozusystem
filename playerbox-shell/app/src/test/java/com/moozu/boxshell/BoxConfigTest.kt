@@ -1,5 +1,6 @@
 package com.moozu.boxshell
 
+import moozu.playerbox.queue.QueueEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -63,5 +64,30 @@ class BoxConfigTest {
         assertEquals(ok.copy(secret = "cd".repeat(32)), BoxConfig.parseBindCode("{\"secret\":\"${"cd".repeat(32)}\"}", ok))
         assertNull(BoxConfig.parseBindCode("http://not-a-bind-code", ok))
         assertNull(BoxConfig.parseBindCode("{bad json", ok))
+    }
+
+    @Test
+    fun parsesBackendGeneratedBindUri() {
+        // 与后端 DeviceBindUriTest 同一字符串（KaraokeDeviceService.bindUri 生成）
+        val c = BoxConfig.parseBindCode(
+            "moozubox://bind?base=http%3A%2F%2F192.168.1.10%3A48080&tenant=101&store=202&device=BOX-V301" +
+                "&secret=abcdef0123456789abcdef0123456789&room=V%20301", BoxConfig("", "", "", "", "")
+        )!!
+        assertEquals(BoxConfig("http://192.168.1.10:48080", "101", "202", "BOX-V301",
+            "abcdef0123456789abcdef0123456789", roomLabel = "V 301"), c)
+        assertTrue(c.validate().isEmpty())
+    }
+
+    @Test
+    fun mediaPrefersEntryUrlThenTemplateThenPlaceholder() {
+        val tpl = ok.copy(mediaUrlTemplate = "http://nas/songs/{provider}/{songId}.mp4", placeholderSeconds = 60)
+        val withUrl = QueueEntry("e1", "MOCK", "s1", mediaUrl = "https://cdn.example.com/s1.mp4", durationSec = 215)
+        val plain = QueueEntry("e2", "MOCK", "s2")
+        assertEquals("https://cdn.example.com/s1.mp4", tpl.mediaFor(withUrl))
+        assertEquals("http://nas/songs/MOCK/s2.mp4", tpl.mediaFor(plain))
+        assertEquals("http://nas/songs/MOCK/s3.mp4", tpl.mediaFor(QueueEntry("e3", "MOCK", "s3", mediaUrl = "ftp://x")))
+        assertNull(ok.mediaFor(plain))
+        assertEquals(215_000L, tpl.placeholderMsFor(withUrl))
+        assertEquals(60_000L, tpl.placeholderMsFor(plain))
     }
 }

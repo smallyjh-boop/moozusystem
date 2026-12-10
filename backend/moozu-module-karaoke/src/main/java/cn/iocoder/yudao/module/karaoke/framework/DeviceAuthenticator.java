@@ -23,7 +23,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
-import static cn.iocoder.yudao.module.karaoke.enums.KaraokeErrorCodes.DEVICE_AUTH_FAILED;
+import static cn.iocoder.yudao.module.karaoke.enums.KaraokeErrorCodes.*;
 
 /**
  * 播放盒身份：独立的"一机一密钥"签名（不复用 edge 模块的网关共享密钥）。
@@ -87,14 +87,19 @@ public class DeviceAuthenticator {
         }
         Long storeId = Long.valueOf(storeHeader);
         KaraokeDeviceDO device = StoreUtils.execute(storeId, () -> karaokeDeviceMapper.selectByCode(code));
-        if (device == null || device.getStatus() == null || device.getStatus() != KaraokeDeviceDO.STATUS_ENABLED) {
-            throw exception(DEVICE_AUTH_FAILED, "设备不存在或已停用");
+        if (device == null) {
+            throw exception(DEVICE_CREDENTIAL_INVALID);
         }
         String secret = deriveSecret(properties.getDeviceMasterKey(), tenantId, storeId, code, device.getSecretVersion());
         String expected = sign(secret, code, storeId, tsMs, nonce, request.getMethod(), request.getRequestURI(), body);
         if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
                 sign.toLowerCase().getBytes(StandardCharsets.US_ASCII))) {
-            throw exception(DEVICE_AUTH_FAILED, "签名不正确");
+            // 密钥不对（轮换后的旧密钥、错填）：播放盒应停止同步、提示重新绑定
+            throw exception(DEVICE_CREDENTIAL_INVALID);
+        }
+        // 验签通过后才告诉对方"已停用"（不给未持有密钥的人探测设备状态）
+        if (device.getStatus() == null || device.getStatus() != KaraokeDeviceDO.STATUS_ENABLED) {
+            throw exception(DEVICE_REVOKED);
         }
         // 签名通过后才登记 nonce（否则伪造请求可以占满 nonce）
         String nonceKey = "moozu:karaoke:nonce:" + tenantId + ":" + storeId + ":" + code + ":" + nonce;

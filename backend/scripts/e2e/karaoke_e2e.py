@@ -2,7 +2,9 @@
 """
 统一点歌层端到端验收：包房绑定点歌源（A 模拟曲库 / C 跳转）、能力查询、拼音首字母搜索、20 人并发点歌不丢不重、
 置顶 / 删除 / 切歌、模拟播放盒拉指令并回报快照后云端镜像一致、播放盒离线期间点歌 → 上线后补齐（重发同一指令 ID 且不重复）、
-播放盒本地切歌回报、打分回传、设备签名（错密钥 / 重放 / 停用）、C 模式跳转、点歌记录写入。
+播放盒本地切歌回报、打分回传、设备签名（错密钥 / 重放 / 停用）、C 模式跳转、点歌记录写入；
+D1：曲目媒体信息（durationSec、可空 mediaUrl，老播放盒不带新字段回报照常接受）、登记 / 轮换返回登记二维码内容
+（moozubox://bind?...）、播放盒列表不含密钥、停用 / 密钥失效返回"终止类"错误码且模拟播放盒停止同步不再重试。
 
 前提：服务已在 BASE_URL 启动且配置了 moozu.karaoke.device-master-key。
 用法：BASE_URL=http://127.0.0.1:48086 python3 -I backend/scripts/e2e/karaoke_e2e.py
@@ -17,7 +19,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from karaoke_player_box import PlayerBox, DeviceError  # noqa: E402
+from karaoke_player_box import PlayerBox, DeviceError, media_of  # noqa: E402
+from urllib.parse import urlsplit, parse_qs  # noqa: E402
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:48080")
 BASE = BASE_URL + "/admin-api"
@@ -32,8 +35,10 @@ ROOM_NOT_BOUND = 1_108_001_000
 QUEUE_ENTRY_NOT_FOUND = 1_108_002_000
 IDEMPOTENCY_CONFLICT = 1_108_002_002
 DEVICE_AUTH_FAILED = 1_108_003_000
+DEVICE_REVOKED = 1_108_003_004
+DEVICE_CREDENTIAL_INVALID = 1_108_003_005
 
-KARAOKE_MENUS = {900500, 900501, 900502, 900510, 900511, 900512, 900520}
+KARAOKE_MENUS = {900500, 900501, 900502, 900510, 900511, 900512, 900520, 901770, 901771}
 
 
 def raw(method, path, token=None, tenant=None, store=None, body=None):
@@ -167,6 +172,17 @@ def main():
     box = PlayerBox(BASE_URL, tenant, store, reg["deviceCode"], reg["secret"])
     box.sync()
     check("播放盒拿到当前会话（resync）", str(box.session_id) == str(s0) and box.applied_seq == 0)
+    bind = urlsplit(reg["bindUri"])
+    q_bind = {k: v[0] for k, v in parse_qs(bind.query).items()}
+    room_no = next(r["roomNo"] for r in call("GET", "/store/room/list", t, tenant, store) if r["id"] == R[0])
+    check("登记返回登记二维码内容（云端地址 / 租户 / 门店 / 设备 / 密钥 / 包房号）",
+          bind.scheme == "moozubox" and bind.netloc == "bind" and q_bind.get("secret") == reg["secret"]
+          and q_bind.get("tenant") == str(tenant) and q_bind.get("store") == str(store)
+          and q_bind.get("device") == reg["deviceCode"] and q_bind.get("room") == room_no
+          and q_bind.get("base", "").startswith("http"), reg["bindUri"])
+    devices = api("GET", "/karaoke/device/list")
+    check("播放盒列表有该设备且不含密钥", any(d["deviceCode"] == reg["deviceCode"] and d["roomNo"] == room_no
+                                         for d in devices) and all("secret" not in d for d in devices), str(devices))
 
     print("== 4. 20 人并发点歌 + 同一幂等键 10 次重放")
     member = random.randint(10_000_000, 99_999_999)
@@ -186,6 +202,16 @@ def main():
     by_seq = [o["entryId"] for o in sorted(ops, key=lambda o: int(o["seq"]))]
     check("顺序确定：队列顺序 = seq 顺序", ids == by_seq)
     check("未确认：ackedSeq=0、pending=21", int(q["seq"]) == 21 and int(q["ackedSeq"]) == 0 and int(q["pendingCount"]) == 21)
+
+    first_entry = q["state"]["nowPlaying"]
+    check("曲目带媒体信息：时长来自曲库，模拟曲库没有媒体地址",
+          isinstance(first_entry.get("durationSec"), int) and first_entry["durationSec"] > 0
+          and first_entry.get("mediaUrl") is None, str(first_entry))
+    check("外壳取媒体规则：无地址走占位并按曲目时长计时；地址模板兜底",
+          media_of(first_entry) == (None, first_entry["durationSec"])
+          and media_of(first_entry, "http://nas/{provider}/{songId}.mp4")[0]
+          == f"http://nas/MOCK/{first_entry['songId']}.mp4"
+          and media_of({"mediaUrl": "https://cdn/x.mp4", "songId": "s"}, "http://nas/{songId}")[0] == "https://cdn/x.mp4")
 
     print("== 5. 置顶 / 删除 / 切歌 / 播放控制")
     last = ids[-1]
@@ -214,10 +240,25 @@ def main():
     resp = box.fetch()
     check("一次拉到 31 条指令", len(resp["commands"]) == 31 and [int(c["seq"]) for c in resp["commands"]] == list(range(1, 32)))
     box.apply(resp)
+    cmd_entry = next(c["entry"] for c in resp["commands"] if c["type"] == "ADD")
+    check("拉取的 ADD 指令带 durationSec（mediaUrl 可空）", cmd_entry.get("durationSec", 0) > 0
+          and cmd_entry.get("mediaUrl") is None)
+    # 老版本播放盒不认识新字段：回报的快照里没有 mediaUrl / durationSec，云端照常接受
+    import copy as _copy
+    old_state = _copy.deepcopy(box.state)
+    for e in ([old_state["nowPlaying"]] if old_state["nowPlaying"] else []) + old_state["items"]:
+        e.pop("mediaUrl", None)
+        e.pop("durationSec", None)
+    real_state = box.state
+    box.state = old_state
+    rep_old = box.report()
+    box.state = real_state
+    check("老播放盒（无新字段）回报照常接受", rep_old["accepted"] is True)
     rep = box.report()
     q = queue(s0)
     check("确认：ackedSeq = seq、无待确认", rep["accepted"] and int(q["ackedSeq"]) == 31 and int(q["pendingCount"]) == 0)
     check("云端镜像 = 播放盒本地", same_state(q["state"], box.state))
+    check("新播放盒回报后镜像保留时长", (q["state"]["nowPlaying"] or {}).get("durationSec", 0) > 0)
     version = int(q["version"])
     check("按 sinceVersion 轮询：未变化只回 unchanged",
           api("GET", f"/karaoke/queue/get?sessionId={s0}&sinceVersion={version}")["unchanged"] is True)
@@ -276,38 +317,56 @@ def main():
     except DeviceError as e:
         check("非法分数被拒绝", e.code == SCORE_INVALID, str(e))
 
-    print("== 11. 设备签名：错密钥、重放、停用")
+    print("== 11. 设备签名：错密钥、重放、停用（终止类错误码，模拟播放盒停止同步不重试）")
     bad = PlayerBox(BASE_URL, tenant, store, reg["deviceCode"], "0" * 64)
     try:
         bad.fetch()
-        check("错误密钥被拒", False)
+        check("错误密钥被拒（密钥失效）", False)
     except DeviceError as e:
-        check("错误密钥被拒", e.code == DEVICE_AUTH_FAILED)
+        check("错误密钥被拒（密钥失效）", e.code == DEVICE_CREDENTIAL_INVALID and e.credential_rejected, str(e))
     body = json.dumps({"sessionId": box.session_id, "appliedSeq": box.applied_seq, "waitMs": 0}).encode()
     h = box.headers("POST", PlayerBox.API + "/pull", body)
     first_try = box.raw_post("/pull", json.loads(body), headers=h)
     second_try = box.raw_post("/pull", json.loads(body), headers=h)
-    check("同一 nonce 重放被拒", first_try[0] == 0 and second_try[0] == DEVICE_AUTH_FAILED, str(second_try))
+    check("同一 nonce 重放被拒（可恢复类错误码）", first_try[0] == 0 and second_try[0] == DEVICE_AUTH_FAILED, str(second_try))
+    stale = box.headers("POST", PlayerBox.API + "/pull", body, ts=1)
+    check("时间戳超窗被拒（可恢复类错误码）", box.raw_post("/pull", json.loads(body), headers=stale)[0] == DEVICE_AUTH_FAILED)
     other_store = PlayerBox(BASE_URL, tenant, int(store) + 1, reg["deviceCode"], reg["secret"])
     try:
         other_store.fetch()
         check("冒充其他门店被拒", False)
     except DeviceError as e:
-        check("冒充其他门店被拒", e.code == DEVICE_AUTH_FAILED)
+        check("冒充其他门店被拒", e.code == DEVICE_CREDENTIAL_INVALID)
     api("POST", f"/karaoke/device/disable?deviceCode={reg['deviceCode']}")
     try:
         box.fetch()
-        check("停用后被拒", False)
+        check("停用后被拒（已停用）", False)
     except DeviceError as e:
-        check("停用后被拒", e.code == DEVICE_AUTH_FAILED)
+        check("停用后被拒（已停用）", e.code == DEVICE_REVOKED and e.credential_rejected, str(e))
+    sleeps = []
+    rejected, rounds = box.run(wait_ms=0, max_rounds=5, sleep=sleeps.append)
+    check("模拟播放盒收到停用后停止同步、不退避重试", rejected is not None and rejected.code == DEVICE_REVOKED
+          and rounds == 1 and not sleeps, f"rounds={rounds} sleeps={sleeps}")
+    try:
+        bad.fetch()
+        check("停用设备 + 错密钥仍只回密钥失效（验签前不暴露停用状态）", False)
+    except DeviceError as e:
+        check("停用设备 + 错密钥仍只回密钥失效（验签前不暴露停用状态）", e.code == DEVICE_CREDENTIAL_INVALID)
     rotated = api("POST", f"/karaoke/device/rotate-key?deviceCode={reg['deviceCode']}")
     try:
         box.fetch()
         check("轮换后旧密钥失效", False)
     except DeviceError as e:
-        check("轮换后旧密钥失效", e.code == DEVICE_AUTH_FAILED)
-    box.secret = rotated["secret"]
-    check("轮换后新密钥可用", box.fetch() is not None and int(rotated["secretVersion"]) == 2)
+        check("轮换后旧密钥失效", e.code == DEVICE_CREDENTIAL_INVALID)
+    rejected, rounds = box.run(wait_ms=0, max_rounds=5, sleep=sleeps.append)
+    check("旧密钥：模拟播放盒停止同步、不重试", rejected is not None and rejected.code == DEVICE_CREDENTIAL_INVALID
+          and rounds == 1 and not sleeps)
+    rq = {k: v[0] for k, v in parse_qs(urlsplit(rotated["bindUri"]).query).items()}
+    check("轮换返回新的登记二维码（新密钥）", rq.get("secret") == rotated["secret"] != reg["secret"]
+          and rq.get("device") == reg["deviceCode"])
+    box.secret = rq["secret"]  # 重新扫码绑定
+    box.rejected = None
+    check("重新绑定后恢复同步", box.fetch() is not None and int(rotated["secretVersion"]) == 2)
 
     print("== 12. 转房：队列跟着会话走，新包房的播放盒拿到完整快照")
     api("POST", "/trade/session/transfer", {"sessionId": s0, "toRoomId": R[3]})

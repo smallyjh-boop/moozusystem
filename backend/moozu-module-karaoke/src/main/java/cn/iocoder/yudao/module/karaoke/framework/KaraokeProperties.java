@@ -17,6 +17,12 @@ public class KaraokeProperties {
      */
     private String deviceMasterKey;
 
+    /**
+     * 写进播放盒登记二维码的云端地址（播放盒在门店内网访问云端用的地址，如 https://api.example.com）。
+     * 为空时用本次请求的地址（经反向代理时可能是内网地址，管理后台页面可以改后重新生成二维码）。
+     */
+    private String deviceBaseUrl;
+
     /** 播放盒签名时间戳允许的偏差（毫秒） */
     private long signatureSkewMs = 300_000;
 

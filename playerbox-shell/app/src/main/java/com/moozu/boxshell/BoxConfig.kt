@@ -1,5 +1,6 @@
 package com.moozu.boxshell
 
+import moozu.playerbox.queue.QueueEntry
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
@@ -10,9 +11,9 @@ import java.net.URLDecoder
  * 云端地址 + 租户 + 门店 + 设备编号 + 设备密钥：后台"登记播放盒"（POST /admin-api/karaoke/device/register）返回设备编号和密钥，
  * 密钥只显示一次，只保存在本机加密存储（[SecretStore]）。
  *
- * @param mediaUrlTemplate 曲目媒体地址模板（可空）：点歌协议里只有 provider / songId，没有媒体地址，
- *   有本地曲库服务器时填如 `http://192.168.1.20/songs/{provider}/{songId}.mp4`；空则显示"正在播放"占位画面并按时长计时
- * @param placeholderSeconds 没有真实媒体时每首占位播放多少秒
+ * @param mediaUrlTemplate 曲目媒体地址模板（可空）：曲目没带 mediaUrl（老云端 / 曲库适配器不提供）时用，
+ *   有本地曲库服务器时填如 `http://192.168.1.20/songs/{provider}/{songId}.mp4`；都没有则显示"正在播放"占位画面并计时
+ * @param placeholderSeconds 占位播放时曲目没带 durationSec 时每首播放多少秒
  */
 data class BoxConfig(
     val baseUrl: String,
@@ -51,6 +52,17 @@ data class BoxConfig(
         if (mediaUrlTemplate.isBlank() || songId.isNullOrBlank()) return null
         return mediaUrlTemplate.replace("{provider}", enc(provider ?: "")).replace("{songId}", enc(songId))
     }
+
+    /** 曲目要播放的媒体地址：优先曲目自带的 mediaUrl（http/https），没有再用地址模板；都没有返回 null（走占位画面） */
+    fun mediaFor(entry: QueueEntry): String? {
+        val own = entry.mediaUrl?.trim()
+        if (!own.isNullOrEmpty() && (own.startsWith("http://") || own.startsWith("https://"))) return own
+        return mediaUrl(entry.provider, entry.songId)
+    }
+
+    /** 占位播放时长：曲目自带 durationSec 优先，没有用设置里的占位时长 */
+    fun placeholderMsFor(entry: QueueEntry): Long =
+        entry.durationSec?.takeIf { it > 0 }?.let { it * 1000L } ?: placeholderSeconds * 1000L
 
     enum class Field { BASE_URL, TENANT, STORE, DEVICE, SECRET, MEDIA, PLACEHOLDER, ROOM }
 

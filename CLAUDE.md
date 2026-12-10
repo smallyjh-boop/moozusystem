@@ -34,7 +34,7 @@
   - `moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`）：包房服务（扫码点单：顾客会话令牌 room-token（app 模块签发，经交易 `CustomerRoomTokenApi` 解析）→ 写入当前账单 + 出品单；呼叫；存取酒）、预订（排他约束、定金、到店转开台、超时爽约、手动 / 经理强制标记爽约 + 审计）、企业挂账（额度条件扣减、月结、还款核销）；对交易只用扩展点（收款方式 `ExternalPaymentMethod`），对门店只用房态叠加 SPI `RoomOverlayProvider`
   - `moozu-module-marketing`：会员权益结算（售卡退卡、结账用次卡 / 券 / 积分抵扣与归还、积分获得与兑换）+ 营销自动化（优惠券、人群、活动、触达通道与模拟通道、频控退订、效果归因、充值送、定时任务 marketingDailyJob）；依赖交易 / 会员 / 平台，交易只暴露扩展点 `BillPaidListener`、`BillBenefitService`
   - `moozu-module-member`：品牌会员档案（经全局账号存手机号密文 + 盲索引，界面脱敏、明文查看审计）、等级表、标签、到店统计（结账同事务、按账单幂等）、会员通用范围 `member.scope`；次卡 / 积分 / 老系统导入（`/member/card*`、`/member/points/*`、`/member/import/*`）；交易依赖会员（`BrandMemberTradeApi`），会员不依赖交易
-  - `moozu-module-karaoke`：统一点歌层：曲库/点歌机适配器 SPI（A 播放盒 / B 原厂 / C 跳转）、包房点歌源绑定、已点队列镜像（播放盒为准）、播放盒设备接口、点歌记录
+  - `moozu-module-karaoke`：统一点歌层：曲库/点歌机适配器 SPI（A 播放盒 / B 原厂 / C 跳转）、包房点歌源绑定、已点队列镜像（播放盒为准）、播放盒设备接口、点歌记录；曲目带可空 mediaUrl / durationSec（SPI 可选 `mediaUrl`）；播放盒登记 / 轮换返回登记二维码 `bindUri`（后台页 `src/views/karaoke/device/`）；停用 1_108_003_004 / 身份无效 1_108_003_005 为终止类拒绝（播放盒停止同步、提示重新绑定）
   - `moozu-module-clock`：钟房与技师（服务项目、技师档案与技能、轮钟队列、钟单派钟/上钟/加钟顾客确认/下钟/退钟、提成存档、防飞单审计、看板与技师端）
   - `moozu-module-app`：顾客侧 app-api 聚合层（`/app-api/*`，依赖 store/trade/member/karaoke/clock/pay/marketing/service，它们都不依赖它）：微信小程序登录 / 手机号 / 小程序码短码（含换码）/ 订阅消息（经营销触达通道 MINI_APP，真实实现 `WxSubscribeTouchChannel`）/ 小程序支付（经收银统一支付通道 JSAPI 支付单）、唯一顾客会话令牌（请求头 room-token，实现交易 `CustomerRoomTokenApi`，包房服务顾客接口也用它）、顾客登录令牌（member-token）、顾客版地图、点歌、只读账单、我的资产 / 存酒 / 绑定会员 / 用券、加钟预览 / 确认；`moozu.app.wechat.mode` 默认 MOCK
   - `moozu-module-store` 的 `service/config`：配置注册表（`ConfigDefinition` 带分类 / 中文名 / 条目编号，`RuleCategories`）+ 规则确认单（`RuleSheetService`，`/store/rule-sheet/*`，确认快照只追加）；业务规则默认值与可调层级见 `docs/PRODUCT-DECISIONS.md`

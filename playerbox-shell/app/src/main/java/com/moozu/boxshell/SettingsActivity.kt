@@ -96,7 +96,7 @@ class SettingsActivity : ComponentActivity() {
         val pm = getSystemService(PowerManager::class.java)
         status.text = getString(
             R.string.status, yesNo(pm.isIgnoringBatteryOptimizations(packageName)), yesNo(Settings.canDrawOverlays(this))
-        )
+        ) + (Box.engine?.rejected?.let { "\n" + getString(R.string.status_revoked, it) } ?: "")
     }
 
     private fun yesNo(b: Boolean) = getString(if (b) R.string.yes else R.string.no)

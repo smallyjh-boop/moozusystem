@@ -21,6 +21,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -122,17 +123,24 @@ public class KaraokeController {
     // ========== 播放盒登记 ==========
 
     @PostMapping("/device/register")
-    @Operation(summary = "登记播放盒（返回设备密钥，只返回这一次）")
+    @Operation(summary = "登记播放盒（返回设备密钥和登记二维码内容 bindUri，只返回这一次）")
     @PreAuthorize("@ss.hasPermission('karaoke:device:manage')")
     public CommonResult<KaraokeDeviceService.DeviceSecret> registerDevice(@Valid @RequestBody DeviceReq req) {
-        return success(deviceService.register(req.getRoomId(), req.getDeviceCode()));
+        return success(deviceService.register(req.getRoomId(), req.getDeviceCode(), requestBaseUrl()));
+    }
+
+    @GetMapping("/device/list")
+    @Operation(summary = "本店播放盒（不含密钥）")
+    @PreAuthorize("@ss.hasAnyPermissions('karaoke:device:query', 'karaoke:device:manage')")
+    public CommonResult<List<KaraokeDeviceService.DeviceView>> listDevices() {
+        return success(deviceService.list());
     }
 
     @PostMapping("/device/rotate-key")
-    @Operation(summary = "轮换播放盒密钥（旧密钥立即失效；停用的设备轮换后重新启用）")
+    @Operation(summary = "轮换播放盒密钥（旧密钥立即失效；停用的设备轮换后重新启用；返回新的登记二维码内容）")
     @PreAuthorize("@ss.hasPermission('karaoke:device:manage')")
     public CommonResult<KaraokeDeviceService.DeviceSecret> rotateKey(@RequestParam("deviceCode") String deviceCode) {
-        return success(deviceService.rotateKey(deviceCode));
+        return success(deviceService.rotateKey(deviceCode, requestBaseUrl()));
     }
 
     @PostMapping("/device/disable")
@@ -141,6 +149,15 @@ public class KaraokeController {
     public CommonResult<Boolean> disableDevice(@RequestParam("deviceCode") String deviceCode) {
         deviceService.disable(deviceCode);
         return success(true);
+    }
+
+    /** 本次请求的云端地址（未配置 moozu.karaoke.device-base-url 时写进登记二维码） */
+    private static String requestBaseUrl() {
+        try {
+            return ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        } catch (IllegalStateException e) {
+            return null;
+        }
     }
 
     // ========== 搜索 ==========

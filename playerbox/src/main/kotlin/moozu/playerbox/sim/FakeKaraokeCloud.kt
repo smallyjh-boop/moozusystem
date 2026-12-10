@@ -1,5 +1,6 @@
 package moozu.playerbox.sim
 
+import moozu.playerbox.net.CloudException
 import moozu.playerbox.net.KaraokeDeviceApi
 import moozu.playerbox.net.PullResponse
 import moozu.playerbox.net.ReportRequest
@@ -20,6 +21,10 @@ class FakeKaraokeCloud(var roomId: Long = 1L) : KaraokeDeviceApi {
 
     @Volatile
     var online = true
+
+    /** 模拟云端拒绝设备身份（如 CloudException.DEVICE_REVOKED）；null = 正常 */
+    @Volatile
+    var rejectCode: Int? = null
     var sessionId: Long? = null
         private set
     private var seq = 0L
@@ -65,6 +70,7 @@ class FakeKaraokeCloud(var roomId: Long = 1L) : KaraokeDeviceApi {
     @Synchronized
     override fun pull(sessionId: Long?, appliedSeq: Long, waitMs: Long): PullResponse {
         if (!online) throw IOException("模拟断网")
+        rejectCode?.let { throw CloudException(it, "模拟拒绝") }
         pulls++
         val sid = this.sessionId ?: return PullResponse(null, roomId, 0, sessionId != null, QueueState(), emptyList())
         if (sid != sessionId) {
@@ -77,6 +83,7 @@ class FakeKaraokeCloud(var roomId: Long = 1L) : KaraokeDeviceApi {
     @Synchronized
     override fun report(req: ReportRequest): ReportResponse {
         if (!online) throw IOException("模拟断网")
+        rejectCode?.let { throw CloudException(it, "模拟拒绝") }
         if (req.sessionId != sessionId || req.reportNo <= lastReportNo) {
             return ReportResponse(false, ackedSeq, seq, 0)
         }
