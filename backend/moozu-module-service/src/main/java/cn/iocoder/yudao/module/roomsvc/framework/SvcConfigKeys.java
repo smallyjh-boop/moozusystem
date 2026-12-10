@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.store.service.config.ConfigDefinition;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition.ConfigLevel;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition.ConfigType;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinitionProvider;
+import cn.iocoder.yudao.module.store.service.config.RuleCategories;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -30,6 +31,10 @@ public class SvcConfigKeys implements ConfigDefinitionProvider {
     public static final String RESERVATION_MAX_HOURS = "service.reservation.maxHours";
     /** 爽约是否没收定金 */
     public static final String RESERVATION_FORFEIT_ON_NO_SHOW = "service.reservation.forfeitDepositOnNoShow";
+    /** 取消预订时退还定金需提前的分钟数（0 = 取消一律退定金） */
+    public static final String RESERVATION_FREE_CANCEL_MINUTES = "service.reservation.freeCancelMinutes";
+    /** 品牌商品在门店没有单独设置时是否默认上架 */
+    public static final String PRODUCT_DEFAULT_ON_SHELF = "service.product.defaultOnShelf";
     /** 有逾期未结清对账单时是否暂停挂账 */
     public static final String CORP_BLOCK_WHEN_OVERDUE = "service.corp.blockWhenOverdue";
 
@@ -37,20 +42,37 @@ public class SvcConfigKeys implements ConfigDefinitionProvider {
     public List<ConfigDefinition> configDefinitions() {
         return List.of(
                 ConfigDefinition.ofInt(ORDER_MAX_QUANTITY, 50, 1, 999, BRAND_STORE, OWNER,
-                        "扫码 / 代下单单行最大数量"),
+                        "扫码 / 代下单单行最大数量")
+                        .withMeta(RuleCategories.SERVICE, "单行最多点几份", ""),
                 ConfigDefinition.ofInt(CALL_TIMEOUT_MINUTES, 5, 1, 120, BRAND_STORE, OWNER,
-                        "顾客呼叫超过该分钟数仍未接单，打超时标记（房态显示 CALL_TIMEOUT）"),
+                        "顾客呼叫超过该分钟数仍未接单，打超时标记（房态显示 CALL_TIMEOUT），只打标记不升级通知")
+                        .withMeta(RuleCategories.SERVICE, "呼叫超时（分钟）", "44"),
                 ConfigDefinition.ofInt(WINE_KEEP_DAYS, 30, 1, 3650, BRAND_STORE, OWNER,
-                        "存酒默认保存天数（到期日 = 存入营业日 + 天数）"),
+                        "存酒默认保存天数（到期日 = 存入营业日 + 天数，到期日当天仍可取）")
+                        .withMeta(RuleCategories.SERVICE, "存酒保存天数", "43"),
                 ConfigDefinition.ofInt(RESERVATION_HOLD_MINUTES, 15, 0, 240, BRAND_STORE, OWNER,
-                        "预订保留时间：开始时间后该分钟数仍未到店，自动释放并记爽约"),
+                        "预订保留时间：开始时间后该分钟数仍未到店，自动释放并记爽约")
+                        .withMeta(RuleCategories.SERVICE, "预订保留时间（分钟）", "39"),
                 ConfigDefinition.ofInt(RESERVATION_SOON_MINUTES, 60, 0, 720, BRAND_STORE, OWNER,
-                        "预订开始前该分钟数内，房态显示\"预订将至\"（空闲包房显示为预订）"),
+                        "预订开始前该分钟数内，房态显示\"预订将至\"（空闲包房显示为预订）")
+                        .withMeta(RuleCategories.SERVICE, "预订将至提醒（分钟）", ""),
                 ConfigDefinition.ofInt(RESERVATION_MAX_HOURS, 12, 1, 48, BRAND_STORE, OWNER,
-                        "单个预订最长时长（小时）"),
-                bool(RESERVATION_FORFEIT_ON_NO_SHOW, true, "爽约（超时自动释放）时已收定金是否没收；false 时保持已收，由门店手工退还"),
+                        "单个预订最长时长（小时）")
+                        .withMeta(RuleCategories.SERVICE, "单个预订最长时长（小时）", ""),
+                bool(RESERVATION_FORFEIT_ON_NO_SHOW, true, "爽约（超时自动释放）时已收定金是否没收；false 时保持已收，由门店手工退还")
+                        .withMeta(RuleCategories.SERVICE, "爽约没收定金", "39")
+                        .withOptions("true", "没收", "false", "不没收（门店手工退）"),
+                ConfigDefinition.ofInt(RESERVATION_FREE_CANCEL_MINUTES, 0, 0, 10080, BRAND_STORE, OWNER,
+                                "取消预订退定金：0 = 取消一律退定金；大于 0 时，距预订开始不足该分钟数才取消的没收定金。前台取消时也可逐单指定退或不退")
+                        .withMeta(RuleCategories.SERVICE, "取消预订退定金需提前（分钟）", "39"),
+                bool(PRODUCT_DEFAULT_ON_SHELF, true,
+                        "品牌商品在本店没有单独设置上下架时：true 默认上架（品牌新商品各店自动可售）；false 默认不上架，门店逐个上架")
+                        .withMeta(RuleCategories.SERVICE, "门店未设置的商品默认上架", "37")
+                        .withOptions("true", "默认上架", "false", "默认不上架"),
                 new ConfigDefinition(CORP_BLOCK_WHEN_OVERDUE, ConfigType.BOOL, "true", Set.of(ConfigLevel.BRAND), null, null,
-                        null, OWNER, "挂账单位有逾期（过了到期日未结清）的月结对账单时，暂停新的挂账"));
+                        null, OWNER, "挂账单位有逾期（过了到期日未结清）的月结对账单时，暂停新的挂账")
+                        .withMeta(RuleCategories.SERVICE, "挂账逾期暂停挂账", "41")
+                        .withOptions("true", "暂停", "false", "不暂停"));
     }
 
     private static ConfigDefinition bool(String key, boolean defaultValue, String description) {

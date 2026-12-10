@@ -35,6 +35,8 @@ public class SvcMenuService {
     private SvcStoreSkuMapper svcStoreSkuMapper;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private cn.iocoder.yudao.module.store.service.config.MoozuConfigService svcMenuConfigService;
 
     // ==================== 品牌级维护 ====================
 
@@ -181,7 +183,7 @@ public class SvcMenuService {
         if (create) {
             s = new SvcStoreSkuDO();
             s.setSkuId(skuId);
-            s.setOnShelf(true);
+            s.setOnShelf(defaultOnShelf());
             s.setSoldOut(false);
         }
         if (onShelf != null) {
@@ -210,6 +212,16 @@ public class SvcMenuService {
                     .set(SvcStoreSkuDO::getPriceOverride, s.getPriceOverride()));
         }
         return svcStoreSkuMapper.selectBySkuId(skuId);
+    }
+
+    /** 配置 service.product.defaultOnShelf：门店没单独设置的商品是否上架（默认 true） */
+    private boolean defaultOnShelf() {
+        return svcMenuConfigService.getBool(cn.iocoder.yudao.module.roomsvc.framework.SvcConfigKeys.PRODUCT_DEFAULT_ON_SHELF);
+    }
+
+    /** 门店是否上架：有门店设置按设置，否则按配置的默认值 */
+    static boolean onShelf(Boolean storeSetting, boolean defaultOnShelf) {
+        return storeSetting == null ? defaultOnShelf : storeSetting;
     }
 
     // ==================== 可售菜单（门店上下文） ====================
@@ -251,6 +263,7 @@ public class SvcMenuService {
                 .collect(Collectors.toMap(SvcCategoryDO::getId, Function.identity()));
         Map<Long, SvcStoreSkuDO> storeSettings = svcStoreSkuMapper.selectList().stream()
                 .collect(Collectors.toMap(SvcStoreSkuDO::getSkuId, Function.identity(), (a, b) -> a));
+        boolean defaultOnShelf = defaultOnShelf();
         List<SvcSkuDO> sorted = new ArrayList<>(skus);
         sorted.sort(Comparator.comparing((SvcSkuDO s) -> {
             SvcProductDO p = products.get(s.getProductId());
@@ -264,7 +277,7 @@ public class SvcMenuService {
                 continue;
             }
             SvcStoreSkuDO setting = storeSettings.get(sku.getId());
-            if (setting != null && !Boolean.TRUE.equals(setting.getOnShelf())) {
+            if (!onShelf(setting == null ? null : setting.getOnShelf(), defaultOnShelf)) {
                 continue;
             }
             long price = setting != null && setting.getPriceOverride() != null ? setting.getPriceOverride() : sku.getPrice();

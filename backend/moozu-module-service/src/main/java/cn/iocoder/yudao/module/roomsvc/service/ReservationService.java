@@ -275,8 +275,13 @@ public class ReservationService {
      * 取消（只能取消待到店的）。已收定金：refundDeposit=true 退还（线上走通道退款，现金当面退），否则没收（FORFEITED）；
      * 未付的定金作废（NONE）。
      */
-    public ReservationView cancel(Long reservationId, String reason, boolean refundDeposit) {
+    public ReservationView cancel(Long reservationId, String reason, Boolean refundDeposit) {
         ReservationDO r = validate(reservationId);
+        if (refundDeposit == null) {
+            // 前台没指定：按配置 service.reservation.freeCancelMinutes（默认 0 = 一律退）
+            refundDeposit = refundOnCancel(r.getStartUtc(), svcContext.nowUtc(),
+                    configService.getInt(SvcConfigKeys.RESERVATION_FREE_CANCEL_MINUTES));
+        }
         if (ReservationDO.CANCELLED.equals(r.getStatus())) {
             return view(r);
         }
@@ -285,7 +290,7 @@ public class ReservationService {
         }
         String depositStatus = r.getDepositStatus();
         if (ReservationDO.DEPOSIT_PAID.equals(depositStatus)) {
-            depositStatus = refundDeposit ? ReservationDO.DEPOSIT_REFUNDED : ReservationDO.DEPOSIT_FORFEITED;
+            depositStatus = Boolean.TRUE.equals(refundDeposit) ? ReservationDO.DEPOSIT_REFUNDED : ReservationDO.DEPOSIT_FORFEITED;
         } else if (ReservationDO.DEPOSIT_PENDING.equals(depositStatus)) {
             depositStatus = ReservationDO.DEPOSIT_NONE;
         }
@@ -302,6 +307,14 @@ public class ReservationService {
             }
         });
         return view(reservationMapper.selectById(r.getId()));
+    }
+
+    /** 取消时是否退定金：freeCancelMinutes = 0 一律退；否则距开始不少于该分钟数才退 */
+    static boolean refundOnCancel(LocalDateTime startUtc, LocalDateTime nowUtc, int freeCancelMinutes) {
+        if (freeCancelMinutes <= 0 || startUtc == null) {
+            return true;
+        }
+        return !nowUtc.plusMinutes(freeCancelMinutes).isAfter(startUtc);
     }
 
     // ==================== 定金 ====================

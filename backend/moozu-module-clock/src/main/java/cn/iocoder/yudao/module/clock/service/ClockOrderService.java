@@ -137,6 +137,7 @@ public class ClockOrderService {
             }
         }
         rotationService.ensureQueue();
+        boolean seatAllowConcurrent = configService.getBool(ClockConfigKeys.SEAT_ALLOW_CONCURRENT);
         try {
             return transactionTemplate.execute(status -> {
                 // 1. 账单头行锁：只有消费中的账单能派钟（与结账互斥）
@@ -146,6 +147,10 @@ public class ClockOrderService {
                 // 2. 门店队列锁：同一门店的派钟串行，读到的队列就是最终队列
                 if (queueMapper.lock() != 1) {
                     throw new IllegalStateException("门店派钟锁行不存在");
+                }
+                // 客位并发：配置不允许一个客位同时多个钟时，同一客位要等上一个钟下钟 / 退钟（在门店派钟锁内判断，无竞态）
+                if (!seatAllowConcurrent && ClockRules.seatBlocked(false, orderMapper.selectActiveCountBySeat(seatId))) {
+                    throw exception(SEAT_HAS_ACTIVE_ORDER);
                 }
                 LocalDateTime now = ctx.nowUtc();
                 Long orderId = IdWorker.getId();
@@ -317,10 +322,11 @@ public class ClockOrderService {
     public record ConfirmResult(Long extensionId, Long orderId, String itemName, int units, int minutes, long amount,
                                 String status, LocalDateTime plannedEndAtUtc) {}
 
-    /** 加钟确认前给顾客看的预览（moozu-module-app 追加） */
+    /** 加钟确认前给顾客看的预览（moozu-module-app 追加）；timezone 为门店时区，顾客端按门店时区显示时间 */
     public record ExtensionPreview(Long extensionId, Long orderId, Long storeId, Long sessionId, Long roomId,
                                    String itemName, String techNo, int units, int minutes, long amount, String currency,
-                                   String status, LocalDateTime expiresAtUtc, LocalDateTime plannedEndAtUtc) {}
+                                   String status, LocalDateTime expiresAtUtc, LocalDateTime plannedEndAtUtc,
+                                   String timezone) {}
 
     /**
      * 凭一次性令牌预览加钟（不改状态、不消耗令牌）：项目、加几个钟、金额、技师工号、有效期。定位方式与 {@link #confirmByToken} 相同。
@@ -344,7 +350,7 @@ public class ClockOrderService {
             return new ExtensionPreview(ext.getId(), order.getId(), ext.getStoreId(), order.getSessionId(),
                     order.getRoomId(), order.getItemName(), tech == null ? null : tech.getTechNo(), ext.getUnits(),
                     ext.getMinutes(), ext.getAmount(), order.getCurrency(), status, ext.getExpiresAtUtc(),
-                    order.getPlannedEndAtUtc());
+                    order.getPlannedEndAtUtc(), storeTimezone());
         });
     }
 
@@ -479,6 +485,8 @@ public class ClockOrderService {
         boolean keepsPosition = configService.getBool(ClockConfigKeys.REQUESTED_KEEPS_POSITION);
         int overtimeGrace = configService.getInt(ClockConfigKeys.OVERTIME_GRACE_MINUTES);
         int earlyTolerance = configService.getInt(ClockConfigKeys.EARLY_TOLERANCE_MINUTES);
+        ClockConfigKeys.EarlyChargeMode earlyMode = configService.getEnum(ClockConfigKeys.EARLY_CHARGE_MODE,
+                ClockConfigKeys.EarlyChargeMode.class);
         transactionTemplate.executeWithoutResult(status -> {
             // 1. 账单头行锁：结账中 / 已结清不能再写账
             if (bill == null || billMapper.lockIfOpen(bill.getId()) != 1) {
@@ -494,22 +502,33 @@ public class ClockOrderService {
             for (ClockExtensionDO pending : extensionMapper.selectPendingListByOrderId(orderId)) {
                 resolveUnconfirmed(pending, now, "钟已下钟，顾客未确认的加钟作废不计费");
             }
-            int units = ClockRules.billedUnits(o.getExtensionUnits());
-            long amount = Math.multiplyExact(o.getItemPrice(), (long) units);
+            int fullUnits = ClockRules.billedUnits(o.getExtensionUnits());
             int actual = ClockRules.actualMinutes(o.getStartedAtUtc(), now);
             LocalDateTime plannedEnd = ClockRules.plannedEnd(o.getStartedAtUtc(), o.getDurationMinutes(), o.getExtensionUnits());
-            if (ClockRules.overtimeUnconfirmed(plannedEnd, now, overtimeGrace)) {
+            boolean overtime = ClockRules.overtimeUnconfirmed(plannedEnd, now, overtimeGrace);
+            boolean early = !overtime && ClockRules.earlyFinish(plannedEnd, now, earlyTolerance);
+            // 提前下钟按配置 clock.finish.earlyChargeMode 计费（默认仍收整钟）
+            ClockRules.Billing billing = ClockRules.billing(o.getItemPrice(), fullUnits, o.getDurationMinutes(), actual,
+                    early, earlyMode);
+            int units = billing.units();
+            long amount = billing.amount();
+            if (overtime) {
                 auditWriter.write(o, null, ClockAuditDO.OVERTIME_UNCONFIRMED, now, operator,
-                        "实际 " + actual + " 分钟，已确认 " + (o.getDurationMinutes() * units) + " 分钟，超出部分没有顾客确认，不计费");
-            } else if (ClockRules.earlyFinish(plannedEnd, now, earlyTolerance)) {
+                        "实际 " + actual + " 分钟，已确认 " + (o.getDurationMinutes() * fullUnits) + " 分钟，超出部分没有顾客确认，不计费");
+            } else if (early) {
                 auditWriter.write(o, null, ClockAuditDO.EARLY_FINISH, now, operator,
-                        "实际 " + actual + " 分钟，应做 " + (o.getDurationMinutes() * units) + " 分钟，提前下钟（仍按 " + units + " 个钟计费）");
+                        "实际 " + actual + " 分钟，应做 " + (o.getDurationMinutes() * fullUnits) + " 分钟，提前下钟（"
+                                + (billing.reduced() ? "按实际时长计 " + billing.halfSlots() + " 个半钟，金额 " + amount
+                                : "仍按 " + fullUnits + " 个钟计费") + "）");
             }
             // 4. 账单明细（只追加，幂等键 clock:钟单号）；并房后写入并入目标的账单
             String name = o.getItemName() + "（" + technician.getTechNo() + " 号"
                     + (ClockOrderDO.REQUESTED.equals(o.getDispatchType()) ? "，点钟" : "，轮钟")
-                    + (o.getExtensionUnits() > 0 ? "，加钟 " + o.getExtensionUnits() : "") + "）";
-            BillItemDO billItem = billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, units,
+                    + (o.getExtensionUnits() > 0 ? "，加钟 " + o.getExtensionUnits() : "")
+                    + (billing.reduced() ? "，提前下钟按 " + actual + " 分钟计" : "") + "）";
+            BillItemDO billItem = billing.reduced()
+                    ? billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, 1, amount, "clock:" + o.getId())
+                    : billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, units,
                     o.getItemPrice(), "clock:" + o.getId());
             // 5. 提成（规则引擎 COMMISSION），存规则版本与计价过程
             boolean requested = ClockOrderDO.REQUESTED.equals(o.getDispatchType());
@@ -566,6 +585,8 @@ public class ClockOrderService {
         }
         int grace = configService.getInt(ClockConfigKeys.REFUND_GRACE_MINUTES);
         boolean keepsPosition = configService.getBool(ClockConfigKeys.REQUESTED_KEEPS_POSITION);
+        ClockConfigKeys.RefundQueuePosition queueMode = configService.getEnum(ClockConfigKeys.REFUND_QUEUE_POSITION,
+                ClockConfigKeys.RefundQueuePosition.class);
         LocalDateTime now = ctx.nowUtc();
         boolean override = ClockRules.refundNeedsOverride(order, now, grace);
         SensitiveOperationGuard guard = clockSensitiveOperationGuards != null ? clockSensitiveOperationGuards.getIfAvailable() : null;
@@ -595,8 +616,8 @@ public class ClockOrderService {
             }
             RotationDO rotation = rotationMapper.selectByTechnicianId(order.getTechnicianId());
             if (rotation != null) {
-                rotationMapper.release(rotation.getId(), orderId, ClockRules.queueAtAfter(order, served, keepsPosition, now),
-                        served ? now : null);
+                rotationMapper.release(rotation.getId(), orderId,
+                        ClockRules.queueAtAfterRefund(order, served, keepsPosition, queueMode, now), served ? now : null);
             }
             String detail = (served ? "上钟 " + ClockRules.actualMinutes(order.getStartedAtUtc(), now) + " 分钟后退钟" : "未上钟退钟")
                     + "，不计费" + (StrUtil.isBlank(reason) ? "" : "；原因：" + reason.trim());
@@ -622,6 +643,12 @@ public class ClockOrderService {
 
     public ClockCommissionDO getCommission(Long orderId) {
         return commissionMapper.selectByOrderId(orderId);
+    }
+
+    /** 当前门店时区（IANA 名，如 Asia/Bangkok）；门店没填为空 */
+    private String storeTimezone() {
+        StoreDO store = ctx.store();
+        return store == null ? null : StrUtil.trimToNull(store.getTimezone());
     }
 
     // ==================== 内部 ====================

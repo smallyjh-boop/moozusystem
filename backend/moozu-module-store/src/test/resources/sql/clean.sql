@@ -12,3 +12,5 @@ DELETE FROM "moozu_config_brand";
 DELETE FROM "moozu_config_store";
 DELETE FROM "moozu_floor_map";
 DELETE FROM "moozu_floor_map_locator";
+DELETE FROM "moozu_rule_confirm";
+DELETE FROM "moozu_rule_confirm_item";

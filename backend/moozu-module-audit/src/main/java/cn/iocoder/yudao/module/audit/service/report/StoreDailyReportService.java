@@ -7,6 +7,7 @@ import cn.iocoder.yudao.module.audit.dal.mysql.AnomalyEventMapper;
 import cn.iocoder.yudao.module.audit.dal.mysql.SensitiveOpLogMapper;
 import cn.iocoder.yudao.module.audit.dal.mysql.StoreDailyDimMapper;
 import cn.iocoder.yudao.module.audit.dal.mysql.StoreDailyReportMapper;
+import cn.iocoder.yudao.module.audit.framework.AuditConfigKeys;
 import cn.iocoder.yudao.module.audit.service.AuditClock;
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockOrderDO;
 import cn.iocoder.yudao.module.clock.dal.dataobject.TechnicianDO;
@@ -20,6 +21,7 @@ import cn.iocoder.yudao.module.member.dal.mysql.BrandMemberMapper;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
+import cn.iocoder.yudao.module.store.service.config.MoozuConfigService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
 import jakarta.annotation.Resource;
@@ -76,6 +78,8 @@ public class StoreDailyReportService {
     private BrandMemberMapper auditMemberMapper;
     @Resource
     private KaraokePlayRecordMapper auditPlayRecordMapper;
+    @Resource
+    private MoozuConfigService auditMoozuConfigService;
 
     /** 营业日是否已结束（当前时间 ≥ 窗口结束 + 延迟分钟） */
     public boolean dayEnded(StoreDO store, LocalDate businessDate, int delayMinutes) {
@@ -137,6 +141,18 @@ public class StoreDailyReportService {
         in.setItems(itemBillIds.isEmpty() ? List.of() : auditBillItemMapper.selectListByBillIds(itemBillIds));
         in.setPayments(paid.isEmpty() ? List.of() : auditBillPaymentMapper.selectList(new LambdaQueryWrapperX<BillPaymentDO>()
                 .in(BillPaymentDO::getBillId, paid.stream().map(BillDO::getId).toList())));
+        // 已结账退款（第 32 条）：ORIGINAL_DAY 取本营业日结清账单的退款；REFUND_DAY / NONE 取本营业日窗口内发生的退款
+        AuditConfigKeys.RefundRevenueMode refundMode = auditMoozuConfigService.getEnum(AuditConfigKeys.REPORT_REFUND_MODE,
+                AuditConfigKeys.RefundRevenueMode.class);
+        in.setRefundMode(refundMode);
+        if (refundMode == AuditConfigKeys.RefundRevenueMode.ORIGINAL_DAY) {
+            in.setRefunds(in.getPayments().stream().filter(p -> p.getAmount() != null && p.getAmount() < 0).toList());
+        } else {
+            in.setRefunds(auditBillPaymentMapper.selectList(new LambdaQueryWrapperX<BillPaymentDO>()
+                    .lt(BillPaymentDO::getAmount, 0)
+                    .ge(BillPaymentDO::getPaidAtUtc, window.startUtc())
+                    .lt(BillPaymentDO::getPaidAtUtc, window.endUtc())));
+        }
         in.setBillSegments(paidSessionIds.isEmpty() ? List.of() : auditOccupancyMapper.selectListBySessions(paidSessionIds));
         in.setWindowSegments(auditOccupancyMapper.selectList(new LambdaQueryWrapperX<RoomOccupancyDO>()
                 .lt(RoomOccupancyDO::getStartAtUtc, window.endUtc())

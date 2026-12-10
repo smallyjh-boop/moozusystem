@@ -35,7 +35,7 @@ import static cn.iocoder.yudao.module.marketing.enums.MarketingErrorCodes.*;
  *     <li>RECHARGE_BONUS 充值送：不主动触达；充值时按档位送赠送金 / 券（与储值充值同一事务）</li>
  * </ul>
  * 执行幂等：批次（活动 + ONCE / 营业日）唯一；每个会员每个去重周期一条触达记录（唯一键），中断后重跑只补没做完的会员；
- * 发券幂等键由活动 + 去重周期 + 会员派生。频控、退订只拦消息不拦券（待产品确认）。
+ * 发券幂等键由活动 + 去重周期 + 会员派生。频控只拦消息不拦券；退订默认也只拦消息，配置 marketing.unsubscribe.blockCoupon=true 时连券也不发。
  */
 @Slf4j
 @Service
@@ -361,7 +361,10 @@ public class MktCampaignService {
                              MktCouponTemplateDO template, LocalDateTime nowUtc) {
         MktCouponDO coupon = null;
         String failReason = null;
-        if (template != null) {
+        // 第 47 条：默认退订只拦消息不拦券；配置 marketing.unsubscribe.blockCoupon=true 时退订的会员也不发券
+        boolean unsubscribed = c.getChannel() != null && mktTouchService.isUnsubscribed(m.getId(), c.getChannel());
+        if (template != null && !MktTouchService.skipCouponForUnsubscribed(unsubscribed,
+                mktTouchService.unsubscribeBlocksCoupon())) {
             try {
                 coupon = mktCouponService.issue(template.getId(), m.getId(), MktCouponService.SOURCE_CAMPAIGN, c.getId(),
                         "campaign:" + c.getId() + ":" + dedup + ":" + m.getId(), nowUtc);
@@ -375,7 +378,7 @@ public class MktCampaignService {
             status = MktTouchDO.FAILED;
         } else if (c.getChannel() == null) {
             status = MktTouchDO.COUPON_ONLY;
-        } else if (mktTouchService.isUnsubscribed(m.getId(), c.getChannel())) {
+        } else if (unsubscribed) {
             status = MktTouchDO.SKIPPED_UNSUB;
         } else if (mktTouchService.frequencyCapped(m.getId(), nowUtc)) {
             status = MktTouchDO.SKIPPED_FREQ;

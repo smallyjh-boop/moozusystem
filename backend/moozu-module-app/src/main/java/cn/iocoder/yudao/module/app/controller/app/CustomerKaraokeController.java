@@ -65,6 +65,14 @@ public class CustomerKaraokeController {
         return success(customerKaraokeService.capabilities(room(roomToken)));
     }
 
+    @GetMapping("/control-permission")
+    @Operation(summary = "当前顾客能否切歌 / 删歌 / 置顶 / 控制播放（门店配置 karaoke.guest.controlPermission）")
+    public CommonResult<Boolean> controlPermission(
+            @RequestHeader(value = MiniTokenService.HEADER_ROOM, required = false) String roomToken) {
+        MiniTokenService.RoomPrincipal p = room(roomToken);
+        return success(p.inStore(() -> customerKaraokeService.canControl(p)));
+    }
+
     @GetMapping("/song/search")
     @Operation(summary = "搜歌（歌名 / 歌手 / 拼音首字母）")
     public CommonResult<SearchPage> search(

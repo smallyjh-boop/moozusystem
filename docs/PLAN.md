@@ -59,6 +59,8 @@
   - 剩余：小程序码真实图片需正式 AppID；订阅消息模板字段按实际选用的模板调整；顾客令牌刷新与"同一包房多人"权限（谁能切歌）待产品确认
 - [x] Q3：收尾整合｜顾客令牌统一为 room-token（交易 `CustomerRoomTokenApi`，包房服务顾客接口改用它，L 的签名二维码并入小程序码换码 `/app/scene/room/rotate`）；小程序付款走收银统一支付通道（JSAPI 支付单，回调 / 入账 / 交班 / 退款 / 对账 / 无法入账自动退款都在收银模块，去掉 `BillService.PAY_WXPAY`）；订阅消息走营销触达通道 MINI_APP（`WxSubscribeTouchChannel`）；顾客侧资产 / 存酒 / 绑定会员 / 用券接口；前端接 L / N 真实接口、删 mock；Flyway `V3.6.1`（注释 + 菜单）；废弃表 `moozu_app_pay_order`、`moozu_svc_room_qr`、`moozu_svc_guest_token` 保留待删｜验收：app_e2e 59、service_e2e 63、pay_e2e 87、marketing_e2e 74；冒烟 15 步（扫码 → 点单 → 呼叫 → 用券 → 小程序支付 → 结清）
   - 剩余：收银模块的真实微信支付通道客户端（`WechatPayV3Support` 已就绪）；确认无数据后删除三张废弃表；取酒目前是"呼叫服务员"，如需顾客自助发起取酒申请再加接口
+- [x] R1：业务规则配置化 + 规则确认单｜PRODUCT-DECISIONS 55 条逐条定行业默认值：门店 / 品牌可能不同的做成配置项（新增 13 个键、全部键补中文名与分类），第 54 条按门店时区显示（缺陷修复），平台计费类不进确认单；`moozu-module-store` 规则确认单（查看 / 改值 / 确认整单快照只追加 / 确认记录 / 打印 HTML）、Flyway `V3.8.0`（菜单 901600–901602）、管理后台 `src/views/moozu/rules/`｜验收：`rule_confirm_e2e.py` 45 项（48089 / moozu_r1 / Redis 13），受影响端到端与全部单元测试通过，前端 build + 冒烟通过
+  - 剩余：顾客端点歌页按 `/app-api/karaoke/control-permission` 隐藏切歌 / 删歌按钮；品牌级爽约次数统计（第 45 条）；超时部分顾客确认后自动转加钟（第 4 条）；`frontend/admin/.env` 被忽略的问题（见 HANDOVER 已知问题）
 
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补

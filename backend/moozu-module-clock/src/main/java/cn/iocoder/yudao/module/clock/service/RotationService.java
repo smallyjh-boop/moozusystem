@@ -91,16 +91,34 @@ public class RotationService {
             validateStoreTechnician(technician);
             ensureQueue();
         }
-        // 下班 → 上班：重新签到；休息 → 回来：排到队尾
+        // 下班 → 上班：重新签到；休息 → 回来：按 clock.rest.returnPosition 排到队尾（默认）或回到休息前的位置
         LocalDateTime checkedIn = RotationDO.OFF.equals(from) ? now : null;
+        LocalDateTime queueAt = queueAtOnStatusChange(rotation, from, target,
+                configService.getEnum(ClockConfigKeys.REST_RETURN_POSITION, ClockConfigKeys.RestReturnPosition.class), now);
         try {
-            if (rotationMapper.changeStatus(rotation.getId(), from, target, now, checkedIn) != 1) {
+            if (rotationMapper.changeStatus(rotation.getId(), from, target, queueAt, checkedIn) != 1) {
                 throw exception(TECHNICIAN_BUSY);
             }
         } catch (DataIntegrityViolationException e) {
             throw exception(TECHNICIAN_ON_DUTY_ELSEWHERE);
         }
         return rotationMapper.selectById(rotation.getId());
+    }
+
+    /**
+     * 切换工作状态后的排队时间：去休息时保留原排队时间（休息中不在队列里，只为回来时能回原位）；
+     * 休息回来按配置 TAIL 排到队尾、KEEP 回到休息前的位置；其余切换（签到、下班）排到队尾。
+     */
+    static LocalDateTime queueAtOnStatusChange(RotationDO rotation, String from, String target,
+                                               ClockConfigKeys.RestReturnPosition restReturn, LocalDateTime now) {
+        if (RotationDO.RESTING.equals(target) && rotation.getQueueAtUtc() != null) {
+            return rotation.getQueueAtUtc();
+        }
+        if (RotationDO.RESTING.equals(from) && RotationDO.IDLE.equals(target)
+                && restReturn == ClockConfigKeys.RestReturnPosition.KEEP && rotation.getQueueAtUtc() != null) {
+            return rotation.getQueueAtUtc();
+        }
+        return now;
     }
 
     /** 技师必须是本门店有效的 TECHNICIAN 岗位员工 */

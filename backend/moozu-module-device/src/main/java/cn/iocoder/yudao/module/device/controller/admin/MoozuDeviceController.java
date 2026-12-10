@@ -42,6 +42,8 @@ public class MoozuDeviceController {
     @Resource
     private DeviceRegistryService registryService;
     @Resource
+    private DeviceStoreClock deviceStoreClock;
+    @Resource
     private DeviceShadowService shadowService;
     @Resource
     private DeviceReconcileService deviceReconcileService;
@@ -106,7 +108,7 @@ public class MoozuDeviceController {
     public static class SetDesiredReq {
         @NotNull private Long id;
         @NotEmpty private Map<String, Object> desired;
-        /** 手动保持分钟数（期间对账不按包房占用修正通电状态），默认 30 */
+        /** 手动保持分钟数（期间对账不按包房占用修正通电状态），不填用门店配置 device.power.manualHoldMinutes（默认 30） */
         private Integer holdMinutes;
     }
 
@@ -120,7 +122,7 @@ public class MoozuDeviceController {
             throw exception(SHADOW_DESIRED_INVALID, "键不能以下划线开头且不超过 64 字符");
         }
         if (patch.containsKey(ShadowLogic.KEY_POWER)) {
-            int hold = req.getHoldMinutes() == null ? 30 : Math.max(1, Math.min(req.getHoldMinutes(), 24 * 60));
+            int hold = DeviceStoreClock.holdMinutes(req.getHoldMinutes(), deviceStoreClock.manualHoldMinutes());
             patch.put(ShadowLogic.KEY_MANUAL_UNTIL, System.currentTimeMillis() + hold * 60_000L);
         }
         return success(shadowService.setDesired(device, patch));

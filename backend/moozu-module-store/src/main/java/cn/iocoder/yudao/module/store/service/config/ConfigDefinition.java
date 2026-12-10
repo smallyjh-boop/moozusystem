@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.store.service.config;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -15,9 +17,17 @@ import java.util.Set;
  * @param max           INT 类型的上限（含）
  * @param owner         负责人（模块 / 小组）
  * @param description   说明
+ * @param category      规则确认单的分类（中文，如"钟房与技师"）；未登记时为"其他"
+ * @param name          规则确认单上的中文名；未登记时为键
+ * @param decisionRef   对应 docs/PRODUCT-DECISIONS.md 的条目编号（如 "6"、"25,26"），没有为空
+ * @param optionLabels  ENUM / BOOL 取值的中文含义（值 → 含义），供确认单展示
  */
 public record ConfigDefinition(String key, ConfigType type, String defaultValue, Set<ConfigLevel> overridableAt,
-                               List<String> enumValues, Long min, Long max, String owner, String description) {
+                               List<String> enumValues, Long min, Long max, String owner, String description,
+                               String category, String name, String decisionRef, Map<String, String> optionLabels) {
+
+    /** 未归类配置项的分类 */
+    public static final String CATEGORY_OTHER = "其他";
 
     public enum ConfigType { INT, BOOL, ENUM, STRING }
 
@@ -34,7 +44,51 @@ public record ConfigDefinition(String key, ConfigType type, String defaultValue,
         if (overridableAt.contains(ConfigLevel.PLATFORM)) {
             throw new IllegalArgumentException(key + "：PLATFORM 是默认值层，不能作为覆盖层");
         }
+        category = category == null || category.isBlank() ? CATEGORY_OTHER : category;
+        name = name == null || name.isBlank() ? key : name;
+        decisionRef = decisionRef == null ? "" : decisionRef;
+        optionLabels = optionLabels == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(optionLabels));
         // 默认值合法性由 ConfigRegistry 登记时校验（紧凑构造器里字段尚未赋值，不能调用实例方法）
+    }
+
+    /** 兼容旧写法：不带确认单元数据（分类为"其他"、中文名为键） */
+    public ConfigDefinition(String key, ConfigType type, String defaultValue, Set<ConfigLevel> overridableAt,
+                            List<String> enumValues, Long min, Long max, String owner, String description) {
+        this(key, type, defaultValue, overridableAt, enumValues, min, max, owner, description, null, null, null, null);
+    }
+
+    public static ConfigDefinition ofBool(String key, boolean defaultValue, Set<ConfigLevel> overridableAt,
+                                          String owner, String description) {
+        return new ConfigDefinition(key, ConfigType.BOOL, String.valueOf(defaultValue), overridableAt, null, null, null,
+                owner, description);
+    }
+
+    /** 补上规则确认单的分类、中文名和 PRODUCT-DECISIONS 条目编号 */
+    public ConfigDefinition withMeta(String category, String name, String decisionRef) {
+        return new ConfigDefinition(key, type, defaultValue, overridableAt, enumValues, min, max, owner, description,
+                category, name, decisionRef, optionLabels);
+    }
+
+    /** 补上取值的中文含义，按 值, 含义, 值, 含义 … 成对传入 */
+    public ConfigDefinition withOptions(String... valueLabelPairs) {
+        if (valueLabelPairs.length % 2 != 0) {
+            throw new IllegalArgumentException(key + "：取值含义必须成对");
+        }
+        Map<String, String> labels = new LinkedHashMap<>();
+        for (int i = 0; i < valueLabelPairs.length; i += 2) {
+            labels.put(valueLabelPairs[i], valueLabelPairs[i + 1]);
+        }
+        return new ConfigDefinition(key, type, defaultValue, overridableAt, enumValues, min, max, owner, description,
+                category, name, decisionRef, labels);
+    }
+
+    /** 取值的展示文字：有中文含义时为"含义（值）"，否则为值本身 */
+    public String displayValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        String label = optionLabels.get(value);
+        return label == null ? value : label + "（" + value + "）";
     }
 
     public static ConfigDefinition ofInt(String key, long defaultValue, long min, long max,

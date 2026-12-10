@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.trade.framework;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition.ConfigLevel;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinitionProvider;
+import cn.iocoder.yudao.module.store.service.config.RuleCategories;
 import cn.iocoder.yudao.module.trade.service.sv.SvSplitStrategy;
 import org.springframework.stereotype.Component;
 
@@ -23,10 +24,13 @@ public class TradeConfigKeys implements ConfigDefinitionProvider {
         return List.of(
                 ConfigDefinition.ofInt(CANCEL_GRACE_MINUTES, 5, 0, 1440, Set.of(ConfigLevel.BRAND, ConfigLevel.STORE),
                         "交易（moozu-module-trade）",
-                        "误开台取消宽限（分钟）：开台后该时长内且账单无明细，店员可直接取消；否则需店长授权（trade:session:cancel-override）"),
+                        "误开台取消宽限（分钟）：开台后该时长内且账单无明细，店员可直接取消；否则需店长授权（trade:session:cancel-override）")
+                        .withMeta(RuleCategories.CASHIER, "误开台免授权取消宽限（分钟）", ""),
                 ConfigDefinition.ofEnum(SV_SPLIT_STRATEGY, SvSplitStrategy.PROPORTIONAL, Set.of(ConfigLevel.BRAND),
                         "交易（moozu-module-trade）",
-                        "储值扣款拆分：PROPORTIONAL 按本金/赠送金余额比例（赠送金向下取整）、PRINCIPAL_FIRST 先扣本金、BONUS_FIRST 先扣赠送金"));
+                        "储值扣款拆分：PROPORTIONAL 按本金/赠送金余额比例（赠送金向下取整）、PRINCIPAL_FIRST 先扣本金、BONUS_FIRST 先扣赠送金")
+                        .withMeta(RuleCategories.CASHIER, "储值消费本金 / 赠送金扣减顺序", "33")
+                        .withOptions("PROPORTIONAL", "按余额比例", "PRINCIPAL_FIRST", "先扣本金", "BONUS_FIRST", "先扣赠送金"));
     }
 
 }

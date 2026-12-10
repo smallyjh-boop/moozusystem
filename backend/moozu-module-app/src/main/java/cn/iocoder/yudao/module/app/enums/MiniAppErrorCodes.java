@@ -34,6 +34,9 @@ public interface MiniAppErrorCodes {
     ErrorCode WX_API_ERROR = new ErrorCode(1_114_002_004, "微信接口错误：{}");
     ErrorCode MEMBER_NOT_REGISTERED = new ErrorCode(1_114_002_005, "还不是本品牌会员，请授权手机号开通");
 
+    // ========== 顾客点歌 1-114-004-xxx ==========
+    ErrorCode KARAOKE_CONTROL_DENIED = new ErrorCode(1_114_004_000, "本店设置为只有绑定本单的会员能切歌、删歌，请先绑定会员或让绑定的会员操作");
+
     // ========== 小程序支付 1-114-003-xxx ==========
     ErrorCode PAY_BILL_NOT_SETTLING = new ErrorCode(1_114_003_000, "账单尚未开始结账，请联系服务员");
     ErrorCode PAY_NOTHING_DUE = new ErrorCode(1_114_003_001, "账单已付清");

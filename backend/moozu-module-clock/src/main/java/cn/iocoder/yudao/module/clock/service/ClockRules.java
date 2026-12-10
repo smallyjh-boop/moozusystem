@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.clock.service;
 
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockOrderDO;
+import cn.iocoder.yudao.module.clock.framework.ClockConfigKeys;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -68,6 +69,52 @@ public final class ClockRules {
             return prev;
         }
         return now;
+    }
+
+    /**
+     * 退钟后回到队列的排队时间（配置 clock.refund.queuePosition）：
+     * RESTORE_IF_NOT_STARTED 同 {@link #queueAtAfter}；ALWAYS_RESTORE 一律回派钟前位置；ALWAYS_TAIL 一律排到队尾。
+     */
+    public static LocalDateTime queueAtAfterRefund(ClockOrderDO order, boolean served, boolean requestedKeepsPosition,
+                                                   ClockConfigKeys.RefundQueuePosition mode, LocalDateTime now) {
+        if (mode == null) {
+            mode = ClockConfigKeys.RefundQueuePosition.RESTORE_IF_NOT_STARTED;
+        }
+        return switch (mode) {
+            case ALWAYS_RESTORE -> order.getPrevQueueAtUtc() != null ? order.getPrevQueueAtUtc() : now;
+            case ALWAYS_TAIL -> now;
+            case RESTORE_IF_NOT_STARTED -> queueAtAfter(order, served, requestedKeepsPosition, now);
+        };
+    }
+
+    /** 派钟时客位是否被占：配置 clock.seat.allowConcurrentOrders=false 且该客位已有进行中的钟 */
+    public static boolean seatBlocked(boolean allowConcurrent, long activeOrdersOnSeat) {
+        return !allowConcurrent && activeOrdersOnSeat > 0;
+    }
+
+    /** 下钟计费结果：计费钟数、金额、半钟档数（整钟计费时为 2 × 钟数）、是否按提前下钟减收 */
+    public record Billing(int units, long amount, int halfSlots, boolean reduced) {
+    }
+
+    /**
+     * 下钟计费（配置 clock.finish.earlyChargeMode）。未提前下钟或 FULL：项目价 × 计费钟数。
+     * HALF_CLOCK 且提前下钟：按实际分钟数每半个钟一档（不足半钟按半钟，至少一档），不超过原钟数；金额 = 项目价 × 档数 / 2（向下取整到最小货币单位）。
+     */
+    public static Billing billing(long itemPrice, int units, int durationMinutes, int actualMinutes, boolean early,
+                                  ClockConfigKeys.EarlyChargeMode mode) {
+        long full = Math.multiplyExact(itemPrice, (long) units);
+        int maxSlots = units * 2;
+        if (!early || mode != ClockConfigKeys.EarlyChargeMode.HALF_CLOCK || durationMinutes <= 0) {
+            return new Billing(units, full, maxSlots, false);
+        }
+        int half = Math.max(1, durationMinutes / 2);
+        int slots = Math.max(1, (actualMinutes + half - 1) / half);
+        slots = Math.min(slots, maxSlots);
+        if (slots == maxSlots) {
+            return new Billing(units, full, maxSlots, false);
+        }
+        long amount = Math.multiplyExact(itemPrice, (long) slots) / 2;
+        return new Billing((slots + 1) / 2, amount, slots, true);
     }
 
 }

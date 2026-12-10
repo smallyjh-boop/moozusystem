@@ -110,6 +110,16 @@ public class MktTouchService {
                 .anyMatch(u -> MktUnsubscribeDO.ALL.equals(u.getChannel()) || u.getChannel().equals(channel));
     }
 
+    /** 配置 marketing.unsubscribe.blockCoupon：退订的会员是否也不发券（默认 false，只拦消息） */
+    public boolean unsubscribeBlocksCoupon() {
+        return moozuConfigService.getBool(MarketingConfigKeys.UNSUBSCRIBE_BLOCKS_COUPON);
+    }
+
+    /** 活动执行时是否因退订跳过发券 */
+    public static boolean skipCouponForUnsubscribed(boolean unsubscribed, boolean blockCoupon) {
+        return unsubscribed && blockCoupon;
+    }
+
     // ==================== 频控 ====================
 
     /** 窗口内已发消息数是否已达上限（marketing.freq.maxTouches = 0 不限） */
