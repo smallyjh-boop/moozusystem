@@ -321,3 +321,6 @@ moozu:
   edge:
     lease-ttl-ms: 30000 # 网关租约有效期；网关每 1/3 有效期续约一次
     shared-secret: ${MOOZU_EDGE_SECRET:dev-only-edge-secret} # 仅本地开发用（POC 共享密钥；正式方案一机一证）
+  platform:
+    entitlement:
+      unsubscribed-policy: ALLOW # 仅本地开发：没有订阅的品牌不受权益限制（老的端到端脚本不开订阅）；生产默认 DENY

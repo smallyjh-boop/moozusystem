@@ -27,6 +27,8 @@
 
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
+- [x] P：平台运营后台｜`backend/moozu-module-platform`、Flyway V3.0.0–V3.0.3、菜单 900700–900772｜验收：`backend/scripts/e2e/platform_e2e.py` 73 项（48088 / moozu_p）
+  - 剩余：钟房、点歌、营销、自助等模块加 `@RequireFeature`（或配 path-features）；资金类新接口标 `@FundOperation`；定时任务 platformBillingJob 在"定时任务"里登记；品牌自助在线续费（模拟支付通道接 M）；代理商"登记设备"（等 R 的设备注册）；看板改读控制面汇总表（拆单元时）
 
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
