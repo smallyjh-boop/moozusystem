@@ -68,6 +68,20 @@
     - 端到端 `backend/scripts/e2e/device_e2e.py` 72 项通过（`start_device_server.sh`：48089、库 moozu_r、Redis 13、离线阈值 6 秒）
     - `gateway/`（Go，正式版，`gateway-poc/` 保留）：config / clock / cloud / store / cmdlog / lease / pos / relay / printer / devicechan / app；本地权威规则（开台本地合闸、结清本地分闸、有未重放离线命令时不执行云端通电期望）、上报断网缓冲（带离线时间补报）、事件按 msgId 幂等、ESC/POS 模拟打印、systemd 单元、交叉编译 Makefile；`go test ./...` 通过
     - `playerbox/`（Kotlin/JVM，Maven）：队列状态机（与点歌层 QueueReducer 一致）、按指令 ID 幂等 / seq 顺序 / 缺口等待、resync、本地操作、快照 + 单调回报序号、断网缓冲与重连补齐、打分缓冲；HTTP 客户端按 J 工作树里的 `/karaoke/device-api/pull|report|score` 实现；模拟器 `--fake`；`docs/device-protocol.md` 定义两套协议与合并对齐点
+  - 子任务 N（2026-12-10）：会员补全（次卡 / 积分 / 老系统导入）+ 营销自动化
+    - 会员模块 `moozu-module-member` 新增（不依赖交易）：卡种 `moozu_member_card_type`（次数池 entries JSON：适用明细名称 + 次数，"*" 任意酒水 / 服务；有效天数；适用门店）、持卡 `moozu_member_card` + 次数池余额行 `moozu_member_card_balance`（条件原子扣减 remaining >= n）+ 只追加流水 `moozu_member_card_ledger`（PURCHASE / IMPORT / REDEEM / RELEASE / REFUND / EXPIRE，幂等键唯一）；积分账户 `moozu_member_points_account` + 批次 `moozu_member_points_lot`（按到期先后扣）+ 只追加流水 `moozu_member_points_ledger`（同一会员先锁会员行串行化，再条件扣余额）；导入批次 `moozu_member_import_batch` + 导入行 `moozu_member_import_row`（手机号只存 AES-GCM 密文 + 盲索引 + 脱敏值，完成 / 作废后清除密文）。接口 `/member/card-type/*`、`/member/card/list|get|ledger`、`/member/points/summary|ledger|adjust`、`/member/import/precheck|precheck-file|confirm|run|retry-failed|cancel|get|rows|list`。扩展点 `MemberOpeningBalanceWriter`（交易模块实现：写储值 OPENING 期初流水）
+    - 配置项：`member.points.ruleId`（STRING，空为不送积分）、`member.points.expiryPolicy`（NONE / ROLLING_DAYS / ANNUAL）、`member.points.expiryDays`（365）、`member.points.cashPerPoint`（1 积分抵几分，默认 1）、`member.points.maxRedeemBps`（抵现上限占应收万分比，默认 5000）；`marketing.freq.windowDays`（7）、`marketing.freq.maxTouches`（3，0 不限）、`marketing.attributionDays`（7）、`marketing.coupon.maxPerBill`（1，品牌 / 门店）
+    - 规则引擎 `moozu-framework-rules` 加 kind = POINTS（`PricingEngine.points`，变量 amount / svAmount / cashAmount / memberLevel / coefficientBps（levelTable，未列出 10000）/ birthdayMonth，表达式 points ≥ 0）。**只有 Java 实现**（积分在云端结账后算，Go 网关不需要），没进共享用例，单测 `PointsRuleTest`
+    - 交易模块只加扩展点 / 新类：`BillPaidListener`（账单刚 PAID 时同一事务回调，事件含会员、应收、储值支付额）、`BillBenefitService` + `BillBenefitHandler` + `BillBenefitMapper`（结账中且未收款时写 CARD / COUPON / POINTS 负数明细：先条件更新账单头占号加锁 → 锁内算抵扣额 → 应收条件扣减 → 写明细 → 回调扣权益，同一事务；抵到 0 自动结清；撤销 = 冲销行 + 应收加回 + 归还）、`BillService.completeIfFullyPaidInTransaction`、`StoredValueService.creditInTransaction / getLedger`（OPENING、REFUND 入账）、`TradeMemberOpeningBalanceWriter`。改了已有方法两处：`BillService.cancelSettle` 冲销循环同时冲销权益明细并调用归还；`recordMemberVisit` 末尾调用 `BillPaidListener`
+    - 新模块 `moozu-module-marketing`（依赖交易、会员、平台）：
+      - 权益结算 `/member/benefit/*`（门店级）：售卡（`CardSalePaymentProvider` 扩展点：CASH 登记、STORED_VALUE 同事务扣储值；M 的支付通道接入后加实现）、退卡（次数清零与核销互斥 + 现金登记 / 退回储值本金）、结账核销次卡（抵扣一条酒水 / 服务明细，次数 = 数量，同一明细只能抵一次）、核销券、积分抵现、撤销、积分兑券 / 兑礼品、`options`（本单可用权益）。归还实现 `CardBenefitHandler / CouponBenefitHandler / PointsBenefitHandler`
+      - 积分获得 `MemberPointsEarnListener`（BillPaidListener，幂等键 earn:bill:<账单>，流水记规则编号 / 版本 / 输入；规则缺失或计算失败只记日志不阻断结账）
+      - 营销 `/marketing/*`（`@RequireFeature("marketing")`）：券模板（立减 / 折扣万分比 + 封顶、门槛、有效天数、适用门店、总量条件原子累加、每人限领在模板行锁内校验、可领取、积分兑换价）、发券 / 领券 / 作废、人群（标签任一、等级、到店次数、最近 N 天到店、N 天未到店、生日月、累计消费、开卡门店；预览前 20 人脱敏，MVP 上限 5000 人）、活动（COUPON_PUSH ONCE / DAILY、BIRTHDAY 每人每年一次、DORMANT 每段沉睡一次、RECHARGE_BONUS 档位送赠送金 / 券），执行批次 `moozu_mkt_campaign_run` 幂等 + 触达 `moozu_mkt_touch` 按（活动, 会员, 去重周期）唯一，中断重跑补齐；退订 `moozu_mkt_unsubscribe`（某通道或 ALL）与频控只拦消息不拦券；触达通道接口 `TouchChannel` + `MockTouchChannel`（默认开启 `moozu.marketing.mock-channel.enabled`，内存记录最近 2000 条，`/marketing/mock-channel/messages` 查看；内容含 `#mock-fail#` 模拟失败）；短信成功按条计 `EntitlementApi.consume(SMS)`；效果归因 `MktAttributionListener`（窗口内最近一次未转化触达记到店 + 带来消费）、统计 `/marketing/campaign/stats`；充值送 `/marketing/recharge`（储值充值、送券、记录同一事务，幂等）
+      - 定时任务 `marketingDailyJob`（JobHandler + @TenantJob，建议每小时，幂等）：券过期、积分过期、次卡过期、到期活动；手动 `POST /marketing/job/run`（当前品牌）。时间用交易时钟 `TradeClock`（调试时钟可拨），品牌"今天"按第一家门店时区 + 营业日切换点（`MarketingTime`）
+    - Flyway 只写 PG：`V3.4.0__moozu_member_benefit.sql`（9 表 + 菜单 901200–901211，挂在会员目录 900400 下）、`V3.4.1__moozu_marketing.sql`（8 表 + 菜单 901220–901270，"营销"目录）；全部开 RLS
+    - 错误码：会员补全 `MemberBenefitErrorCodes` 1-112-000-000 ~ 1-112-049-999；营销 / 权益结算 `MarketingErrorCodes` 1-112-050-000 起
+    - 测试：`PointsRuleTest`（规则）、`MemberImportCsvTest`（CSV / 金额）、H2 `MemberBenefitCrossTenantTest`（卡 / 积分 / 导入跨品牌隔离含手写条件更新；12 线程并发核销 5 次卡恰好 5 次；10 线程并发用积分恰好 6 次；归还 / 退卡 / 过期；导入预检 → 分批 → 储值故障行整体回滚标 FAILED → 重试 → 完成清密文）、H2 `MarketingCrossTenantTest`（10 线程并发发券总量 3 恰好 3 张、限领 1 并发恰好 1 张且失败的回滚配额；同一张券两单并发核销只成功一次、只归还给核销它的账单；触达 / 退订 / 活动 / 充值送跨品牌隔离）、`MarketingRulesTest`、`MemberCardSaleRulesTest`；隔离扫描 / 建表规范 / ArchUnit 通过（CI 已加两个 H2 测试和 marketing 模块）
+    - 端到端 `backend/scripts/e2e/marketing_e2e.py` 74 项（`start_marketing_server.sh`：48086 / moozu_n / Redis 10）连跑两次通过；同一实例上 trade_concurrency 33、member 74、rule_pricing 18、config_cancel 42、store_isolation 15、store_migration 24、clock 72（`CLOCK_E2E_DB=moozu_n`）回归通过
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -77,6 +91,9 @@
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- `@Resource` 注入 `ObjectProvider<X>` 时同样先按字段名找 bean：字段名若恰好是某个 bean 的名字（如 `mockTouchChannel`）会报类型不匹配启动失败；ObjectProvider 字段统一用 `xxxProvider` 命名
+- 隔离扫描器把任何 `.apply(...)` 调用当成 Wrapper SQL 片段检查字符串拼接：业务方法别叫 `apply`（交易扩展点因此叫 `BillBenefitService.applyBenefit`）
+- 会员补全 / 营销 H2 建表：`moozu-module-member/src/test/resources/sql/create_tables.sql` 末尾跟 V3.4.0 同步；`moozu-module-marketing` 的建表是"会员整份 + V3.4.1"的拷贝，改会员表时两处都要改
 - 并行任务共用 `~/.m2`：别的工作树 `mvn install` 会覆盖本地仓库里的 moozu 模块 jar；构建自己的服务包用 `mvn package -pl yudao-server -am`（从本工作树源码构建依赖）
 - `@Resource StringRedisTemplate redisTemplate` 会按名称注入芋道的 `RedisTemplate` 而启动失败，字段名用 `stringRedisTemplate`；`@Resource` 字段名不要和别的模块 Bean 撞名（如 `reconcileService` 撞 trade 的 ReconcileService）
 - 建表脚本里列名不要以 `key` 开头（隔离扫描器 SchemaModel 会当成索引定义），设备表用 `secret_version`
@@ -152,6 +169,11 @@
 - 芋道自带"切换租户"（system:tenant:visit）可绕开代登录审批，品牌套餐不要给这个权限，平台侧应收紧（未改）
 
 ## 重要决定（以及原因）
+- 会员权益在账单上统一成"结账中、未收款时追加负数明细"（CARD / COUPON / POINTS）：沿用账单只追加 + 对账（明细 = 应收 = 收款）不变；在账单头行锁内计算抵扣额并与扣次数 / 核销券 / 扣积分同一事务，取消结账统一冲销归还，避免"券已核销但账单没折扣"之类的不一致。代价是开始结账后才能用权益（消费中不能先抵）
+- 次卡按"明细名称"匹配适用项目：账单明细没有商品编码（钟房写 SERVICE 也只有名称），先按名称（"*" 为任意酒水 / 服务）；商品 / 服务项目有统一编码后改为按编码
+- 积分获得放在结账同一事务（BillPaidListener），与到店统计一致：账单 PAID 只发生一次 + 幂等键 earn:bill:<账单> + 唯一索引三层幂等；规则计算失败只记日志不阻断收款
+- 营销模块依赖交易、会员、平台，交易只暴露扩展点（BillPaidListener、BillBenefitService / BillBenefitHandler），会员模块仍不依赖交易（导入期初经 MemberOpeningBalanceWriter）
+- 频控与退订只拦消息不拦券（券照发到会员账户）；导入时本品牌已有的会员一律跳过不合并余额（防止重复入账），待产品确认
 - 交易依赖会员、会员不依赖交易（`BrandMemberTradeApi` 是唯一入口）：计价、储值、到店统计都在交易流程里发生，会员模块只提供身份与统计；避免循环依赖
 - 到店统计选"结账同一事务"而不是发件箱：目前没有发件箱投递基础设施，统计与账单状态强一致更简单；幂等由"账单 PAID 只成功一次 + bill_id 查重 + 唯一键"三层保证；代价是收款事务多锁一行会员行（同一会员并发结账很少）
 - 会员等级折扣不在会员模块直接算：计价唯一依据是规则（可回放、Java/Go 一致），等级表的折扣万分比通过 `/member/level/discount-expression` 生成规则表达式再发布；改等级折扣需要发布新规则版本
@@ -176,6 +198,7 @@
 - 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
 
 ## 本次改动的文件
+- 子任务 N：新模块 `backend/moozu-module-marketing/`；`moozu-module-member`（次卡 / 积分 / 导入的 DO、Mapper、Service、`BrandMemberBenefitController`、`MemberBenefitErrorCodes`、`MemberBenefitConfigKeys`、`api/MemberOpeningBalanceWriter`、H2 建表与测试）；`moozu-module-trade`（`BillPaidListener`、`BillBenefitService`、`BillBenefitHandler`、`BillBenefitMapper`、`BillService` 两处、`StoredValueService.creditInTransaction / getLedger`、`TradeMemberOpeningBalanceWriter`）；`moozu-framework-rules`（POINTS：CelSandbox / RuleBook / PricingEngine + `PointsRuleTest`）；Flyway `postgresql/V3.4.0__moozu_member_benefit.sql`、`V3.4.1__moozu_marketing.sql`；`backend/pom.xml`、`yudao-server/pom.xml`；CI；`scripts/e2e/marketing_e2e.py`、`start_marketing_server.sh`；`CLAUDE.md`、`docs/PLAN.md`
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md

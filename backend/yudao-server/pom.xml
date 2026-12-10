@@ -72,6 +72,12 @@
             <artifactId>moozu-module-device</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- 会员权益结算（次卡 / 券 / 积分在账单上的核销）+ 营销自动化 -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-marketing</artifactId>
+            <version>${revision}</version>
+        </dependency>
 
         <!-- 数据库版本管理（Flyway）：脚本在 resources/db/migration/{vendor} -->
         <dependency>

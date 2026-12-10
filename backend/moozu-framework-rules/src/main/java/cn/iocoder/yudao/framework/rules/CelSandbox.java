@@ -114,6 +114,16 @@ public final class CelSandbox {
             "itemPrice", SimpleType.INT, "coefficientBps", SimpleType.INT, "requested", SimpleType.BOOL,
             "technicianLevel", SimpleType.STRING, "itemCode", SimpleType.STRING);
 
+    /**
+     * 积分表达式可见的变量（仅 Java 云端使用，Go 网关不实现 POINTS：积分在结账入云后计算）。
+     * amount 账单应收、svAmount 其中储值支付部分、cashAmount = amount - svAmount、coefficientBps 等级系数、
+     * birthdayMonth 结账营业日是否在会员生日月。
+     */
+    public static final Map<String, CelType> POINTS_VARS = vars(
+            "amount", SimpleType.INT, "svAmount", SimpleType.INT, "cashAmount", SimpleType.INT,
+            "isMember", SimpleType.BOOL, "memberLevel", SimpleType.STRING, "coefficientBps", SimpleType.INT,
+            "birthdayMonth", SimpleType.BOOL);
+
     private static Map<String, CelType> vars(Object... kv) {
         Map<String, CelType> m = new LinkedHashMap<>();
         for (int i = 0; i < kv.length; i += 2) {

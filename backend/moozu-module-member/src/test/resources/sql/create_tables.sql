@@ -157,3 +157,246 @@ CREATE TABLE IF NOT EXISTS "moozu_member_pii_audit" (
     "deleted" bit NOT NULL DEFAULT FALSE,
     PRIMARY KEY ("id")
 );
+
+-- ===== 会员补全（与 Flyway postgresql/V3.4.0__moozu_member_benefit.sql 保持一致；jsonb 用 varchar，部分唯一索引省略 WHERE） =====
+
+CREATE TABLE IF NOT EXISTS "moozu_member_card_type" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "code" varchar(32)  NOT NULL,
+    "name" varchar(64)  NOT NULL,
+    "card_kind" varchar(16)  NOT NULL,
+    "entries" varchar(4000)        NOT NULL,
+    "valid_days" int          NOT NULL,
+    "price" bigint       NOT NULL,
+    "currency" varchar(3)   NOT NULL,
+    "store_ids" varchar(4000)        NULL,
+    "status" smallint     NOT NULL DEFAULT 0,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    CHECK (price >= 0 AND valid_days > 0)
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_card" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "member_id" bigint       NOT NULL,
+    "card_type_id" bigint       NOT NULL,
+    "card_name" varchar(64)  NOT NULL,
+    "status" varchar(16)  NOT NULL,
+    "source" varchar(16)  NOT NULL,
+    "sale_store_id" bigint       NULL,
+    "price_paid" bigint       NOT NULL DEFAULT 0,
+    "currency" varchar(3)   NOT NULL,
+    "pay_method" varchar(32)  NULL,
+    "pay_ref" varchar(64)  NULL,
+    "refund_amount" bigint       NOT NULL DEFAULT 0,
+    "store_ids" varchar(4000)        NULL,
+    "expires_at_utc" timestamp(3) NOT NULL,
+    "created_at_utc" timestamp(3) NOT NULL,
+    "closed_at_utc" timestamp(3) NULL,
+    "idempotency_key" varchar(96)  NOT NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    CHECK (price_paid >= 0 AND refund_amount >= 0 AND refund_amount <= price_paid)
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_card_balance" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "card_id" bigint       NOT NULL,
+    "member_id" bigint       NOT NULL,
+    "entry_no" int          NOT NULL,
+    "items" varchar(4000)        NOT NULL,
+    "total_times" int          NOT NULL,
+    "remaining_times" int          NOT NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    CHECK (remaining_times >= 0 AND remaining_times <= total_times)
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_card_ledger" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "card_id" bigint       NOT NULL,
+    "balance_id" bigint       NULL,
+    "member_id" bigint       NOT NULL,
+    "entry_type" varchar(16)  NOT NULL,
+    "times_delta" int          NOT NULL,
+    "remaining_after" int          NOT NULL,
+    "occurred_store_id" bigint       NULL,
+    "bill_id" bigint       NULL,
+    "bill_item_id" bigint       NULL,
+    "amount" bigint       NOT NULL DEFAULT 0,
+    "note" varchar(255) NULL,
+    "idempotency_key" varchar(128) NOT NULL,
+    "created_at_utc" timestamp(3) NOT NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_points_account" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "member_id" bigint       NOT NULL,
+    "balance" bigint       NOT NULL DEFAULT 0,
+    "total_earned" bigint       NOT NULL DEFAULT 0,
+    "total_used" bigint       NOT NULL DEFAULT 0,
+    "total_expired" bigint       NOT NULL DEFAULT 0,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    CHECK (balance >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_points_lot" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "member_id" bigint       NOT NULL,
+    "earned_points" bigint       NOT NULL,
+    "remaining" bigint       NOT NULL,
+    "expires_on" date         NULL,
+    "ledger_id" bigint       NOT NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    CHECK (remaining >= 0 AND remaining <= earned_points)
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_points_ledger" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "member_id" bigint       NOT NULL,
+    "entry_type" varchar(16)  NOT NULL,
+    "points_delta" bigint       NOT NULL,
+    "balance_after" bigint       NOT NULL,
+    "biz_type" varchar(32)  NULL,
+    "biz_id" bigint       NULL,
+    "occurred_store_id" bigint       NULL,
+    "rule_id" varchar(64)  NULL,
+    "rule_version" bigint       NULL,
+    "detail" text         NULL,
+    "idempotency_key" varchar(128) NOT NULL,
+    "created_at_utc" timestamp(3) NOT NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_import_batch" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "file_name" varchar(255) NOT NULL,
+    "file_sha256" varchar(64)  NOT NULL,
+    "target_store_id" bigint       NOT NULL,
+    "currency" varchar(3)   NOT NULL,
+    "status" varchar(16)  NOT NULL,
+    "total_rows" int          NOT NULL DEFAULT 0,
+    "valid_rows" int          NOT NULL DEFAULT 0,
+    "error_rows" int          NOT NULL DEFAULT 0,
+    "duplicate_rows" int          NOT NULL DEFAULT 0,
+    "existing_rows" int          NOT NULL DEFAULT 0,
+    "imported_rows" int          NOT NULL DEFAULT 0,
+    "failed_rows" int          NOT NULL DEFAULT 0,
+    "total_principal" bigint       NOT NULL DEFAULT 0,
+    "total_bonus" bigint       NOT NULL DEFAULT 0,
+    "operator_user_id" bigint       NULL,
+    "confirmed_by" bigint       NULL,
+    "prechecked_at_utc" timestamp(3) NOT NULL,
+    "confirmed_at_utc" timestamp(3) NULL,
+    "finished_at_utc" timestamp(3) NULL,
+    "last_error" varchar(500) NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_member_import_row" (
+    "id" bigint       NOT NULL,
+    "tenant_id" bigint       NOT NULL,
+    "batch_id" bigint       NOT NULL,
+    "row_no" int          NOT NULL,
+    "status" varchar(16)  NOT NULL,
+    "message" varchar(500) NULL,
+    "mobile_cipher" varchar(255) NULL,
+    "mobile_blind" varchar(64)  NULL,
+    "mobile_masked" varchar(32)  NULL,
+    "country_code" varchar(8)   NULL,
+    "nickname" varchar(64)  NULL,
+    "level_code" varchar(32)  NULL,
+    "sv_principal" bigint       NOT NULL DEFAULT 0,
+    "sv_bonus" bigint       NOT NULL DEFAULT 0,
+    "card_type_code" varchar(32)  NULL,
+    "card_times" int          NULL,
+    "card_expire_date" date         NULL,
+    "points" bigint       NOT NULL DEFAULT 0,
+    "member_id" bigint       NULL,
+    "imported_at_utc" timestamp(3) NULL,
+    "creator" varchar(64)  NULL     DEFAULT '',
+    "create_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64)  NULL     DEFAULT '',
+    "update_time" timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_card_type_code" ON "moozu_member_card_type" ("tenant_id", "code");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_card_idem" ON "moozu_member_card" ("tenant_id", "idempotency_key");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_card_member" ON "moozu_member_card" ("tenant_id", "member_id", "status");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_card_expire" ON "moozu_member_card" ("tenant_id", "status", "expires_at_utc");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_card_balance_entry" ON "moozu_member_card_balance" ("tenant_id", "card_id", "entry_no");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_card_ledger_idem" ON "moozu_member_card_ledger" ("tenant_id", "idempotency_key");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_card_ledger_card" ON "moozu_member_card_ledger" ("tenant_id", "card_id", "created_at_utc");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_card_ledger_bill" ON "moozu_member_card_ledger" ("tenant_id", "bill_id");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_points_account_member" ON "moozu_member_points_account" ("tenant_id", "member_id");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_points_lot_member" ON "moozu_member_points_lot" ("tenant_id", "member_id", "expires_on");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_points_lot_expire" ON "moozu_member_points_lot" ("tenant_id", "expires_on");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_points_ledger_idem" ON "moozu_member_points_ledger" ("tenant_id", "idempotency_key");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_points_ledger_member" ON "moozu_member_points_ledger" ("tenant_id", "member_id", "created_at_utc");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_import_batch_time" ON "moozu_member_import_batch" ("tenant_id", "prechecked_at_utc");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uk_moozu_member_import_row_no" ON "moozu_member_import_row" ("tenant_id", "batch_id", "row_no");
+
+CREATE INDEX IF NOT EXISTS "idx_moozu_member_import_row_status" ON "moozu_member_import_row" ("tenant_id", "batch_id", "status");
+

@@ -43,6 +43,9 @@
 - [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
   - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；Android App 外壳；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
 
+- [x] N：会员补全（次卡 / 套餐卡、积分、老系统导入）+ 营销自动化｜`moozu-module-member`（次卡、积分、导入）、新模块 `backend/moozu-module-marketing`（权益结算、优惠券、人群、活动、触达通道 + 模拟通道、频控退订、效果归因、充值送、定时任务）、交易扩展点 `BillPaidListener` / `BillBenefitService`、规则 kind = POINTS、Flyway V3.4.0–V3.4.1、菜单 901200–901270｜验收：`backend/scripts/e2e/marketing_e2e.py` 74 项（48086 / moozu_n / Redis 10）
+  - 剩余：真实短信 / 企业微信 / 小程序订阅消息通道；会员端（小程序）领券、查券、查卡、退订入口；人群超过 5000 人分页游标执行与异步批量发送；商品 / 服务项目统一编码后次卡按编码匹配；套餐卡导入；导入"已存在会员"的合并策略；营销 A/B 与成本核算；POINTS 规则如需网关离线计算再补 Go 实现与共享用例
+
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

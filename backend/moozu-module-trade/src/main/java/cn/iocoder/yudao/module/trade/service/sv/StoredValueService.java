@@ -31,6 +31,9 @@ public class StoredValueService {
 
     public static final String ENTRY_RECHARGE = "RECHARGE";
     public static final String ENTRY_CONSUME = "CONSUME";
+    /** 老系统导入的期初余额 */
+    public static final String ENTRY_OPENING = "OPENING";
+    public static final String ENTRY_REFUND = "REFUND";
 
     @Resource
     private SvAccountMapper accountMapper;
@@ -53,6 +56,10 @@ public class StoredValueService {
 
     public SvAccountDO getAccountById(Long id) {
         return accountMapper.selectById(id);
+    }
+
+    public SvLedgerDO getLedger(Long id) {
+        return id == null ? null : ledgerMapper.selectById(id);
     }
 
     /** 充值（幂等）：同一幂等键重复调用只入账一次 */
@@ -111,6 +118,35 @@ public class StoredValueService {
         account.setBonusBalance(account.getBonusBalance() - bonusPart);
         return insertLedger(account, ENTRY_CONSUME, -principalPart, -bonusPart, refType, refId, idempotencyKey,
                 StoreContextHolder.getStoreId());
+    }
+
+    /**
+     * 入账（调用方事务内，幂等）：老系统导入的期初余额（OPENING）、退卡退回储值（REFUND）等非充值入账。
+     * 不校验会员通用范围（期初余额以老系统为准）；账户按当前门店币种查找或创建。
+     */
+    public SvLedgerDO creditInTransaction(Long memberId, long principal, long bonus, String entryType, String refType,
+                                          Long refId, String idempotencyKey) {
+        if (principal < 0 || bonus < 0 || principal + bonus <= 0) {
+            throw exception(AMOUNT_INVALID);
+        }
+        SvLedgerDO existing = ledgerMapper.selectByIdempotencyKey(idempotencyKey);
+        if (existing != null) {
+            return existing;
+        }
+        StoreDO store = currentStore();
+        SvAccountDO account = accountMapper.selectByMember(memberId, store.getCurrency());
+        if (account == null) {
+            account = new SvAccountDO();
+            account.setMemberId(memberId);
+            account.setCurrency(store.getCurrency());
+            account.setPrincipalBalance(0L);
+            account.setBonusBalance(0L);
+            account.setStatus(0);
+            accountMapper.insert(account);
+        }
+        accountMapper.add(account.getId(), principal, bonus);
+        SvAccountDO after = accountMapper.selectByIdForUpdate(account.getId());
+        return insertLedger(after, entryType, principal, bonus, refType, refId, idempotencyKey, store.getId());
     }
 
     private SvLedgerDO insertLedger(SvAccountDO after, String type, long principalDelta, long bonusDelta,

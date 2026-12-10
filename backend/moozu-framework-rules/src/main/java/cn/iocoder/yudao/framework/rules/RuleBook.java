@@ -169,6 +169,7 @@ public final class RuleBook {
         Map<String, dev.cel.common.types.CelType> vars = switch (rs.kind) {
             case "ROOM_PRICING" -> CelSandbox.ROOM_VARS;
             case "COMMISSION" -> CelSandbox.COMMISSION_VARS;
+            case "POINTS" -> CelSandbox.POINTS_VARS;
             default -> throw new RuleException("INVALID_RULE", "未知规则类型：" + rs.kind);
         };
         for (String name : rs.expressions.keySet()) {

@@ -79,6 +79,12 @@ public class BillService {
     private org.springframework.beans.factory.ObjectProvider<SessionCloseGuard> closeGuards;
     @Resource
     private BrandMemberTradeApi memberApi;
+    /** 扩展点：账单结清（积分、营销归因等） */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<BillPaidListener> paidListeners;
+    /** 扩展点：权益抵扣明细被冲销时归还（次卡、券、积分），见 BillBenefitService */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<BillBenefitHandler> benefitHandlers;
 
     // ==================== 明细 ====================
 
@@ -215,10 +221,16 @@ public class BillService {
             Set<Long> voided = itemMapper.selectListByBillIds(List.of(billId)).stream()
                     .map(BillItemDO::getReversesItemId).filter(Objects::nonNull).collect(Collectors.toSet());
             for (BillItemDO item : itemMapper.selectListByBillIds(List.of(billId))) {
-                if (SETTLE_TYPES.contains(item.getItemType()) && !voided.contains(item.getId())) {
+                boolean benefit = BillBenefitService.isBenefit(item.getItemType());
+                if ((SETTLE_TYPES.contains(item.getItemType()) || benefit) && !voided.contains(item.getId())) {
                     billMapper.nextItemSeq(billId);
                     insertItem(billId, TYPE_VOID, "取消结账冲销：" + item.getName(), -1, item.getUnitPrice(),
                             item.getId(), "void-settle:" + item.getId());
+                    if (benefit) {
+                        // 次卡 / 券 / 积分抵扣随取消结账冲销并归还（扩展点实现幂等）
+                        benefitHandlers.orderedStream().filter(h -> h.benefitType().equals(item.getItemType()))
+                                .forEach(h -> h.release(item));
+                    }
                 }
             }
         });
@@ -310,6 +322,19 @@ public class BillService {
             }
             throw e;
         }
+    }
+
+    /**
+     * 已收款等于应收时结清（调用方事务内、已持有账单行锁）：关闭会话、到店统计、结清扩展点。
+     * 供权益抵扣到应收为 0 时使用（BillBenefitService）。返回是否本次结清。
+     */
+    public boolean completeIfFullyPaidInTransaction(Long billId, LocalDateTime nowUtc) {
+        if (billMapper.markPaidIfFull(billId, nowUtc) != 1) {
+            return false;
+        }
+        closeSessions(billMapper.selectById(billId).getSessionId(), nowUtc);
+        recordMemberVisit(billId, nowUtc);
+        return true;
     }
 
     // ==================== 查询 ====================
@@ -427,11 +452,20 @@ public class BillService {
     private void recordMemberVisit(Long billId, LocalDateTime nowUtc) {
         BillDO paid = billMapper.selectById(billId);
         RoomSessionDO session = sessionMapper.selectById(paid.getSessionId());
-        if (session == null || session.getMemberId() == null) {
-            return;
+        Long memberId = session == null ? null : session.getMemberId();
+        if (memberId != null) {
+            memberApi.recordPaidBill(memberId, StoreContextHolder.getRequiredStoreId(), paid.getId(),
+                    paid.getBusinessDate(), paid.getAmountDue(), paid.getCurrency(), nowUtc);
         }
-        memberApi.recordPaidBill(session.getMemberId(), StoreContextHolder.getRequiredStoreId(), paid.getId(),
-                paid.getBusinessDate(), paid.getAmountDue(), paid.getCurrency(), nowUtc);
+        // 扩展点：账单结清（同一事务；每张账单只会走到这里一次）
+        if (paidListeners.orderedStream().findAny().isPresent()) {
+            long svAmount = paymentMapper.selectListByBillId(billId).stream()
+                    .filter(p -> PAY_STORED_VALUE.equals(p.getMethod())).mapToLong(BillPaymentDO::getAmount).sum();
+            BillPaidListener.Event event = new BillPaidListener.Event(billId, paid.getSessionId(), memberId,
+                    StoreContextHolder.getRequiredStoreId(), paid.getBusinessDate(), paid.getAmountDue(), svAmount,
+                    paid.getCurrency(), nowUtc);
+            paidListeners.orderedStream().forEach(l -> l.onBillPaid(event));
+        }
     }
 
     /** 调用方必须已对账单头做过占号更新（nextItemSeq / nextItemSeqIfOpen） */
