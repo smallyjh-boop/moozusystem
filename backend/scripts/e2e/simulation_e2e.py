@@ -41,8 +41,9 @@ SEED = int(os.environ.get("SIM_SEED", str(random.randrange(1 << 30))))
 RNG = random.Random(SEED)
 SUFFIX = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
 PASSED = []
+SV_INSUFFICIENT = 1_101_003_001
 STATS = {"open": 0, "member": 0, "item": 0, "clock": 0, "settle": 0, "pay_cash": 0, "pay_sv": 0, "replay": 0,
-         "busy_reject": 0}
+         "busy_reject": 0, "sv_insufficient": 0}
 STAT_LOCK = threading.Lock()
 
 STORE_MENUS = [900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 900020, 900021, 900022, 900023,
@@ -257,13 +258,18 @@ def main():
                 k = key()
                 body = {"billId": bill["id"], "method": "STORED_VALUE", "amount": part, "svAccountId": acc,
                         "idempotencyKey": k}
-                first = st.api("POST", "/trade/bill/pay", body)
-                if RNG.random() < 0.3:
-                    again = st.api("POST", "/trade/bill/pay", body)
-                    assert str(again["id"]) == str(first["id"]), "储值收款重放返回了不同收款"
-                    stat("replay")
-                stat("pay_sv")
-                due -= part
+                code, first, msg = st.api_raw("POST", "/trade/bill/pay", body)
+                if code == SV_INSUFFICIENT:
+                    # 同一会员同时在别的门店扣了储值：前台查到的余额已过时，系统拒绝，改收现金
+                    stat("sv_insufficient")
+                else:
+                    assert code == 0, f"储值收款失败 code={code} msg={msg}"
+                    if RNG.random() < 0.3:
+                        again = st.api("POST", "/trade/bill/pay", body)
+                        assert str(again["id"]) == str(first["id"]), "储值收款重放返回了不同收款"
+                        stat("replay")
+                    stat("pay_sv")
+                    due -= part
         if due > 0:
             k = key()
             body = {"billId": bill["id"], "method": "CASH", "amount": due, "idempotencyKey": k}
