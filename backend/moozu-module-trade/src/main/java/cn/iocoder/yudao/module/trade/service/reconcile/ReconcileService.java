@@ -30,6 +30,9 @@ public class ReconcileService {
     private BillPaymentMapper paymentMapper;
     @Resource
     private RoomSessionMapper sessionMapper;
+    /** 扩展检查（支付模块等），交易模块不依赖实现 */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<ReconcileCheck> reconcileChecks;
 
     @Data
     public static class Report {
@@ -50,6 +53,7 @@ public class ReconcileService {
         report.setBusinessDate(businessDate);
         checkStoredValue(report);
         checkBills(report, businessDate);
+        reconcileChecks.orderedStream().forEach(c -> c.check(businessDate, report.getMismatches()));
         return report;
     }
 

@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`；行级安全测试需要真实 PG：设置 `MOOZU_PG_URL=jdbc:postgresql://127.0.0.1:5432/moozu MOOZU_PG_USER=moozu_app MOOZU_PG_PASSWORD=app123 MOOZU_PG_PLATFORM_USER=moozu_platform MOOZU_PG_PLATFORM_PASSWORD=platform123` 后跑 `TenantRlsConnectionsPgTest`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`、`python3 -I backend/scripts/e2e/platform_e2e.py`、`python3 -I backend/scripts/e2e/device_e2e.py`（平台运营、设备通道分别用 `start_platform_server.sh` / `start_device_server.sh` 单独起实例，见 HANDOVER）；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`、`python3 -I backend/scripts/e2e/platform_e2e.py`、`python3 -I backend/scripts/e2e/device_e2e.py`、`python3 -I backend/scripts/e2e/pay_e2e.py`（收银；本地单独起实例用 `start_pay_server.sh`，48085 / moozu_m；平台运营、设备通道分别用 `start_platform_server.sh` / `start_device_server.sh` 单独起实例，见 HANDOVER）；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则引擎：Java 正式实现在 `backend/moozu-framework-rules`（共享用例 `src/test/resources/rules-poc/` 为唯一权威）；Go 网关版 `cd rules-poc/go && go test ./...`（读同一份用例）
 
 ## 目录结构
@@ -36,6 +36,7 @@
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
 - `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
   - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
+  - `moozu-module-pay`：收银补全：支付通道统一接口（服务商子商户、下单主扫/被扫、回调验签、掉单查询、退款、分账；模拟微信/支付宝）、团购核销（模拟美团/抖音：券码、核销、撤销、对账单）、退款（原路、只追加、可退余额防超退）、交班对账、小票打印（经设备通道）；交易只加扩展点（`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal/reversePayment`），交易不依赖它
   - `moozu-module-device`：云端设备通道：设备注册（一机一密钥 HMAC，预留证书列）、吊销、设备影子 + 对账重发、下发通道（HTTP 长轮询 / NATS MQTT）、在线检测、继电器通电控制（监听交易 `RoomSessionEvent`）+ 通电区间、升级批次（晚高峰禁止）
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `gateway/`：Go 门店网关正式版（租约与离线收银、设备通道代管继电器 / 打印机、SQLite、命令日志哈希链；`go test ./...`、`make linux-amd64 linux-arm64`）

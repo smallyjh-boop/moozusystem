@@ -67,4 +67,9 @@ public interface BillMapper extends BaseMapperX<BillDO> {
     @Update("UPDATE moozu_bill SET status = 'MERGED' WHERE id = #{id} AND status = 'OPEN'")
     int markMerged(@Param("id") Long id);
 
+    /** 撤销收款（结账中、未结清）：已收减回，不会减成负数 */
+    @Update("UPDATE moozu_bill SET paid_amount = paid_amount - #{amount} "
+            + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount >= #{amount}")
+    int subtractPaid(@Param("id") Long id, @Param("amount") long amount);
+
 }

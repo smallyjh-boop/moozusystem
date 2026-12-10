@@ -1,0 +1,66 @@
+package cn.iocoder.yudao.module.pay.channel;
+
+import java.time.LocalDate;
+
+/** 通道接口的数据模型（支付通道与团购平台共用） */
+public final class MoozuChannelModels {
+
+    private MoozuChannelModels() {
+    }
+
+    /** 子商户凭据（服务商模式）：secret 为解密后的明文，只在内存里用 */
+    public record MerchantCredential(String channel, String subMchId, String subAppId, String secret) {
+    }
+
+    // ==================== 支付 ====================
+
+    /**
+     * @param payMode   NATIVE 主扫 / MICROPAY 被扫
+     * @param authCode  被扫时顾客付款码（不落库）
+     */
+    public record CreateRequest(String orderNo, String payMode, long amount, String currency, String description,
+                                String authCode, String notifyUrl, LocalDate businessDate) {
+    }
+
+    /** status：PAYING / SUCCESS / FAILED */
+    public record CreateResult(String status, String channelTradeNo, String codeUrl, String failReason) {
+    }
+
+    /** 已验签的回调：status SUCCESS / CLOSED */
+    public record NotifyResult(String orderNo, String channelTradeNo, String status, long amount) {
+    }
+
+    /** status：NOT_FOUND / PAYING / SUCCESS / CLOSED / FAILED */
+    public record QueryResult(String status, String channelTradeNo, long amount) {
+    }
+
+    public record RefundRequest(String orderNo, String refundNo, long refundAmount, long totalAmount, String reason) {
+    }
+
+    /** status：SUCCESS / PROCESSING / FAILED */
+    public record RefundResult(String status, String channelRefundId, String failReason) {
+    }
+
+    public record ProfitShareReceiver(String account, long amount, String description) {
+    }
+
+    /**
+     * 通道 / 平台对账单的一行
+     *
+     * @param type    PAY 支付 / REFUND 退款 / VERIFY 团购核销 / CANCEL 撤销核销
+     * @param refNo   商户订单号（支付、退款）或券码（团购）
+     * @param subNo   通道交易号 / 退款单号 / 核销流水号
+     */
+    public record StatementLine(String type, String refNo, String subNo, long amount) {
+    }
+
+    // ==================== 团购 ====================
+
+    /** status：VALID 可用 / USED 已使用 / EXPIRED 过期 / NOT_FOUND 不存在 */
+    public record CouponInfo(String code, String status, String dealId, String dealName, long amount) {
+    }
+
+    public record RedeemResult(boolean success, String verifyId, String failReason) {
+    }
+
+}

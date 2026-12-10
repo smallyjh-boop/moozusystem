@@ -1,0 +1,378 @@
+package cn.iocoder.yudao.module.pay.service;
+
+import cn.hutool.core.util.IdUtil;
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.*;
+import cn.iocoder.yudao.module.pay.dal.dataobject.*;
+import cn.iocoder.yudao.module.pay.dal.mysql.*;
+import cn.iocoder.yudao.module.pay.framework.MoozuPayMethods;
+import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
+import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
+import cn.iocoder.yudao.module.trade.dal.dataobject.SvLedgerDO;
+import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.sv.StoredValueService;
+import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.*;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.pay.enums.MoozuPayErrorCodes.*;
+
+/**
+ * 退款（原路退回，只追加）：
+ * <ul>
+ *     <li>可退额度：每笔收款一行 moozu_pay_refundable，退款先条件累加 refunded_amount ≤ paid_amount，并发超退只会失败；
+ *     通道退款失败时释放额度</li>
+ *     <li>结账中的账单（REVERSAL）：账单已收减回 + 追加负数收款行（BillService.reversePayment），顾客可改用别的方式付；
+ *     已结账的账单（POST_SETTLE）：账单不动，退款单本身就是冲销记录</li>
+ *     <li>现金：直接记退款（交班应有现金减少）；储值：按原消费流水的本金 / 赠送金比例退回账本（流水 REFUND，同一事务）；
+ *     微信 / 支付宝：先回退分账，再调通道退款（处理中的由补单查询收尾）；团购：只能整张撤销，调平台撤销核销</li>
+ * </ul>
+ */
+@Slf4j
+@Service
+public class MoozuPayRefundService {
+
+    public static final String MODE_REVERSAL = "REVERSAL";
+    public static final String MODE_POST_SETTLE = "POST_SETTLE";
+
+    @Resource
+    private MoozuPayRefundMapper moozuPayRefundMapper;
+    @Resource
+    private MoozuPayRefundableMapper moozuPayRefundableMapper;
+    @Resource
+    private MoozuPayOrderMapper moozuPayOrderMapper;
+    @Resource
+    private MoozuPayGrouponMapper moozuPayGrouponMapper;
+    @Resource
+    private MoozuPayOrderService moozuPayOrderService;
+    @Resource
+    private MoozuPayMerchantService moozuPayMerchantService;
+    @Resource
+    private MoozuPayChannelRegistry moozuPayChannelRegistry;
+    @Resource
+    private MoozuPayAuditService moozuPayAuditService;
+    @Resource
+    private MoozuPayStoreContext moozuPayStoreContext;
+    @Resource
+    private BillService billService;
+    @Resource
+    private StoredValueService storedValueService;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+
+    /**
+     * 退一笔收款（部分或全额）。amount 为空 = 退该笔剩余可退的全部。
+     */
+    public MoozuPayRefundDO refundPayment(Long billId, Long paymentId, Long amount, String reason, String idempotencyKey) {
+        if (StrUtil.isBlank(reason)) {
+            throw exception(REFUND_REASON_REQUIRED);
+        }
+        MoozuPayRefundDO existing = moozuPayRefundMapper.selectByIdempotencyKey(idempotencyKey);
+        if (existing != null) {
+            return existing;
+        }
+        BillDO bill = billService.getBill(billId);
+        if (bill == null || (!"SETTLING".equals(bill.getStatus()) && !"PAID".equals(bill.getStatus()))) {
+            throw exception(REFUND_BILL_STATUS);
+        }
+        BillPaymentDO payment = billService.getPayment(paymentId);
+        if (payment == null || !payment.getBillId().equals(billId) || payment.getAmount() <= 0
+                || !"SUCCESS".equals(payment.getStatus())) {
+            throw exception(REFUND_PAYMENT_INVALID);
+        }
+        String method = payment.getMethod();
+        boolean groupon = MoozuPayMethods.grouponPlatform(method) != null;
+        if (!MoozuPayMethods.CASH.equals(method) && !MoozuPayMethods.STORED_VALUE.equals(method)
+                && !MoozuPayMethods.PAY_CHANNELS.contains(method) && !groupon) {
+            throw exception(REFUND_METHOD_UNSUPPORTED, method);
+        }
+        MoozuPayRefundableDO refundable = ensureRefundable(payment);
+        long left = refundable.getPaidAmount() - refundable.getRefundedAmount();
+        long amt = amount == null ? left : amount;
+        if (left <= 0 || amt <= 0) {
+            throw exception(REFUND_NOTHING);
+        }
+        if (amt > left) {
+            throw exception(REFUND_EXCEEDS, left);
+        }
+        if (groupon && amt != payment.getAmount()) {
+            throw exception(REFUND_GROUPON_PARTIAL);
+        }
+        String mode = "SETTLING".equals(bill.getStatus()) ? MODE_REVERSAL : MODE_POST_SETTLE;
+        MoozuPayRefundDO refund = new MoozuPayRefundDO();
+        refund.setRefundNo("RF" + IdUtil.getSnowflakeNextIdStr());
+        refund.setBillId(billId);
+        refund.setPaymentId(paymentId);
+        refund.setMethod(method);
+        refund.setAmount(amt);
+        refund.setPrincipalAmount(0L);
+        refund.setBonusAmount(0L);
+        refund.setRefundMode(mode);
+        refund.setStatus("PROCESSING");
+        refund.setReason(StrUtil.maxLength(reason, 250));
+        refund.setBusinessDate(moozuPayStoreContext.businessDate());
+        refund.setOperatorUserId(moozuPayStoreContext.operatorId());
+        refund.setIdempotencyKey(idempotencyKey);
+        refund.setCreatedAtUtc(moozuPayStoreContext.nowUtc());
+        boolean local = MoozuPayMethods.CASH.equals(method) || MoozuPayMethods.STORED_VALUE.equals(method);
+        try {
+            transactionTemplate.executeWithoutResult(s -> {
+                if (moozuPayRefundableMapper.addRefunded(paymentId, amt) != 1) {
+                    MoozuPayRefundableDO now = moozuPayRefundableMapper.selectByPaymentId(paymentId);
+                    throw exception(REFUND_EXCEEDS, now.getPaidAmount() - now.getRefundedAmount());
+                }
+                if (local) {
+                    // 现金 / 储值：本地即完成
+                    if (MoozuPayMethods.STORED_VALUE.equals(method)) {
+                        long[] split = svSplit(payment, amt);
+                        refund.setPrincipalAmount(split[0]);
+                        refund.setBonusAmount(split[1]);
+                    }
+                    moozuPayRefundMapper.insert(refund);
+                    if (MoozuPayMethods.STORED_VALUE.equals(method)) {
+                        storedValueService.refundInTransaction(payment.getSvAccountId(), refund.getPrincipalAmount(),
+                                refund.getBonusAmount(), "refund:" + refund.getRefundNo(), "REFUND", refund.getId());
+                    }
+                    completeInTx(refund, null);
+                } else {
+                    moozuPayRefundMapper.insert(refund);
+                }
+                moozuPayAuditService.record(groupon ? MoozuPayAuditService.GROUPON_REVOKE : MoozuPayAuditService.REFUND,
+                        "REFUND", refund.getId(), amt, reason,
+                        Map.of("paymentId", paymentId, "method", method, "paid", refundable.getPaidAmount(),
+                                "refundedBefore", refundable.getRefundedAmount()),
+                        Map.of("refundNo", refund.getRefundNo(), "mode", mode, "amount", amt),
+                        moozuPayStoreContext.operatorId());
+            });
+        } catch (DuplicateKeyException e) {
+            MoozuPayRefundDO winner = moozuPayRefundMapper.selectByIdempotencyKey(idempotencyKey);
+            if (winner != null) {
+                return winner;
+            }
+            throw e;
+        }
+        if (!local) {
+            callChannel(refund, payment);
+        }
+        return moozuPayRefundMapper.selectById(refund.getId());
+    }
+
+    /**
+     * 整单退款：amount 为空 = 全额（所有收款剩余可退部分）；否则按收款从新到旧分摊。每笔收款一条退款记录，
+     * 幂等键 = 请求幂等键 + ":" + 收款编号。
+     */
+    public List<MoozuPayRefundDO> refundBill(Long billId, Long amount, String reason, String idempotencyKey) {
+        if (StrUtil.isBlank(reason)) {
+            throw exception(REFUND_REASON_REQUIRED);
+        }
+        List<BillPaymentDO> payments = new ArrayList<>(billService.getPayments(billId).stream()
+                .filter(p -> p.getAmount() > 0 && "SUCCESS".equals(p.getStatus())).toList());
+        payments.sort(Comparator.comparing(BillPaymentDO::getPaidAtUtc).thenComparing(BillPaymentDO::getId).reversed());
+        long need = amount == null ? Long.MAX_VALUE : amount;
+        List<MoozuPayRefundDO> out = new ArrayList<>();
+        for (BillPaymentDO p : payments) {
+            if (need <= 0) {
+                break;
+            }
+            String key = idempotencyKey + ":" + p.getId();
+            MoozuPayRefundDO done = moozuPayRefundMapper.selectByIdempotencyKey(key);
+            if (done != null) {
+                out.add(done);
+                need -= done.getAmount();
+                continue;
+            }
+            MoozuPayRefundableDO r = ensureRefundable(p);
+            long left = r.getPaidAmount() - r.getRefundedAmount();
+            if (left <= 0) {
+                continue;
+            }
+            boolean groupon = MoozuPayMethods.grouponPlatform(p.getMethod()) != null;
+            if (groupon && (left != p.getAmount() || need < left)) {
+                continue; // 团购券只能整张撤销：剩余要退的不够一张券就跳过
+            }
+            long take = Math.min(left, need);
+            out.add(refundPayment(billId, p.getId(), take, reason, key));
+            need -= take;
+        }
+        if (out.isEmpty()) {
+            throw exception(REFUND_NOTHING);
+        }
+        return out;
+    }
+
+    // ==================== 通道 / 平台 ====================
+
+    private void callChannel(MoozuPayRefundDO refund, BillPaymentDO payment) {
+        String platform = MoozuPayMethods.grouponPlatform(refund.getMethod());
+        if (platform != null) {
+            MoozuPayGrouponDO g = moozuPayGrouponMapper.selectByBillPaymentId(payment.getId());
+            try {
+                if (g == null) {
+                    throw exception(GROUPON_NOT_EXISTS);
+                }
+                MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(platform, g.getStoreId(), g.getSubMchId());
+                moozuPayChannelRegistry.grouponClient(platform).cancel(merchant, g.getCouponCode(), g.getPlatformVerifyId());
+            } catch (ServiceException e) {
+                fail(refund, e.getMessage());
+                throw e;
+            }
+            complete(refund, g.getPlatformVerifyId());
+            moozuPayGrouponMapper.markRevoked(g.getId(), moozuPayStoreContext.nowUtc());
+            return;
+        }
+        MoozuPayOrderDO order = moozuPayOrderMapper.selectOne(MoozuPayOrderDO::getBillPaymentId, payment.getId());
+        if (order == null) {
+            fail(refund, "找不到原支付单");
+            throw exception(REFUND_CHANNEL_FAILED, "找不到原支付单");
+        }
+        RefundResult r;
+        try {
+            MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(), order.getStoreId(),
+                    order.getSubMchId());
+            moozuPayOrderService.returnProfitShares(order, merchant);
+            r = moozuPayChannelRegistry.payClient(order.getChannel()).refund(merchant, new RefundRequest(
+                    order.getOrderNo(), refund.getRefundNo(), refund.getAmount(), order.getAmount(), refund.getReason()));
+        } catch (RuntimeException e) {
+            log.warn("[pay] 通道退款异常，保持处理中待查询 refund={}", refund.getRefundNo(), e);
+            return;
+        }
+        if ("SUCCESS".equals(r.status())) {
+            complete(refund, r.channelRefundId());
+        } else if ("FAILED".equals(r.status())) {
+            fail(refund, r.failReason());
+            throw exception(REFUND_CHANNEL_FAILED, r.failReason());
+        }
+    }
+
+    /** 处理中的通道退款：查询收尾 */
+    public int syncProcessing() {
+        int n = 0;
+        for (MoozuPayRefundDO refund : moozuPayRefundMapper.selectListByStatus("PROCESSING")) {
+            if (!MoozuPayMethods.PAY_CHANNELS.contains(refund.getMethod())) {
+                continue;
+            }
+            try {
+                BillPaymentDO payment = billService.getPayment(refund.getPaymentId());
+                MoozuPayOrderDO order = moozuPayOrderMapper.selectOne(MoozuPayOrderDO::getBillPaymentId, payment.getId());
+                MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(),
+                        order.getStoreId(), order.getSubMchId());
+                RefundResult r = moozuPayChannelRegistry.payClient(order.getChannel())
+                        .queryRefund(merchant, order.getOrderNo(), refund.getRefundNo());
+                if ("SUCCESS".equals(r.status())) {
+                    complete(refund, r.channelRefundId());
+                } else if ("FAILED".equals(r.status())) {
+                    // 查询说没有这笔退款：重新发起一次（退款单号幂等）
+                    callChannel(refund, payment);
+                }
+                n++;
+            } catch (RuntimeException e) {
+                log.warn("[pay] 退款查询失败 refund={}", refund.getRefundNo(), e);
+            }
+        }
+        return n;
+    }
+
+    private void complete(MoozuPayRefundDO refund, String channelRefundId) {
+        transactionTemplate.executeWithoutResult(s -> completeInTx(refund, channelRefundId));
+    }
+
+    /** 标记成功；结账中的账单同时撤销收款（账单已结清则改为已结账退款） */
+    private void completeInTx(MoozuPayRefundDO refund, String channelRefundId) {
+        String mode = refund.getRefundMode();
+        Long reversalId = null;
+        if (MODE_REVERSAL.equals(mode)) {
+            String operator = refund.getOperatorUserId() == null ? null : String.valueOf(refund.getOperatorUserId());
+            BillPaymentDO reversal = billService.reversePayment(refund.getPaymentId(), refund.getAmount(), operator,
+                    "reverse:" + refund.getRefundNo());
+            if (reversal == null) {
+                mode = MODE_POST_SETTLE;
+            } else {
+                reversalId = reversal.getId();
+            }
+        }
+        moozuPayRefundMapper.markSuccess(refund.getId(), channelRefundId, reversalId, mode, moozuPayStoreContext.nowUtc());
+    }
+
+    private void fail(MoozuPayRefundDO refund, String reason) {
+        transactionTemplate.executeWithoutResult(s -> {
+            if (moozuPayRefundMapper.markFailed(refund.getId(), StrUtil.maxLength(reason, 250)) == 1) {
+                moozuPayRefundableMapper.releaseRefunded(refund.getPaymentId(), refund.getAmount());
+            }
+        });
+    }
+
+    // ==================== 内部 ====================
+
+    private MoozuPayRefundableDO ensureRefundable(BillPaymentDO payment) {
+        MoozuPayRefundableDO r = moozuPayRefundableMapper.selectByPaymentId(payment.getId());
+        if (r != null) {
+            return r;
+        }
+        r = new MoozuPayRefundableDO();
+        r.setPaymentId(payment.getId());
+        r.setBillId(payment.getBillId());
+        r.setMethod(payment.getMethod());
+        r.setPaidAmount(payment.getAmount());
+        r.setRefundedAmount(0L);
+        try {
+            moozuPayRefundableMapper.insert(r);
+            return r;
+        } catch (DuplicateKeyException e) {
+            return moozuPayRefundableMapper.selectByPaymentId(payment.getId());
+        }
+    }
+
+    /**
+     * 储值退款拆分：按原消费流水的本金 / 赠送金比例（赠送金向下取整，与默认消费拆分一致），不超过该笔剩余可退的本金 / 赠送金；
+     * 退完剩余全部时精确退回原拆分。
+     */
+    long[] svSplit(BillPaymentDO payment, long amt) {
+        SvLedgerDO consume = storedValueService.getLedgerByIdempotencyKey("pay:" + payment.getIdempotencyKey());
+        long origP = consume == null ? payment.getAmount() : -consume.getPrincipalDelta();
+        long origB = consume == null ? 0 : -consume.getBonusDelta();
+        long refP = 0;
+        long refB = 0;
+        for (MoozuPayRefundDO r : moozuPayRefundMapper.selectListByPaymentId(payment.getId())) {
+            if (!"FAILED".equals(r.getStatus())) {
+                refP += r.getPrincipalAmount();
+                refB += r.getBonusAmount();
+            }
+        }
+        return split(origP, origB, refP, refB, amt);
+    }
+
+    static long[] split(long origP, long origB, long refP, long refB, long amt) {
+        long remP = origP - refP;
+        long remB = origB - refB;
+        if (amt >= remP + remB) {
+            return new long[]{remP, remB};
+        }
+        long total = origP + origB;
+        long b = total == 0 ? 0 : java.math.BigInteger.valueOf(amt).multiply(java.math.BigInteger.valueOf(origB))
+                .divide(java.math.BigInteger.valueOf(total)).longValue();
+        b = Math.min(b, remB);
+        long p = amt - b;
+        if (p > remP) {
+            p = remP;
+            b = amt - p;
+        }
+        return new long[]{p, b};
+    }
+
+    // ==================== 查询 ====================
+
+    public List<MoozuPayRefundDO> listByBill(Long billId) {
+        return moozuPayRefundMapper.selectListByBillId(billId);
+    }
+
+    public List<MoozuPayRefundableDO> refundableByBill(Long billId) {
+        return moozuPayRefundableMapper.selectListByBillId(billId);
+    }
+
+}

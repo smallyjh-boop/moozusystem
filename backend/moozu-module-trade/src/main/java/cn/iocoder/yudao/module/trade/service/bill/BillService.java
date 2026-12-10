@@ -79,6 +79,9 @@ public class BillService {
     private org.springframework.beans.factory.ObjectProvider<SessionCloseGuard> closeGuards;
     @Resource
     private BrandMemberTradeApi memberApi;
+    /** 扩展收款方式（支付通道、团购等模块登记），见 {@link #payExternal} */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<PaymentMethodProvider> paymentMethodProviders;
 
     // ==================== 明细 ====================
 
@@ -310,6 +313,118 @@ public class BillService {
             }
             throw e;
         }
+    }
+
+    // ==================== 扩展收款（支付通道、团购、挂账等，经 PaymentMethodProvider 登记） ====================
+
+    /**
+     * 扩展收款（幂等，同一幂等键只入账一次）：方式必须由某个 {@link PaymentMethodProvider} 登记，现金、储值不走这里。
+     * 与 {@link #pay} 同样的防超付（条件原子累加）、结清关台、到店统计。
+     *
+     * 调用方负责确认款项已到（通道回调验签 / 主动查询成功、平台核销成功）；不得在外层事务内调用（本方法自己开事务，
+     * 撞幂等键时重读）。operator 为经办人用户编号，写入收款记录的 creator（交班按它汇总；通道回调线程没有登录用户）。
+     */
+    public BillPaymentDO payExternal(Long billId, String method, long amount, String operator, String idempotencyKey) {
+        if (PAY_CASH.equals(method) || PAY_STORED_VALUE.equals(method)
+                || paymentMethodProviders.orderedStream().noneMatch(p -> p.methods().contains(method))) {
+            throw exception(PAY_METHOD_INVALID, method);
+        }
+        if (amount <= 0) {
+            throw exception(AMOUNT_INVALID);
+        }
+        BillPaymentDO existing = paymentMapper.selectByIdempotencyKey(idempotencyKey);
+        if (existing != null) {
+            return existing;
+        }
+        BillDO bill = billMapper.selectById(billId);
+        if (bill == null) {
+            throw exception(BILL_NOT_EXISTS);
+        }
+        LocalDateTime nowUtc = BusinessDayUtils.utc(clock.now());
+        try {
+            return transactionTemplate.execute(status -> {
+                if (billMapper.addPaid(billId, amount) != 1) {
+                    throw exception(BILL_OVERPAY);
+                }
+                BillPaymentDO payment = new BillPaymentDO();
+                payment.setBillId(billId);
+                payment.setMethod(method);
+                payment.setAmount(amount);
+                payment.setStatus("SUCCESS");
+                payment.setBusinessDate(bill.getBusinessDate());
+                payment.setIdempotencyKey(idempotencyKey);
+                payment.setPaidAtUtc(nowUtc);
+                payment.setOrigin(TradeOrigin.get());
+                payment.setProxyPay(false);
+                payment.setCreator(operator);
+                paymentMapper.insert(payment);
+                if (billMapper.markPaidIfFull(billId, nowUtc) == 1) {
+                    closeSessions(bill.getSessionId(), nowUtc);
+                    recordMemberVisit(billId, nowUtc);
+                }
+                return payment;
+            });
+        } catch (DuplicateKeyException e) {
+            BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
+            if (winner != null) {
+                return winner;
+            }
+            throw exception(IDEMPOTENCY_CONFLICT);
+        } catch (ServiceException e) {
+            // 同一幂等键并发重放（如通道回调与主动查询同时到达）：先到的已入账 → 后到的撞超付，按幂等键返回原收款
+            BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
+            if (winner != null) {
+                return winner;
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 撤销收款（账单仍在结账中、未结清）：已收减回，并追加一条同方式的负数收款行（状态 SUCCESS，原收款行不改，
+     * 对账"支付合计 = 已收"仍成立）。同一幂等键只撤销一次。可在调用方事务内调用；资金侧的退回（储值退回账本、
+     * 通道退款、团购撤销核销）由调用方负责。
+     *
+     * @return 负数收款行；账单已不在结账中或已收不足时返回 null（调用方改按已结账退款处理）
+     */
+    public BillPaymentDO reversePayment(Long paymentId, long amount, String operator, String idempotencyKey) {
+        BillPaymentDO existing = paymentMapper.selectByIdempotencyKey(idempotencyKey);
+        if (existing != null) {
+            return existing;
+        }
+        BillPaymentDO original = paymentMapper.selectById(paymentId);
+        if (original == null || original.getAmount() <= 0 || amount <= 0 || amount > original.getAmount()) {
+            throw exception(AMOUNT_INVALID);
+        }
+        LocalDateTime nowUtc = BusinessDayUtils.utc(clock.now());
+        return transactionTemplate.execute(status -> {
+            if (billMapper.subtractPaid(original.getBillId(), amount) != 1) {
+                return null;
+            }
+            BillPaymentDO row = new BillPaymentDO();
+            row.setBillId(original.getBillId());
+            row.setMethod(original.getMethod());
+            row.setAmount(-amount);
+            row.setStatus("SUCCESS");
+            row.setSvAccountId(original.getSvAccountId());
+            row.setSvMemberId(original.getSvMemberId());
+            row.setProxyPay(false);
+            row.setBusinessDate(original.getBusinessDate());
+            row.setIdempotencyKey(idempotencyKey);
+            row.setPaidAtUtc(nowUtc);
+            row.setOrigin(TradeOrigin.get());
+            row.setCreator(operator);
+            paymentMapper.insert(row);
+            return row;
+        });
+    }
+
+    public BillPaymentDO getPayment(Long paymentId) {
+        return paymentMapper.selectById(paymentId);
+    }
+
+    public BillDO getBill(Long billId) {
+        return billMapper.selectById(billId);
     }
 
     // ==================== 查询 ====================

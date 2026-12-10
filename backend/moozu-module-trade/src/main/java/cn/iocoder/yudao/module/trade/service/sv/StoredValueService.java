@@ -31,6 +31,7 @@ public class StoredValueService {
 
     public static final String ENTRY_RECHARGE = "RECHARGE";
     public static final String ENTRY_CONSUME = "CONSUME";
+    public static final String ENTRY_REFUND = "REFUND";
 
     @Resource
     private SvAccountMapper accountMapper;
@@ -111,6 +112,28 @@ public class StoredValueService {
         account.setBonusBalance(account.getBonusBalance() - bonusPart);
         return insertLedger(account, ENTRY_CONSUME, -principalPart, -bonusPart, refType, refId, idempotencyKey,
                 StoreContextHolder.getStoreId());
+    }
+
+    /**
+     * 退款退回储值（只追加流水 REFUND，正数）：必须在调用方事务内执行，幂等键唯一（重复时抛 DuplicateKeyException，
+     * 由调用方按幂等键处理）。本金 / 赠送金由调用方按原消费流水的拆分计算后传入。
+     */
+    public SvLedgerDO refundInTransaction(Long accountId, long principal, long bonus, String idempotencyKey,
+                                          String refType, Long refId) {
+        if (principal < 0 || bonus < 0 || principal + bonus <= 0) {
+            throw exception(AMOUNT_INVALID);
+        }
+        if (accountMapper.add(accountId, principal, bonus) != 1) {
+            throw exception(SV_ACCOUNT_NOT_EXISTS);
+        }
+        SvAccountDO after = accountMapper.selectByIdForUpdate(accountId);
+        return insertLedger(after, ENTRY_REFUND, principal, bonus, refType, refId, idempotencyKey,
+                StoreContextHolder.getStoreId());
+    }
+
+    /** 按幂等键查流水（退款时找原消费流水的本金 / 赠送金拆分） */
+    public SvLedgerDO getLedgerByIdempotencyKey(String idempotencyKey) {
+        return ledgerMapper.selectByIdempotencyKey(idempotencyKey);
     }
 
     private SvLedgerDO insertLedger(SvAccountDO after, String type, long principalDelta, long bonusDelta,

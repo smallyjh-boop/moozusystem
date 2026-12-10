@@ -89,3 +89,6 @@ cn.iocoder.yudao.module.platform.dal.dataobject.AgentCommissionDO#* 平台级表
 cn.iocoder.yudao.module.platform.dal.dataobject.ImpersonationDO#* 平台级表（无 tenant_id）：代登录申请（跨品牌）；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
 cn.iocoder.yudao.module.platform.service.entitlement.BrandUsageService#countRooms 品牌内跨门店统计包房总数（配额、计费），仍受租户隔离与行级安全，只取 COUNT
 cn.iocoder.yudao.module.platform.service.dashboard.PlatformDashboardService#<init> 平台看板 / 代理商汇总：平台数据源（moozu_platform）跨品牌只读聚合（COUNT / SUM，按门店分组），不返回个人数据；代理商门户在 Java 里按名下品牌过滤
+
+# ===================== moozu 收银（moozu-module-pay） =====================
+cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#notify 支付通道回调不带 tenant-id 头（@TenantIgnore 放过租户过滤器）；进入后立即 TenantUtils.execute(路径上的租户) + StoreUtils.execute(路径上的门店)，订单按单号在该租户、门店内查（RLS 生效），用订单下单时的子商户密钥验签，查不到 / 验签不过都不处理
