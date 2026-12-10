@@ -1,0 +1,30 @@
+# systemd 单元示例：/etc/systemd/system/moozu-gateway.service
+#   sudo useradd --system --home /var/lib/moozu-gateway moozu-gw
+#   sudo install -m 0755 bin/moozu-gateway-linux-arm64 /usr/local/bin/moozu-gateway
+#   sudo install -d -o moozu-gw -m 0750 /var/lib/moozu-gateway /etc/moozu-gateway
+#   sudo install -o root -g moozu-gw -m 0640 gateway.json /etc/moozu-gateway/gateway.json   # 含设备密钥，不要全局可读
+#   sudo systemctl daemon-reload && sudo systemctl enable --now moozu-gateway
+[Unit]
+Description=moozu 门店网关（租约与离线收银、设备通道）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=moozu-gw
+Group=moozu-gw
+ExecStart=/usr/local/bin/moozu-gateway -config /etc/moozu-gateway/gateway.json
+Restart=always
+RestartSec=3
+# 优雅退出：收到 SIGTERM 后关闭本地接口、停止轮询（SQLite WAL 已逐条落盘）
+TimeoutStopSec=15
+# 继电器 / 打印机走 USB 串口时放开对应设备组
+SupplementaryGroups=dialout lp
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/moozu-gateway
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

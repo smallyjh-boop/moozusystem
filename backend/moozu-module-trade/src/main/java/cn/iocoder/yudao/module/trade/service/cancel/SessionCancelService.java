@@ -10,6 +10,8 @@ import cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.SessionCancelAuditDO;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
 import cn.iocoder.yudao.module.trade.framework.TradeConfigKeys;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEvent;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEventPublisher;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
@@ -63,6 +65,8 @@ public class SessionCancelService {
     private MoozuConfigService moozuConfigService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private RoomSessionEventPublisher eventPublisher;
     @Resource
     private TradeClock clock;
     @Resource
@@ -136,6 +140,8 @@ public class SessionCancelService {
                     throw exception(SESSION_NOT_OPEN);
                 }
                 occupancyMapper.closeAllActive(List.of(sessionId), nowUtc);
+                eventPublisher.publish(RoomSessionEvent.Type.CANCELLED, sessionId, List.of(),
+                        active != null ? List.of(active.getRoomId()) : List.of(), nowUtc);
                 // 4. 防飞单审计
                 SessionCancelAuditDO audit = new SessionCancelAuditDO();
                 audit.setSessionId(sessionId);

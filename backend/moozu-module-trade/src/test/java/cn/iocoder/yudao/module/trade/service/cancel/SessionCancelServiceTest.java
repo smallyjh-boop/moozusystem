@@ -4,6 +4,8 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.store.service.config.MoozuConfigService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEvent;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEventPublisher;
 import cn.iocoder.yudao.module.trade.framework.TradeConfigKeys;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +40,7 @@ class SessionCancelServiceTest {
     private SessionCancelAuditMapper auditMapper;
     private MoozuConfigService moozuConfigService;
     private TradeClock clock;
+    private RoomSessionEventPublisher eventPublisher;
     private SessionCancelService service;
     private final List<BillItemDO> items = new ArrayList<>();
     private RoomSessionDO session;
@@ -51,6 +54,7 @@ class SessionCancelServiceTest {
         auditMapper = mock(SessionCancelAuditMapper.class);
         moozuConfigService = mock(MoozuConfigService.class);
         clock = new TradeClock();
+        eventPublisher = mock(RoomSessionEventPublisher.class);
 
         session = new RoomSessionDO();
         session.setId(SESSION);
@@ -79,6 +83,7 @@ class SessionCancelServiceTest {
         ReflectionTestUtils.setField(service, "auditMapper", auditMapper);
         ReflectionTestUtils.setField(service, "moozuConfigService", moozuConfigService);
         ReflectionTestUtils.setField(service, "clock", clock);
+        ReflectionTestUtils.setField(service, "eventPublisher", eventPublisher);
         ReflectionTestUtils.setField(service, "transactionTemplate",
                 new TransactionTemplate(mock(PlatformTransactionManager.class)));
     }
@@ -124,6 +129,9 @@ class SessionCancelServiceTest {
         verify(billMapper).markCancelled(BILL);
         verify(sessionMapper).markCancelled(eq(SESSION), any());
         verify(occupancyMapper).closeAllActive(eq(List.of(SESSION)), any());
+        // 取消后发布"包房释放"事件（设备模块据此给继电器断电）
+        verify(eventPublisher).publish(eq(RoomSessionEvent.Type.CANCELLED), eq(SESSION), eq(List.of()),
+                eq(List.of(ROOM)), any());
         verify(auditMapper).insert(audit);
     }
 

@@ -25,6 +25,7 @@
         <module>moozu-module-karaoke</module>
         <module>moozu-module-clock</module>
         <module>moozu-module-platform</module>
+        <module>moozu-module-device</module>
     </modules>
 
     <name>${project.artifactId}</name>

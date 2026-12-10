@@ -13,6 +13,8 @@ import cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO;
 import cn.iocoder.yudao.module.trade.dal.mysql.BillMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEvent;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEventPublisher;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import jakarta.annotation.Resource;
@@ -22,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -59,6 +62,8 @@ public class RoomSessionService {
     private TradeClock clock;
     @Resource
     private BrandMemberTradeApi memberApi;
+    @Resource
+    private RoomSessionEventPublisher eventPublisher;
 
     /** 开台（幂等）：同一幂等键重复调用返回同一会话；包房已占用则失败 */
     public Long open(Long roomId, int guestCount, String idempotencyKey) {
@@ -102,6 +107,8 @@ public class RoomSessionService {
                 bill.setPaidAmount(0L);
                 bill.setItemSeq(0);
                 billMapper.insert(bill);
+                eventPublisher.publish(RoomSessionEvent.Type.OPENED, session.getId(), List.of(room.getId()), List.of(),
+                        nowUtc);
                 return session.getId();
             });
         } catch (DuplicateKeyException e) {
@@ -149,6 +156,8 @@ public class RoomSessionService {
                     throw exception(SESSION_NOT_OPEN);
                 }
                 insertSegment(session.getId(), toRoom, nowUtc);
+                eventPublisher.publish(RoomSessionEvent.Type.TRANSFERRED, session.getId(), List.of(toRoom.getId()),
+                        current != null ? List.of(current.getRoomId()) : List.of(), nowUtc);
             });
         } catch (DuplicateKeyException e) {
             throw exception(ROOM_OCCUPIED);

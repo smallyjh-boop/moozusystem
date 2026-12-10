@@ -1,0 +1,27 @@
+{
+  "cloud": {
+    "baseUrl": "https://api.example.invalid",
+    "tenantId": "123",
+    "storeId": "1900000000000000001",
+    "token": "<收银用员工令牌；正式方案由网关设备凭证换取>",
+    "deviceCode": "gw-store-001",
+    "deviceSecret": "<云端注册网关设备时返回的 64 位十六进制密钥>",
+    "edgeSharedSecret": "<租约签名密钥（POC 共享密钥）>",
+    "timeoutMs": 10000
+  },
+  "lease": { "enabled": true, "heartbeatMs": 10000, "reacquireDelayMs": 10000 },
+  "channel": { "pollWaitMs": 20000, "heartbeatMs": 10000 },
+  "relays": [
+    { "deviceCode": "relay-v301", "roomId": "1900000000000000101", "driver": "sim" }
+  ],
+  "printers": [
+    { "deviceCode": "printer-front", "driver": "sim-file", "path": "/var/lib/moozu-gateway/printer-front.escpos" }
+  ],
+  "rooms": [
+    { "id": "1900000000000000101", "roomType": "KTV_MEDIUM" }
+  ],
+  "pricing": { "defaultPerHour": 6000, "perHour": { "KTV_MEDIUM": 6000 } },
+  "dataDir": "/var/lib/moozu-gateway",
+  "listen": "0.0.0.0:8090",
+  "firmwareVersion": "1.0.0"
+}

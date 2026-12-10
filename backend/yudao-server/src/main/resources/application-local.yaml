@@ -326,3 +326,6 @@ moozu:
   platform:
     entitlement:
       unsubscribed-policy: ALLOW # 仅本地开发：没有订阅的品牌不受权益限制（老的端到端脚本不开订阅）；生产默认 DENY
+  device:
+    channel: polling # 下发通道：polling（HTTP 长轮询）/ nats（NATS 内置 MQTT，需 moozu.device.nats.mqtt-url）
+    master-key: ${MOOZU_DEVICE_MASTER_KEY:dev-only-device-master-key} # 仅本地开发用：设备密钥由它派生；生产由密钥管理服务注入

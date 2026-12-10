@@ -45,12 +45,12 @@ jobs:
       # 新增 moozu-module-* 时，把它加进下面两条命令的 -pl 列表（ArchUnit 只扫描已编译的 moozu 模块）
       - name: 隔离规范测试
         run: >
-          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform -am test
+          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device -am test
           -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest'
           -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 门店模块及其依赖的全部测试
-        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform -am test
+        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device -am test
 
       - name: 上传测试报告
         if: failure()
@@ -153,3 +153,40 @@ jobs:
       - name: Go 规则测试
         working-directory: rules-poc/go
         run: go test ./...
+
+  gateway:
+    name: Go 门店网关（gateway/）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: gateway/go.sum
+
+      - name: 网关测试与交叉编译（linux/amd64、linux/arm64）
+        working-directory: gateway
+        run: |
+          go vet ./...
+          go test ./... -count=1
+          make linux-amd64 linux-arm64
+
+  playerbox:
+    name: 播放盒核心（playerbox/，Kotlin/JVM）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: playerbox/pom.xml
+
+      - name: 播放盒测试
+        working-directory: playerbox
+        run: mvn -B -ntp test

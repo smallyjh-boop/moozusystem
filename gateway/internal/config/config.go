@@ -1,0 +1,167 @@
+// Package config 网关配置（JSON 文件，见 deploy/gateway.example.json）。
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// ID 云端雪花编号：JSON 里可以是数字或字符串（云端把超过 JS 安全整数的 Long 序列化为字符串）
+type ID int64
+
+func (f *ID) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(b), `"`)
+	if s == "null" || s == "" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	*f = ID(v)
+	return err
+}
+
+func (f ID) MarshalJSON() ([]byte, error) { return []byte(`"` + strconv.FormatInt(int64(f), 10) + `"`), nil }
+
+type Config struct {
+	Cloud    Cloud     `json:"cloud"`
+	Lease    Lease     `json:"lease"`
+	Channel  Channel   `json:"channel"`
+	Relays   []Relay   `json:"relays"`
+	Printers []Printer `json:"printers"`
+	Rooms    []Room    `json:"rooms"`
+	Pricing  Pricing   `json:"pricing"`
+	// DataDir 本地 SQLite 与模拟设备输出目录
+	DataDir string `json:"dataDir"`
+	// Listen 收银台 / 运维本地接口监听地址（只监听店内网段）
+	Listen string `json:"listen"`
+	// FirmwareVersion 网关自身固件版本（上报云端，升级完成判断）
+	FirmwareVersion string `json:"firmwareVersion"`
+}
+
+type Cloud struct {
+	BaseURL  string `json:"baseUrl"`
+	TenantID string `json:"tenantId"`
+	StoreID  string `json:"storeId"`
+	// Token 员工登录令牌：收银转发交易接口用（正式方案：网关设备凭证换取短期令牌，不再下发店长令牌）
+	Token string `json:"token"`
+	// DeviceCode / DeviceSecret 网关的一机一密钥（云端注册设备时返回）
+	DeviceCode   string `json:"deviceCode"`
+	DeviceSecret string `json:"deviceSecret"`
+	// EdgeSharedSecret 租约接口的网关签名密钥（edge 模块 POC 共享密钥，正式方案改为设备证书）
+	EdgeSharedSecret string `json:"edgeSharedSecret"`
+	TimeoutMs        int    `json:"timeoutMs"`
+}
+
+type Lease struct {
+	// Enabled 是否持有门店租约（持有期间云端拒绝非网关的交易写入，断网可离线营业）
+	Enabled          bool `json:"enabled"`
+	HeartbeatMs      int  `json:"heartbeatMs"`
+	ReacquireDelayMs int  `json:"reacquireDelayMs"`
+}
+
+type Channel struct {
+	// PollWaitMs 长轮询等待（要小于云端离线阈值）
+	PollWaitMs  int `json:"pollWaitMs"`
+	HeartbeatMs int `json:"heartbeatMs"`
+}
+
+type Relay struct {
+	DeviceCode string `json:"deviceCode"`
+	RoomID     ID     `json:"roomId"`
+	// Driver sim（模拟）；真实驱动（RS485 / GPIO / Modbus）实现 relay.Driver 后在 app 里注册
+	Driver string `json:"driver"`
+	// FailFirst 模拟：前 N 次执行失败（演练对账重发）
+	FailFirst int `json:"failFirst"`
+}
+
+type Printer struct {
+	DeviceCode string `json:"deviceCode"`
+	// Driver sim-file（ESC/POS 字节追加写入文件）
+	Driver string `json:"driver"`
+	Path   string `json:"path"`
+}
+
+type Room struct {
+	ID       ID     `json:"id"`
+	RoomType string `json:"roomType"`
+}
+
+type Pricing struct {
+	DefaultPerHour int64            `json:"defaultPerHour"`
+	PerHour        map[string]int64 `json:"perHour"`
+}
+
+// Load 读取并补默认值、校验
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{}
+	if err := json.Unmarshal(b, c); err != nil {
+		return nil, fmt.Errorf("解析配置 %s：%w", path, err)
+	}
+	c.applyDefaults()
+	return c, c.Validate()
+}
+
+func (c *Config) applyDefaults() {
+	if c.Cloud.TimeoutMs <= 0 {
+		c.Cloud.TimeoutMs = 10_000
+	}
+	if c.Lease.HeartbeatMs <= 0 {
+		c.Lease.HeartbeatMs = 10_000
+	}
+	if c.Lease.ReacquireDelayMs <= 0 {
+		c.Lease.ReacquireDelayMs = 10_000
+	}
+	if c.Channel.PollWaitMs <= 0 {
+		c.Channel.PollWaitMs = 20_000
+	}
+	if c.Channel.HeartbeatMs <= 0 {
+		c.Channel.HeartbeatMs = 10_000
+	}
+	if c.DataDir == "" {
+		c.DataDir = "/var/lib/moozu-gateway"
+	}
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8090"
+	}
+	if c.FirmwareVersion == "" {
+		c.FirmwareVersion = "1.0.0"
+	}
+	if c.Pricing.DefaultPerHour <= 0 {
+		c.Pricing.DefaultPerHour = 6000
+	}
+}
+
+func (c *Config) Validate() error {
+	var errs []error
+	if c.Cloud.BaseURL == "" || c.Cloud.TenantID == "" || c.Cloud.StoreID == "" {
+		errs = append(errs, errors.New("cloud.baseUrl / tenantId / storeId 必填"))
+	}
+	if c.Cloud.DeviceCode == "" || c.Cloud.DeviceSecret == "" {
+		errs = append(errs, errors.New("cloud.deviceCode / deviceSecret 必填（云端注册网关设备时返回）"))
+	}
+	if c.Lease.Enabled && (c.Cloud.EdgeSharedSecret == "" || c.Cloud.Token == "") {
+		errs = append(errs, errors.New("启用租约时 cloud.edgeSharedSecret 与 cloud.token 必填"))
+	}
+	seen := map[string]bool{}
+	for _, r := range c.Relays {
+		if r.DeviceCode == "" || seen[r.DeviceCode] {
+			errs = append(errs, fmt.Errorf("继电器设备编号为空或重复：%q", r.DeviceCode))
+		}
+		seen[r.DeviceCode] = true
+	}
+	for _, p := range c.Printers {
+		if p.DeviceCode == "" || seen[p.DeviceCode] {
+			errs = append(errs, fmt.Errorf("打印机设备编号为空或重复：%q", p.DeviceCode))
+		}
+		seen[p.DeviceCode] = true
+	}
+	return errors.Join(errs...)
+}

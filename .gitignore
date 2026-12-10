@@ -6,6 +6,7 @@ target/
 .env
 # 原型的编译产物和压测结果
 realtime-poc/bin/
+gateway/bin/
 realtime-poc/results/**/raw/
 .flattened-pom.xml
 dump.rdb

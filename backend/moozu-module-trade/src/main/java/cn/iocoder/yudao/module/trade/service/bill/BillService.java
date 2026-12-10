@@ -9,6 +9,8 @@ import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
 import cn.iocoder.yudao.module.trade.service.rule.RoomPricingService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEvent;
+import cn.iocoder.yudao.module.trade.event.RoomSessionEventPublisher;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import cn.iocoder.yudao.module.trade.service.fee.RoomFeeCalculator;
@@ -69,6 +71,8 @@ public class BillService {
     private StoredValueService storedValueService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private RoomSessionEventPublisher eventPublisher;
     @Resource
     private TradeClock clock;
     @Resource
@@ -409,7 +413,10 @@ public class BillService {
 
     private void closeSessions(Long sessionId, LocalDateTime nowUtc) {
         List<Long> group = sessionGroup(sessionId);
+        List<Long> released = occupancyMapper.selectListBySessions(group).stream()
+                .filter(o -> o.getEndAtUtc() == null).map(RoomOccupancyDO::getRoomId).distinct().toList();
         occupancyMapper.closeAllActive(group, nowUtc);
+        eventPublisher.publish(RoomSessionEvent.Type.CLOSED, sessionId, List.of(), released, nowUtc);
         sessionMapper.closeWithMerged(sessionId, nowUtc);
     }
 
