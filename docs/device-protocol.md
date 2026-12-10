@@ -120,6 +120,14 @@ QoS 0 语义：长轮询通道放在内存队列（有界 200 条，满了丢最
 - `resync = true`（换会话、转房、换机）：丢弃本地队列，以 `state` 为基线，`appliedSeq = seq`，随后回报一次确认基线。
 - 否则 `commands` = seq 大于 `appliedSeq` 的全部指令（此前下发但未确认的带**同一 commandId** 重发）。
 
+队列条目（`state.nowPlaying` / `state.items[]` / 指令的 `entry`）：
+`{"entryId", "provider", "songId", "title", "artist", "requestedBy", "memberId", "mediaUrl", "durationSec"}`。
+`mediaUrl`（可空，http/https）与 `durationSec`（可空，秒）是 D1 新增，由曲库适配器提供（SPI 可选方法 `KaraokeProvider.mediaUrl`，
+默认 null；时长取 `SongInfo.durationSec`，≤0 视为没有）；模拟曲库给出时长、`mediaUrl` 为空。
+兼容：老播放盒忽略新字段（回报不带也照常接受，镜像里这两个字段随之为空）；新播放盒遇到老云端字段缺失按"没有"处理；
+回报时原样带回（不丢字段）。外壳取媒体：曲目 `mediaUrl` → 本机地址模板 `{provider}/{songId}` → 占位画面（按 `durationSec` 计时，
+没有则用设置里的占位时长）；媒体打不开同样退回占位计时。
+
 指令 `{"commandId", "seq", "type", "entry", "entryId"}`，type：`ADD / TOP / REMOVE / PLAY / PAUSE / NEXT / REPLAY / VOCAL_ORIGINAL / VOCAL_ACCOMPANIMENT / PITCH_UP / PITCH_DOWN`。播放盒按 seq 顺序执行，`seq <= appliedSeq` 忽略，同一 `commandId` 只执行一次，出现跳号停下等下次拉取补齐。状态机与云端 `QueueReducer` 逐条一致（`playerbox/…/queue/Queue.kt`）。
 
 ### 2.2 `report`：回报快照（即确认）
@@ -131,6 +139,33 @@ QoS 0 语义：长轮询通道放在内存队列（有界 200 条，满了丢最
 ### 2.4 播放盒断网与重连
 
 本地照常唱；指数退避（0.5 秒起，封顶 30 秒）+ 0–50% 随机抖动重连；重连后带 `sessionId + appliedSeq` 拉取补齐断网期间的指令，再回报最新快照（含断网期间的本地切歌）。
+
+### 2.5 拒绝分类（D1）
+
+| 错误码 | 含义 | 播放盒行为 |
+|---|---|---|
+| `1_108_003_000` | 认证失败（请求头格式、时间戳超窗、nonce 重放、云端未配置主密钥） | 可恢复：照常指数退避重试 |
+| `1_108_003_004` | 设备已停用（**验签通过后**才返回，不给没有密钥的人探测状态） | 终止：停止同步、停止播放，大屏提示"设备已停用，请联系管理员重新绑定"，不再重试 |
+| `1_108_003_005` | 身份无效：设备不存在（含冒充别的门店）或签名不正确（密钥已轮换 / 填错） | 终止：同上 |
+
+设备通道的 `1_131_000_001`（已吊销）在播放盒核心里也按终止处理。恢复：管理员在后台"点歌 → 播放盒"轮换密钥（停用的同时重新启用）生成新登记二维码，
+播放盒设置页扫码保存 → 服务重建同步引擎。核心 `SyncLoop.rejected` 暴露被拒原因，`CloudException.credentialRejected` 判断是否终止类。
+
+### 2.6 登记二维码（D1）
+
+`POST /admin-api/karaoke/device/register`、`/rotate-key` 返回 `secret` 与 `bindUri`（**只返回这一次**，含密钥）：
+
+```
+moozubox://bind?base=<云端地址>&tenant=<租户>&store=<门店>&device=<设备编号>&secret=<64 位密钥>&room=<包房号>
+```
+
+参数值 URL 编码（空格编码为 `%20`），空值省略；`base` 取配置 `moozu.karaoke.device-base-url`，为空用本次请求地址（管理后台页面可改后重算二维码）。
+外壳 `BoxConfig.parseBindCode` 解析（也接受 JSON 形式）。`GET /admin-api/karaoke/device/list` 列出本店播放盒（不含密钥）。
+
+### 2.7 外壳停止 / 重启同步（D1）
+
+设置保存后重启服务：旧引擎先关闭核心（之后旧同步线程迟到的拉取结果、遥控器操作都不再改状态、不再写状态文件）并断开进行中的长轮询，
+引擎换代线程（`EngineRunner`）等旧同步线程退出（最多 35 秒）后才读状态文件、建新引擎——不会有两个核心同时写状态文件。
 
 ---
 

@@ -21,4 +21,16 @@ public class QueueEntry {
     private Long requestedBy;
     /** 会员（可空） */
     private Long memberId;
+    /**
+     * 曲目媒体地址（可空，由曲库适配器 {@code KaraokeProvider#mediaUrl} 提供）：播放盒优先用它，
+     * 没有再用本机设置的地址模板，再没有就显示占位画面。老播放盒忽略此字段。
+     */
+    private String mediaUrl;
+    /** 曲目时长（秒，可空）：占位播放按它计时；老播放盒忽略此字段 */
+    private Integer durationSec;
+
+    public QueueEntry(String entryId, String provider, String songId, String title, String artist,
+                      Long requestedBy, Long memberId) {
+        this(entryId, provider, songId, title, artist, requestedBy, memberId, null, null);
+    }
 }

@@ -46,4 +46,8 @@
     <string name="status">电池白名单：%1$s；开机自动打开：%2$s</string>
     <string name="yes">已开启</string>
     <string name="no">未开启</string>
+    <string name="device_revoked">设备已停用，请联系管理员重新绑定</string>
+    <string name="device_revoked_hint">云端拒绝：%1$s\n管理员在后台“点歌 → 播放盒”重新生成登记二维码，在本机设置页（3 秒内连按 5 次“上”）扫码保存即可恢复</string>
+    <string name="stopped_sync">○ 已停止同步</string>
+    <string name="status_revoked">当前设备已被云端拒绝（%1$s），重新扫登记二维码后保存即可恢复</string>
 </resources>

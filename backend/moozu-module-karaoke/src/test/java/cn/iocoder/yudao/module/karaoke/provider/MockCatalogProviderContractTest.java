@@ -50,6 +50,13 @@ class MockCatalogProviderContractTest extends KaraokeProviderContractTest {
     }
 
     @Test
+    void mockGivesDurationButNoMediaUrl() {
+        SongInfo any = PROVIDER.search(CTX, new SearchQuery("", null, 1, 1)).list().getFirst();
+        assertTrue(any.durationSec() > 0, "模拟曲库给出时长");
+        assertNull(PROVIDER.mediaUrl(CTX, any), "模拟曲库没有真实媒体");
+    }
+
+    @Test
     void noMatchReturnsEmpty() {
         assertEquals(0, PROVIDER.search(CTX, new SearchQuery("zzzzzzzz", null, 1, 10)).total());
     }

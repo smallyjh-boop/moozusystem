@@ -32,5 +32,11 @@ public interface KaraokeErrorCodes {
     ErrorCode DEVICE_EXISTS = new ErrorCode(1_108_003_001, "播放盒编号已存在");
     ErrorCode DEVICE_NOT_EXISTS = new ErrorCode(1_108_003_002, "播放盒不存在");
     ErrorCode DEVICE_REPORT_INVALID = new ErrorCode(1_108_003_003, "播放盒回报不合法：{}");
+    /**
+     * 以下两个是"终止类"拒绝：播放盒收到后停止同步、大屏提示重新绑定，不再退避重试（重试也不会好）。
+     * DEVICE_AUTH_FAILED 留给可恢复的情况（时间戳偏差、重放、请求头格式、云端未配置主密钥），播放盒照常退避重试。
+     */
+    ErrorCode DEVICE_REVOKED = new ErrorCode(1_108_003_004, "播放盒已停用，请联系管理员重新绑定");
+    ErrorCode DEVICE_CREDENTIAL_INVALID = new ErrorCode(1_108_003_005, "播放盒身份无效（设备不存在或密钥已失效），请重新绑定");
 
 }

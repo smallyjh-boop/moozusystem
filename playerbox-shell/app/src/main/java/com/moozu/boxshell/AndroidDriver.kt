@@ -8,7 +8,7 @@ import android.view.SurfaceHolder
 import kotlin.math.pow
 
 /**
- * Android 播放器：有媒体地址时用系统自带 MediaPlayer（不引 media3/ExoPlayer，APK 不增体积），
+ * Android 播放器：有媒体地址（曲目自带 mediaUrl 或地址模板）时用系统自带 MediaPlayer（不引 media3/ExoPlayer，APK 不增体积），
  * 没有地址或打开失败时退回 [PlaceholderDriver]（只计时，界面显示"正在播放：歌名 – 歌手"）。主线程调用。
  *
  * 原唱 / 伴唱：媒体有 2 条以上音轨时第 1 条当原唱、第 2 条当伴唱（selectTrack）；只有一条音轨时只回报状态。
@@ -17,7 +17,7 @@ import kotlin.math.pow
 class AndroidDriver(
     private val config: () -> BoxConfig,
 ) : PlaybackDriver {
-    private var placeholder = PlaceholderDriver(config().placeholderSeconds * 1000L)
+    private var placeholder = newPlaceholder()
     private var mp: MediaPlayer? = null
     private var mpPrepared = false
     private var useMedia = false
@@ -41,8 +41,8 @@ class AndroidDriver(
     }
 
     override fun apply(action: PlayerAction) {
-        if (action is PlayerAction.Start && placeholder.durationMs != config().placeholderSeconds * 1000L) {
-            placeholder = PlaceholderDriver(config().placeholderSeconds * 1000L) // 设置里改了占位时长
+        if (action is PlayerAction.Start && placeholder.defaultDurationMs != config().placeholderSeconds * 1000L) {
+            placeholder = newPlaceholder() // 设置里改了占位时长
         }
         placeholder.apply(action)
         when (action) {
@@ -50,7 +50,8 @@ class AndroidDriver(
                 release()
                 currentId = action.entry.entryId; paused = action.paused; vocal = action.vocal; pitch = action.pitch
                 mpFinished = null
-                val url = config().mediaUrl(action.entry.provider, action.entry.songId)
+                // 曲目自带 mediaUrl 优先，其次地址模板；都没有走占位画面（按曲目 durationSec 计时）
+                val url = config().mediaFor(action.entry)
                 if (url != null) open(url, action.entry.entryId)
             }
             PlayerAction.Stop -> { release(); currentId = null }
@@ -61,6 +62,9 @@ class AndroidDriver(
             is PlayerAction.SetPitch -> { pitch = action.pitch; mediaDo { applyPitch(it) } }
         }
     }
+
+    private fun newPlaceholder() =
+        PlaceholderDriver(config().placeholderSeconds * 1000L, durationOf = { config().placeholderMsFor(it) })
 
     private fun open(url: String, entryId: String) {
         val p = MediaPlayer()

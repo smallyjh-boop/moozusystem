@@ -41,12 +41,21 @@ class PlayerBoxCore(private val storage: Storage, private val nowMs: () -> Long 
     private val pendingScores = ArrayDeque<Score>()
     private val lock = Any()
 
+    /** 已关闭：之后的拉取结果、本地操作都不再改状态、不再写存储（停止 / 重启服务时旧线程可能还没退出，防止旧状态写回） */
+    @Volatile
+    var closed: Boolean = false
+        private set
+
     init {
         storage.load()?.let { restore(it) }
     }
 
+    /** 关闭核心：之后所有修改都被忽略（同一存储交给新的核心实例前调用） */
+    fun close() = synchronized(lock) { closed = true }
+
     /** 处理一次拉取结果；返回本次实际执行的指令数 */
     fun onPull(resp: PullResponse): Int = synchronized(lock) {
+        if (closed) return 0
         roomId = resp.roomId
         if (resp.sessionId == null) {
             // 包房空闲：清空本地队列
@@ -85,6 +94,7 @@ class PlayerBoxCore(private val storage: Storage, private val nowMs: () -> Long 
 
     /** 本地操作（遥控器 / 屏幕）：与云端指令同一套状态机；指令 ID 用本地前缀，不进已执行集合 */
     fun local(type: String): QueueState = synchronized(lock) {
+        if (closed) return state
         state = QueueReducer.apply(state, QueueCommand("local-" + nowMs(), 0, type))
         dirty = true
         persist()
@@ -95,6 +105,7 @@ class PlayerBoxCore(private val storage: Storage, private val nowMs: () -> Long 
     fun songFinished(): QueueState = local("NEXT")
 
     fun addScore(entryId: String, score: Double) = synchronized(lock) {
+        if (closed) return@synchronized
         val sid = sessionId ?: return@synchronized
         pendingScores.addLast(Score(sid, entryId, score))
         while (pendingScores.size > 200) pendingScores.removeFirst()
@@ -112,6 +123,7 @@ class PlayerBoxCore(private val storage: Storage, private val nowMs: () -> Long 
 
     /** 生成回报（不清 dirty；回报成功后调用 [reported]） */
     fun snapshot(): ReportRequest? = synchronized(lock) {
+        if (closed) return@synchronized null
         val sid = sessionId ?: return@synchronized null
         lastReportNo = maxOf(lastReportNo + 1, nowMs())
         persist()
@@ -133,6 +145,7 @@ class PlayerBoxCore(private val storage: Storage, private val nowMs: () -> Long 
     }
 
     private fun persist() {
+        if (closed) return
         storage.save(JSONObject().apply {
             put("sessionId", sessionId ?: JSONObject.NULL)
             put("roomId", roomId ?: JSONObject.NULL)

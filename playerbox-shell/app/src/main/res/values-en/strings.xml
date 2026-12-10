@@ -46,4 +46,8 @@
     <string name="status">Battery whitelist: %1$s; auto-open at boot: %2$s</string>
     <string name="yes">on</string>
     <string name="no">off</string>
+    <string name="device_revoked">Device disabled. Please contact the administrator to re-bind.</string>
+    <string name="device_revoked_hint">Rejected by cloud: %1$s\nRegenerate the bind QR code in the admin console (Karaoke → Player boxes), then scan and save it in Settings (press Up 5 times within 3 s).</string>
+    <string name="stopped_sync">○ Sync stopped</string>
+    <string name="status_revoked">This device was rejected by the cloud (%1$s). Scan a new bind QR code and save to recover.</string>
 </resources>

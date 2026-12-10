@@ -49,4 +49,12 @@ public interface KaraokeProvider {
     /** C 模式：跳转原厂点歌的链接 / 二维码内容 */
     RedirectInfo redirect(ProviderContext ctx);
 
+    /**
+     * 可选：曲目媒体地址（播放盒直接播放的 http(s) 地址，可带短期签名）。默认 null = 没有，
+     * 播放盒退回本机地址模板 / 占位画面。不得抛异常（取不到就返回 null），点歌不因媒体地址失败而失败。
+     */
+    default String mediaUrl(ProviderContext ctx, SongInfo song) {
+        return null;
+    }
+
 }

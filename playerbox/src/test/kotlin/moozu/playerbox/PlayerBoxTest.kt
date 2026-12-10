@@ -54,6 +54,19 @@ class QueueReducerTest {
         assertFalse(s.paused, "没有在唱时暂停无效")
         assertEquals(s, QueueState.fromJson(s.toJson()), "JSON 往返")
     }
+
+    @Test
+    fun mediaFieldsOptionalAndRoundTrip() {
+        val withMedia = QueueEntry("a", "MOCK", "S1", "歌", mediaUrl = "https://cdn/s1.mp4", durationSec = 215)
+        assertEquals(withMedia, QueueEntry.fromJson(withMedia.toJson()), "新字段往返（回报给云端不丢）")
+        val old = QueueEntry.fromJson(org.json.JSONObject("""{"entryId":"b","songId":"S2"}"""))!!
+        assertNull(old.mediaUrl)
+        assertNull(old.durationSec)
+        val odd = QueueEntry.fromJson(org.json.JSONObject("""{"entryId":"c","mediaUrl":"","durationSec":0,"x":1}"""))!!
+        assertNull(odd.mediaUrl, "空地址视为没有")
+        assertNull(odd.durationSec, "非正时长视为没有")
+        assertFalse(old.toJson().has("mediaUrl"), "没有就不输出（老云端兼容）")
+    }
 }
 
 class PlayerBoxCoreTest {
@@ -182,6 +195,55 @@ class SyncLoopTest {
         SyncLoop(b, cloud, pollWaitMs = 0).once()
         assertEquals(a.state, b.state)
         assertEquals(2, b.appliedSeq)
+    }
+}
+
+class SyncRejectAndCloseTest {
+
+    @Test
+    fun credentialRejectionStopsLoopWithoutRetry() {
+        val cloud = FakeKaraokeCloud()
+        cloud.openSession(1)
+        val core = PlayerBoxCore(MemoryStorage())
+        val sleeps = mutableListOf<Long>()
+        val loop = SyncLoop(core, cloud, pollWaitMs = 0, sleep = { sleeps += it })
+        assertTrue(loop.once())
+        cloud.rejectCode = moozu.playerbox.net.CloudException.DEVICE_REVOKED
+        loop.run() // 被拒后立即退出，不进入退避
+        assertTrue(loop.stopped)
+        assertEquals(moozu.playerbox.net.CloudException.DEVICE_REVOKED, loop.rejected?.code)
+        assertTrue(sleeps.isEmpty(), "不退避重试：$sleeps")
+    }
+
+    @Test
+    fun transientAuthErrorKeepsRetrying() {
+        val cloud = FakeKaraokeCloud()
+        cloud.openSession(1)
+        cloud.rejectCode = 1_108_003_000 // 时间戳偏差 / 重放：可恢复
+        val loop = SyncLoop(PlayerBoxCore(MemoryStorage()), cloud, pollWaitMs = 0, random = Random(1))
+        assertFalse(loop.once())
+        assertNull(loop.rejected)
+        assertFalse(loop.stopped)
+        assertTrue(loop.backoffMs() > 0)
+        cloud.rejectCode = moozu.playerbox.net.CloudException.DEVICE_CREDENTIAL_INVALID
+        assertFalse(loop.once())
+        assertTrue(loop.stopped, "密钥失效也停止")
+    }
+
+    @Test
+    fun closedCoreNeverWritesBack() {
+        val storage = MemoryStorage()
+        val core = PlayerBoxCore(storage)
+        core.onPull(PullResponse(1, 9, 0, true, QueueState(), emptyList()))
+        core.onPull(PullResponse(1, 9, 1, false, null, listOf(QueueCommand("a", 1, "ADD", QueueEntry("a")))))
+        val savedBefore = storage.saved.toString()
+        core.close()
+        // 旧同步线程迟到的拉取结果、遥控器操作、打分都不再落盘
+        assertEquals(0, core.onPull(PullResponse(1, 9, 2, false, null, listOf(QueueCommand("b", 2, "ADD", QueueEntry("b"))))))
+        core.local("NEXT")
+        core.addScore("a", 90.0)
+        assertNull(core.snapshot())
+        assertEquals(savedBefore, storage.saved.toString())
     }
 }
 

@@ -45,7 +45,20 @@ data class ReportRequest(val sessionId: Long, val appliedSeq: Long, val reportNo
 data class ReportResponse(val accepted: Boolean, val ackedSeq: Long, val seq: Long, val version: Long)
 
 /** 云端业务错误（code != 0） */
-class CloudException(val code: Int, message: String) : Exception(message)
+class CloudException(val code: Int, message: String) : Exception(message) {
+    /** 云端明确拒绝本设备身份（已停用 / 吊销，或密钥失效）：重试不会好，应停止同步、提示重新绑定 */
+    val credentialRejected: Boolean get() = code in CREDENTIAL_REJECTED_CODES
+
+    companion object {
+        /** 点歌层播放盒已停用 */
+        const val DEVICE_REVOKED = 1_108_003_004
+        /** 点歌层播放盒身份无效（设备不存在 / 签名不正确，如密钥已轮换） */
+        const val DEVICE_CREDENTIAL_INVALID = 1_108_003_005
+        /** 设备通道（moozu-module-device）设备已吊销 */
+        const val CHANNEL_DEVICE_REVOKED = 1_131_000_001
+        val CREDENTIAL_REJECTED_CODES = setOf(DEVICE_REVOKED, DEVICE_CREDENTIAL_INVALID, CHANNEL_DEVICE_REVOKED)
+    }
+}
 
 /** 播放盒与云端点歌层的设备接口 */
 interface KaraokeDeviceApi {
@@ -53,6 +66,9 @@ interface KaraokeDeviceApi {
     fun pull(sessionId: Long?, appliedSeq: Long, waitMs: Long): PullResponse
     fun report(req: ReportRequest): ReportResponse
     fun score(sessionId: Long, entryId: String, score: Double)
+
+    /** 中止进行中的请求（长轮询）并不再发起新请求；用于停止同步时让同步线程尽快退出。默认什么都不做 */
+    fun close() {}
 }
 
 /** 设备签名（与后端 DeviceCrypto / 点歌层 DeviceAuthenticator、Go 网关同一算法） */
@@ -94,6 +110,17 @@ class HttpKaraokeDeviceApi(
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) : KaraokeDeviceApi {
 
+    private val active = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<HttpURLConnection, Boolean>())
+
+    @Volatile
+    private var closed = false
+
+    /** 断开进行中的连接（阻塞在长轮询里的线程马上抛 IOException），之后的请求直接失败 */
+    override fun close() {
+        closed = true
+        active.toList().forEach { runCatching { it.disconnect() } }
+    }
+
     override fun pull(sessionId: Long?, appliedSeq: Long, waitMs: Long): PullResponse {
         val body = JSONObject().put("sessionId", sessionId ?: JSONObject.NULL).put("appliedSeq", appliedSeq)
             .put("waitMs", waitMs)
@@ -114,8 +141,11 @@ class HttpKaraokeDeviceApi(
         val uri = "$basePath/$path"
         val ts = nowMs()
         val nonce = DeviceSigner.nonce()
+        if (closed) throw IOException("已停止")
         val conn = URI(baseUrl.trimEnd('/') + uri).toURL().openConnection() as HttpURLConnection
+        active += conn
         try {
+            if (closed) throw IOException("已停止")
             conn.requestMethod = "POST"
             conn.connectTimeout = 5_000
             conn.readTimeout = readTimeoutMs
@@ -136,6 +166,7 @@ class HttpKaraokeDeviceApi(
             if (code != 0) throw CloudException(code, r.optString("msg"))
             return r.optJSONObject("data") ?: JSONObject()
         } finally {
+            active -= conn
             conn.disconnect()
         }
     }

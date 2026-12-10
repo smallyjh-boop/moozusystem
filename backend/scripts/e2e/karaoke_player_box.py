@@ -8,6 +8,12 @@
   - 拉取时云端发现播放盒持有的会话不是包房当前会话（开台、转房、换机），返回完整快照（resync）
   - 签名：hex(HMAC-SHA256(设备密钥, 设备编号\\n门店\\nts\\nnonce\\nMETHOD\\nURI\\nhex(SHA256(请求体))))
 
+曲目可带 mediaUrl（可空）/ durationSec（可空）：老云端没有这两个字段、新云端多了字段，本模拟器都原样保留（条目是字典，
+回报时原样带回），见 media_of()。
+
+云端明确拒绝设备身份（1_108_003_004 已停用、1_108_003_005 密钥失效 / 设备不存在）时停止同步，不再重试；
+1_108_003_000（时间戳、重放等）可恢复，退避重试。
+
 本期走 HTTP 长轮询；正式接 NATS/MQTT 时只换传输（TODO，见 HANDOVER）。
 队列状态机 reduce() 与 Java 的 QueueReducer 必须一致。
 
@@ -24,6 +30,21 @@ import time
 import urllib.request
 
 PITCH_LIMIT = 5
+DEVICE_REVOKED = 1_108_003_004
+DEVICE_CREDENTIAL_INVALID = 1_108_003_005
+CREDENTIAL_REJECTED = {DEVICE_REVOKED, DEVICE_CREDENTIAL_INVALID}
+
+
+def media_of(entry, template=None, placeholder_sec=240):
+    """外壳的取媒体规则：曲目自带 mediaUrl 优先 → 地址模板 → 占位画面（按 durationSec 计时，没有用默认时长）。
+    返回 (地址或 None, 占位 / 计时秒数)"""
+    url = (entry or {}).get("mediaUrl")
+    if not (isinstance(url, str) and url.startswith(("http://", "https://"))):
+        url = None
+        if template and (entry or {}).get("songId"):
+            url = template.replace("{provider}", entry.get("provider") or "").replace("{songId}", entry["songId"])
+    dur = (entry or {}).get("durationSec")
+    return url, (int(dur) if isinstance(dur, int) and dur > 0 else placeholder_sec)
 
 
 def empty_state():
@@ -102,6 +123,11 @@ class DeviceError(Exception):
         self.code = code
         self.msg = msg
 
+    @property
+    def credential_rejected(self):
+        """云端明确拒绝设备身份：停止同步、提示重新绑定（重试不会好）"""
+        return self.code in CREDENTIAL_REJECTED
+
 
 class PlayerBox:
     API = "/admin-api/karaoke/device-api"
@@ -118,6 +144,7 @@ class PlayerBox:
         self.executed_ids = set()
         self.executed_count = 0
         self.report_no = int(time.time() * 1000)
+        self.rejected = None
 
     # ---------- 传输 ----------
     def headers(self, method, uri, body, ts=None, nonce=None, secret=None):
@@ -194,6 +221,29 @@ class PlayerBox:
     def score(self, entry_id, score):
         return self.post("/score", {"sessionId": self.session_id, "entryId": entry_id, "score": score})
 
+    def run(self, wait_ms=0, max_rounds=None, sleep=time.sleep, on_round=None):
+        """持续同步；被云端拒绝设备身份时停止并返回该错误（不再重试），其他异常退避重试。
+        返回 (被拒错误或 None, 尝试次数)"""
+        rounds = 0
+        failures = 0
+        while max_rounds is None or rounds < max_rounds:
+            rounds += 1
+            try:
+                self.sync(wait_ms)
+                failures = 0
+                if on_round:
+                    on_round(self)
+            except DeviceError as e:
+                if e.credential_rejected:
+                    self.rejected = e
+                    return e, rounds
+                failures += 1
+                sleep(min(30.0, 0.5 * 2 ** min(failures - 1, 10)))
+            except OSError:
+                failures += 1
+                sleep(min(30.0, 0.5 * 2 ** min(failures - 1, 10)))
+        return None, rounds
+
     def entries(self):
         now = [self.state["nowPlaying"]] if self.state["nowPlaying"] else []
         return now + list(self.state["items"])
@@ -209,16 +259,17 @@ def main():
     ap.add_argument("--wait-ms", type=int, default=15000)
     args = ap.parse_args()
     box = PlayerBox(args.base, args.tenant, args.store, args.device, args.secret)
-    while True:
-        try:
-            box.sync(args.wait_ms)
-            now = box.state["nowPlaying"]
-            print(f"会话 {box.session_id} seq {box.applied_seq} 正在播放 {now['title'] if now else '-'} "
-                  f"待播 {len(box.state['items'])} 首", flush=True)
-        except Exception as e:  # 演示用：断网等异常退避重试
-            print("同步失败，3 秒后重试：", e, flush=True)
-            time.sleep(3)
 
+    def show(b):
+        now = b.state["nowPlaying"]
+        if now:
+            url, sec = media_of(now)
+            media = url or f"占位 {sec} 秒"
+        print(f"会话 {b.session_id} seq {b.applied_seq} 正在播放 {now['title'] if now else '-'}"
+              f"{'（' + media + '）' if now else ''} 待播 {len(b.state['items'])} 首", flush=True)
+
+    rejected, _ = box.run(args.wait_ms, on_round=show)
+    print(f"设备已停用，请联系管理员重新绑定（{rejected.msg}），停止同步", flush=True)
 
 if __name__ == "__main__":
     main()

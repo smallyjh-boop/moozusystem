@@ -105,4 +105,18 @@ class QueueReducerTest {
         assertEquals(ids(full), ids(run(roundTrip, c3, c4)));
     }
 
+    @Test
+    void mediaFieldsRoundTripAndOldJsonStillParses() {
+        QueueEntry e = new QueueEntry("e1", "MOCK", "S1", "歌", "歌手", 1L, null, "https://cdn.example.com/s1.mp4", 215);
+        QueueEntry back = JsonUtils.parseObject(JsonUtils.toJsonString(e), QueueEntry.class);
+        assertEquals(e, back);
+        QueueEntry old = JsonUtils.parseObject("{\"entryId\":\"e2\",\"provider\":\"MOCK\",\"songId\":\"S2\"}", QueueEntry.class);
+        assertNull(old.getMediaUrl());
+        assertNull(old.getDurationSec());
+        // 新播放盒回报带额外未知字段也能解析（云端向前兼容）
+        QueueState st = JsonUtils.parseObject("{\"nowPlaying\":{\"entryId\":\"e3\",\"durationSec\":200,\"future\":1},"
+                + "\"items\":[],\"paused\":false,\"vocal\":\"ACCOMPANIMENT\",\"pitch\":0}", QueueState.class);
+        assertEquals(200, st.getNowPlaying().getDurationSec());
+    }
+
 }

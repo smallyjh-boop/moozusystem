@@ -127,7 +127,8 @@ public class KaraokeQueueService {
         Long member = memberResolver.resolve(t.session(), memberId);
         Long operator = SecurityFrameworkUtils.getLoginUserId();
         QueueEntry entry = new QueueEntry(String.valueOf(IdWorker.getId()), provider.code(), song.songId(),
-                song.title(), song.artist(), operator, member);
+                song.title(), song.artist(), operator, member, mediaUrlOf(provider, t.ctx(), song),
+                song.durationSec() > 0 ? song.durationSec() : null);
         return submit(t, idempotencyKey, QueueReducer.ADD, delivery, state -> {
             int size = state.getItems().size() + (state.getNowPlaying() == null ? 0 : 1);
             if (size >= properties.getMaxQueueSize()) {
@@ -226,6 +227,19 @@ public class KaraokeQueueService {
                 return replay;
             }
             throw e;
+        }
+    }
+
+    /** 适配器的可选媒体地址；适配器出错不影响点歌（播放盒会退回地址模板 / 占位画面） */
+    private static String mediaUrlOf(KaraokeProvider provider, ProviderContext ctx, SongInfo song) {
+        try {
+            String url = provider.mediaUrl(ctx, song);
+            if (url == null || url.length() > 1024 || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                return null;
+            }
+            return url;
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

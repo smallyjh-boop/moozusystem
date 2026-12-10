@@ -59,9 +59,9 @@ class PlayerActivity : Activity() {
 
         surface = SurfaceView(this)
         surface.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(h: SurfaceHolder) { Box.driver?.setDisplay(h) }
+            override fun surfaceCreated(h: SurfaceHolder) { Box.surface = h; Box.driver?.setDisplay(h) }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
-            override fun surfaceDestroyed(h: SurfaceHolder) { Box.driver?.setDisplay(null) }
+            override fun surfaceDestroyed(h: SurfaceHolder) { Box.surface = null; Box.driver?.setDisplay(null) }
         })
         fun text(size: Float, color: Int = Color.WHITE) = TextView(this).apply {
             textSize = size; setTextColor(color); gravity = Gravity.CENTER
@@ -116,6 +116,15 @@ class PlayerActivity : Activity() {
             return
         }
         val v = e.view()
+        if (v.rejected != null) {
+            // 云端明确拒绝（已停用 / 密钥失效）：不再重试，提示重新绑定
+            room.text = getString(R.string.room, cfg?.roomLabel?.ifBlank { null } ?: (v.roomId?.toString() ?: "—"))
+            status.text = getString(R.string.stopped_sync)
+            title.text = getString(R.string.device_revoked)
+            sub.text = getString(R.string.device_revoked_hint, v.rejected)
+            next.text = ""
+            return
+        }
         room.text = getString(R.string.room, cfg?.roomLabel?.ifBlank { null } ?: (v.roomId?.toString() ?: "—"))
         status.text = getString(if (v.online) R.string.online else R.string.offline) +
             (if (!v.online && v.lastLog.isNotBlank()) "\n" + v.lastLog else "")
