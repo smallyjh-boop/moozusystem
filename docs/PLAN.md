@@ -12,7 +12,8 @@
 - [x] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜结论见 `docs/eval-postgresql.md`；**用户已定 PG**，已切换并对 moozu 业务表开启 RLS（V2.4.2），五套端到端在 PG 上全部通过
   - 剩余：芋道系统表逐个盘点 @TenantIgnore 后再扩大 RLS 范围；门店级（app.store_id）RLS；云上（阿里云 RDS PG / Aurora PG）验证角色、策略与 set_config 往返开销；上 PgBouncer 前把非事务路径改为只在事务内注入
 - [x] T2：租户、门店隔离测试框架 + Mapper SQL 静态扫描，接入 CI｜验收：故意漏租户条件的用例被拦下
-  - 遗留：上游风险点（TenantContextHolder 随线程继承、实体 tenantId 覆盖上下文、SmsCodeDO、文件不分租户）待决定是否打补丁
+  - 上游风险已修（2026-12-10）：租户/登录上下文不随新线程继承、写入守卫禁止跨租户写、文件按路径前缀归属租户且非公开文件需登录、登录前不能枚举租户
+  - 剩余：infra_file / infra_file_content 加 tenant_id 列并去掉 @TenantIgnore（要连同匿名读公开文件一起改，做前端上传时完成）；SmsCodeDO 跨租户共用；@TenantIgnore 接口不带租户头时整请求忽略租户
 - [x] T3：交易核心：开台会话、转房并房、追加明细账单、储值条件扣减、幂等重放、每日对账｜验收：并发测试通过（`backend/scripts/e2e/trade_concurrency_e2e.py` 30 项）
   - 剩余：房费改用规则引擎（当前是按房型每小时单价的占位实现）；储值消费拆分规则（当前按余额比例）待产品确认；微信/支付宝支付与回调；技师钟"同一时段一个钟"约束（钟房模块）；对账改为定时任务
 - [x] T4：规则引擎原型（CEL + 决策表，Java/Go 一致）｜`rules-poc/`｜验收：45 条共享用例两边一致

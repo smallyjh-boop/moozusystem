@@ -6,10 +6,15 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.http.HttpUtils;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.framework.security.core.LoginUser;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.infra.controller.admin.file.vo.file.*;
 import cn.iocoder.yudao.module.infra.dal.dataobject.file.FileDO;
+import cn.iocoder.yudao.module.infra.framework.file.core.utils.FilePathUtils;
 import cn.iocoder.yudao.module.infra.service.file.FileService;
+import cn.iocoder.yudao.module.infra.service.file.FileTenantPathUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
@@ -52,7 +57,7 @@ public class FileController {
         // 边读边写到文件存储器，不把整个文件读入内存
         try (InputStream content = file.getInputStream()) {
             return success(fileService.createFile(content, file.getSize(), file.getOriginalFilename(),
-                    uploadReqVO.getDirectory(), file.getContentType()));
+                    uploadReqVO.getDirectory(), file.getContentType(), Boolean.TRUE.equals(uploadReqVO.getPublicAccess())));
         }
     }
 
@@ -60,12 +65,14 @@ public class FileController {
     @Operation(summary = "获取文件预签名地址（上传）", description = "模式二：前端上传文件：用于前端直接上传七牛、阿里云 OSS 等文件存储器")
     @Parameters({
             @Parameter(name = "name", description = "文件名称", required = true),
-            @Parameter(name = "directory", description = "文件目录")
+            @Parameter(name = "directory", description = "文件目录"),
+            @Parameter(name = "publicAccess", description = "是否公开（允许匿名读取），默认否")
     })
     public CommonResult<FilePresignedUrlRespVO> getFilePresignedUrl(
             @RequestParam("name") String name,
-            @RequestParam(value = "directory", required = false) String directory) {
-        return success(fileService.presignPutUrl(name, directory));
+            @RequestParam(value = "directory", required = false) String directory,
+            @RequestParam(value = "publicAccess", required = false) Boolean publicAccess) {
+        return success(fileService.presignPutUrl(name, directory, Boolean.TRUE.equals(publicAccess)));
     }
 
     @PostMapping("/create")
@@ -100,6 +107,14 @@ public class FileController {
         return success(true);
     }
 
+    /**
+     * 下载文件
+     *
+     * moozu 补丁：原来 @PermitAll 且不分租户，任何人知道 configId + 路径就能读。现在：
+     * 公开文件（上传时显式选择，路径以 public/tenant-x/ 开头）允许匿名读取；其余文件必须登录，
+     * 且只能读登录用户所属租户的文件（路径以 tenant-<租户>/ 开头），否则按不存在处理。
+     * 仍保留 @PermitAll / @TenantIgnore：为了让公开文件可以匿名访问，登录与租户校验在方法内完成。
+     */
     @GetMapping("/{configId}/get/**")
     @PermitAll
     @TenantIgnore
@@ -117,6 +132,20 @@ public class FileController {
         // https://gitee.com/zhijiantianya/ruoyi-vue-pro/pulls/807/
         // https://gitee.com/zhijiantianya/ruoyi-vue-pro/pulls/1432/
         path = HttpUtils.decodeUrlPath(path);
+        // moozu 补丁：先校验路径（禁止目录穿越），再按登录用户的租户校验访问权限
+        FilePathUtils.validatePath(path);
+        LoginUser loginUser = SecurityFrameworkUtils.getLoginUser();
+        if (!FileTenantPathUtils.isPublic(path) && loginUser == null) {
+            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+            return;
+        }
+        if (!FileTenantPathUtils.canRead(path, loginUser, TenantUtils.isTenantEnable())) {
+            log.warn("[getFileContent][用户({}) 租户({}) 无权读取 configId({}) path({})]",
+                    loginUser != null ? loginUser.getId() : null, loginUser != null ? loginUser.getTenantId() : null,
+                    configId, path);
+            response.setStatus(HttpStatus.NOT_FOUND.value());
+            return;
+        }
 
         // 打开文件流，边读边写；输出完成、失败或客户端中断时都会关闭文件流
         try (InputStream content = fileService.getFileStream(configId, path)) {

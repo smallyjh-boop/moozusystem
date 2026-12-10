@@ -47,7 +47,17 @@ public interface FileService {
      * @param type      文件的 MIME 类型，允许空；以实际文件内容探测的类型为准
      * @return 文件路径
      */
-    String createFile(InputStream content, long size, String name, String directory, String type);
+    default String createFile(InputStream content, long size, String name, String directory, String type) {
+        return createFile(content, size, name, directory, type, false);
+    }
+
+    /**
+     * 保存文件流（moozu 补丁：可显式选择公开）
+     *
+     * @param publicAccess 是否公开（允许匿名读取，例如头像、品牌 logo）；默认 false，只有本租户登录用户可读
+     * @return 文件路径
+     */
+    String createFile(InputStream content, long size, String name, String directory, String type, boolean publicAccess);
 
     /**
      * 生成文件预签名地址信息，用于上传
@@ -56,8 +66,16 @@ public interface FileService {
      * @param directory 目录
      * @return 预签名地址信息
      */
+    default FilePresignedUrlRespVO presignPutUrl(@NotEmpty(message = "文件名不能为空") String name,
+                                                 String directory) {
+        return presignPutUrl(name, directory, false);
+    }
+
+    /**
+     * 生成文件预签名地址信息，用于上传（moozu 补丁：可显式选择公开）
+     */
     FilePresignedUrlRespVO presignPutUrl(@NotEmpty(message = "文件名不能为空") String name,
-                                         String directory);
+                                         String directory, boolean publicAccess);
     /**
      * 生成文件预签名地址信息，用于读取
      *

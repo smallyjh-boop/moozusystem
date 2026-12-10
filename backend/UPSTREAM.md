@@ -25,6 +25,13 @@
 | 2026-12-10 | `yudao-server/pom.xml` | 去掉 flyway-mysql，加 org.postgresql:postgresql | 数据库切到 PostgreSQL |
 | 2026-12-10 | `application.yaml`、`application-local.yaml` | Flyway 用表所有者账号；数据源改 PG（moozu_app），新增 platform 数据源；Druid 校验 SQL 改 `SELECT 1`；`moozu.rls.enable` | 同上 + 行级安全 |
 | 2026-12-10 | `db/migration/mysql/` | 删除；新增 `postgresql/V1.0.2__fix_tenant_seq.sql`（芋道 PG 种子的租户序列起点与残留数据冲突） | 同上 |
+| 2026-12-10 | `biz-tenant` `TenantContextHolder` | TENANT_ID / IGNORE 改为不随新线程继承（覆写 childValue 返回 null） | 线程池懒创建的工作线程会永久带着 A 租户或 ignore=true；跨线程只经 TtlRunnable / TtlExecutors（@Async 已由 YudaoAsyncAutoConfiguration 包装） |
+| 2026-12-10 | `security` `TransmittableThreadLocalSecurityContextHolderStrategy` | 登录上下文同样不随新线程继承 | 同上，避免工作线程带着别的登录用户（及其租户） |
+| 2026-12-10 | `biz-tenant` 新增 `TenantWriteGuardInnerInterceptor`，`YudaoTenantAutoConfiguration` 注册 | 有租户上下文且未 ignore 时，INSERT / UPDATE（含批量、update(wrapper) 的 SET、手写 SQL、ON DUPLICATE / ON CONFLICT）显式写入的 tenant_id 必须等于上下文，否则抛 IllegalStateException；NULL 与无法判定的表达式也拒绝 | 实体上显式 tenantId 会越过上下文把数据写到 / 挪到别的租户 |
+| 2026-12-10 | `system` `OAuth2TokenServiceImpl#createOAuth2AccessToken` | 访问令牌在刷新令牌所属租户上下文中写入（TenantUtils.execute） | 适配写入守卫：令牌租户可能与请求头租户不同（上游行为保留） |
+| 2026-12-10 | `infra` `FileServiceImpl`、新增 `FileTenantPathUtils`、`FileMapper#selectPage(reqVO, tenantId)`、`FileService` 加 publicAccess 重载、上传 VO / 预签名接口加 `publicAccess` | 上传路径加 `tenant-<租户>/`（公开为 `public/tenant-<租户>/`）；无租户上下文时目录不能占用保留首段；文件记录查 / 删按当前租户过滤；前端直传登记的路径必须属于当前租户 | infra_file 不分租户（表无 tenant_id，待主线补列） |
+| 2026-12-10 | `infra` `FileController#getFileContent` | 公开文件匿名可读；其余必须登录且路径属于登录用户的租户（未登录 401，其它 404）；先校验路径防目录穿越 | 原来 @PermitAll 且不分租户 |
+| 2026-12-10 | `system` `TenantController`、`yudao-module-system/pom.xml` | simple-list 去掉 @PermitAll / @TenantIgnore，改 `system:tenant:query`；get-id-by-name 加按 IP 限流（10 次/分钟），pom 加 protection 依赖 | 登录前可枚举租户 |
 
 ## 合入上游记录
 （暂无）

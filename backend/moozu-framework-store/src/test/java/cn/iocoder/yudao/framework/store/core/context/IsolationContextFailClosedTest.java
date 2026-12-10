@@ -11,7 +11,10 @@ import cn.iocoder.yudao.framework.tenant.core.job.TenantJobAspect;
 import cn.iocoder.yudao.framework.tenant.core.mq.redis.TenantRedisMessageInterceptor;
 import cn.iocoder.yudao.framework.tenant.core.service.TenantFrameworkService;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.framework.security.core.context.TransmittableThreadLocalSecurityContextHolderStrategy;
 import com.alibaba.ttl.threadpool.TtlExecutors;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import net.sf.jsqlparser.expression.LongValue;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.AfterEach;
@@ -141,22 +144,66 @@ class IsolationContextFailClosedTest {
     }
 
     /**
-     * 芋道原有风险（未修改上游，仅记录）：TenantContextHolder 用的是默认的 TransmittableThreadLocal，
+     * 已修复（芋道原有风险，见 backend/UPSTREAM.md）：TenantContextHolder 原来用默认的 TransmittableThreadLocal，
      * 会被"创建线程"继承。普通线程池（没有 TtlExecutors 包装，例如 CacheUtils.buildAsyncReloadingCache 里的
-     * Executors.newCachedThreadPool()）的工作线程如果在 A 租户请求里被创建，之后执行的所有任务都带着 A 租户，
-     * 缺上下文时不会报错而是静默使用 A。这个测试在上游修复后会失败，届时改成断言抛错。
+     * Executors.newCachedThreadPool()）的工作线程如果在 A 租户请求里被创建，之后执行的所有任务都带着 A 租户（或 ignore=true），
+     * 缺上下文时不报错而是静默使用 A。现在关掉了继承：工作线程里缺上下文必须报错。
      */
     @Test
-    void upstreamRisk_tenantContextIsInheritedByThreadsCreatedInsideATenant() throws Exception {
+    void fixed_tenantContextIsNotInheritedByThreadsCreatedInsideATenant() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(1);
         try {
             TenantContextHolder.setTenantId(1L);
-            pool.submit(() -> { }).get(10, TimeUnit.SECONDS); // 在 A 租户上下文里创建工作线程
+            TenantContextHolder.setIgnore(true);
+            // 在 A 租户（且 ignore）上下文里创建工作线程：新线程里看不到
+            Object[] seen = pool.submit(() -> new Object[]{TenantContextHolder.getTenantId(), TenantContextHolder.isIgnore()})
+                    .get(10, TimeUnit.SECONDS);
+            assertNull(seen[0], "新线程不应继承租户");
+            assertEquals(false, seen[1], "新线程不应继承 ignore");
             TenantContextHolder.clear();
-            Long leaked = pool.submit(TenantContextHolder::getTenantId).get(10, TimeUnit.SECONDS);
-            assertEquals(1L, leaked, "上游行为变化：租户上下文不再被新线程继承，请把本测试改成断言抛错");
+            // 之后的任务：租户拦截器取值必须报错
+            assertNull(runIn(pool, () -> assertThrows(NullPointerException.class, tenantInterceptor::getTenantId)));
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void fixed_securityContextIsNotInheritedByNewThreads() throws Exception {
+        // 登录用户（及其租户）同样不能被线程池懒创建的工作线程继承；@Async 仍经 TtlRunnable 显式传递
+        TransmittableThreadLocalSecurityContextHolderStrategy strategy = new TransmittableThreadLocalSecurityContextHolderStrategy();
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        ExecutorService ttlPool = TtlExecutors.getTtlExecutorService(Executors.newFixedThreadPool(1));
+        try {
+            Authentication auth = new TestingAuthenticationToken("user-of-tenant-1", null);
+            strategy.getContext().setAuthentication(auth);
+            assertNull(pool.submit(() -> strategy.getContext().getAuthentication()).get(10, TimeUnit.SECONDS),
+                    "新线程不应继承登录用户");
+            assertSame(auth, ttlPool.submit(() -> strategy.getContext().getAuthentication()).get(10, TimeUnit.SECONDS),
+                    "TtlExecutors 仍显式传递登录用户");
+        } finally {
+            strategy.clearContext();
+            pool.shutdownNow();
+            ttlPool.shutdownNow();
+        }
+    }
+
+    @Test
+    void asyncExecutorDecoratedWithTtlRunnableTransmitsTenantAndDoesNotLeakIt() throws Exception {
+        // 与 YudaoAsyncAutoConfiguration 对 @Async 线程池的处理一致：setTaskDecorator(TtlRunnable::get)
+        org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor executor =
+                new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.setTaskDecorator(com.alibaba.ttl.TtlRunnable::get);
+        executor.initialize();
+        try {
+            TenantContextHolder.setTenantId(3L);
+            assertEquals(3L, executor.submit(TenantContextHolder::getTenantId).get(10, TimeUnit.SECONDS));
+            TenantContextHolder.clear();
+            assertNull(executor.submit(TenantContextHolder::getTenantId).get(10, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdown();
         }
     }
 

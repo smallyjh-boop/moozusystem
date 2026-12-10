@@ -268,7 +268,12 @@ public class OAuth2TokenServiceImpl implements OAuth2TokenService {
             tenantId = TenantContextHolder.getTenantId();
         }
         accessTokenDO.setTenantId(tenantId);
-        oauth2AccessTokenMapper.insert(accessTokenDO);
+        // moozu 补丁：访问令牌属于刷新令牌的租户，在该租户上下文中写入（租户写入守卫要求显式 tenant_id 与上下文一致）
+        if (tenantId != null) {
+            TenantUtils.execute(tenantId, () -> oauth2AccessTokenMapper.insert(accessTokenDO));
+        } else {
+            oauth2AccessTokenMapper.insert(accessTokenDO);
+        }
         // 记录到 Redis 中
         oauth2AccessTokenRedisDAO.set(accessTokenDO);
         return accessTokenDO;
