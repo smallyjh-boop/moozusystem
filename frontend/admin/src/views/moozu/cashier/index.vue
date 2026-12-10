@@ -18,7 +18,10 @@
           @click="select(s.sessionId!)"
         >
           <div class="flex justify-between">
-            <span class="font-bold">{{ s.roomNo }}{{ s.mergedRooms.length ? ' + ' + s.mergedRooms.join('、') : '' }}</span>
+            <span class="font-bold"
+              >{{ s.roomNo
+              }}{{ s.mergedRooms.length ? ' + ' + s.mergedRooms.join('、') : '' }}</span
+            >
             <el-tag size="small" :type="s.sessionStatus === 'SETTLING' ? 'warning' : 'primary'">
               {{ s.sessionStatus === 'SETTLING' ? '结账中' : '消费中' }}
             </el-tag>
@@ -38,7 +41,9 @@
           <div class="flex flex-wrap items-center gap-12px mb-12px">
             <span class="text-18px font-bold">{{ roomNos }}</span>
             <el-tag :type="billStatusType" data-testid="bill-status">{{ billStatusLabel }}</el-tag>
-            <span class="text-gray-500 text-13px">会话 {{ detail.session.id }} · {{ detail.session.guestCount }} 人</span>
+            <span class="text-gray-500 text-13px"
+              >会话 {{ detail.session.id }} · {{ detail.session.guestCount }} 人</span
+            >
             <div class="ml-auto flex gap-8px">
               <el-button
                 v-if="bill.status === 'OPEN'"
@@ -75,7 +80,9 @@
             </el-table-column>
             <el-table-column label="名称" min-width="200">
               <template #default="{ row }">
-                <span :class="{ 'line-through text-gray-400': voidedIds.has(String(row.id)) }">{{ row.name }}</span>
+                <span :class="{ 'line-through text-gray-400': voidedIds.has(String(row.id)) }">{{
+                  row.name
+                }}</span>
               </template>
             </el-table-column>
             <el-table-column label="数量" prop="quantity" width="70" />
@@ -84,7 +91,9 @@
             </el-table-column>
             <el-table-column label="金额" width="120">
               <template #default="{ row }">
-                <span :class="{ 'text-red-500': row.amount < 0 }">{{ fmtMoney(row.amount, bill.currency) }}</span>
+                <span :class="{ 'text-red-500': row.amount < 0 }">{{
+                  fmtMoney(row.amount, bill.currency)
+                }}</span>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="80">
@@ -98,6 +107,15 @@
                 >
                   冲销
                 </el-button>
+                <el-button
+                  v-if="canRevokeBenefit(row)"
+                  link
+                  type="warning"
+                  :data-testid="'revoke-benefit-' + row.seq"
+                  @click="doRevokeBenefit(row)"
+                >
+                  撤销
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -109,19 +127,37 @@
               <el-option value="SERVICE" label="服务/技师钟" />
               <el-option value="ADJUST" label="调整" />
             </el-select>
-            <el-input v-model="item.name" placeholder="名称" style="width: 160px" data-testid="cashier-item-name" />
+            <el-input
+              v-model="item.name"
+              placeholder="名称"
+              style="width: 160px"
+              data-testid="cashier-item-name"
+            />
             <el-input-number v-model="item.quantity" :min="1" :max="999" />
-            <el-input v-model="item.unitPrice" placeholder="单价（元）" style="width: 120px" data-testid="cashier-item-price" />
-            <el-button :loading="busy" data-testid="cashier-add-item" @click="doAddItem">加单</el-button>
+            <el-input
+              v-model="item.unitPrice"
+              placeholder="单价（元）"
+              style="width: 120px"
+              data-testid="cashier-item-price"
+            />
+            <el-button :loading="busy" data-testid="cashier-add-item" @click="doAddItem"
+              >加单</el-button
+            >
           </div>
 
           <!-- 金额汇总 -->
           <el-descriptions :column="4" border class="mt-16px" data-testid="bill-summary">
-            <el-descriptions-item label="明细合计">{{ fmtMoney(itemsTotal, bill.currency) }}</el-descriptions-item>
+            <el-descriptions-item label="明细合计">{{
+              fmtMoney(itemsTotal, bill.currency)
+            }}</el-descriptions-item>
             <el-descriptions-item label="应收">
-              <span data-testid="amount-due">{{ bill.status === 'OPEN' ? '结账时计算' : fmtMoney(bill.amountDue, bill.currency) }}</span>
+              <span data-testid="amount-due">{{
+                bill.status === 'OPEN' ? '结账时计算' : fmtMoney(bill.amountDue, bill.currency)
+              }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="已收">{{ fmtMoney(bill.paidAmount, bill.currency) }}</el-descriptions-item>
+            <el-descriptions-item label="已收">{{
+              fmtMoney(bill.paidAmount, bill.currency)
+            }}</el-descriptions-item>
             <el-descriptions-item label="未收">
               <span class="text-red-500 font-bold" data-testid="amount-remaining">
                 {{ bill.status === 'OPEN' ? '-' : fmtMoney(remaining, bill.currency) }}
@@ -131,27 +167,68 @@
 
           <!-- 收款（结账中，可多笔） -->
           <div v-if="bill.status === 'SETTLING'" class="mt-16px">
+            <BenefitPanel
+              v-if="bill.paidAmount === 0"
+              :session-id="String(detail.session.id)"
+              :items="detail.items"
+              :voided-ids="voidedIds"
+              @changed="reloadAll"
+            />
             <div class="font-bold mb-8px">收款</div>
-            <el-form inline @submit.prevent>
-              <el-form-item label="方式">
-                <el-radio-group v-model="pay.method" data-testid="pay-method">
-                  <el-radio-button value="CASH">现金</el-radio-button>
-                  <el-radio-button value="STORED_VALUE">储值</el-radio-button>
-                </el-radio-group>
-              </el-form-item>
+            <el-radio-group v-model="pay.method" class="mb-8px" data-testid="pay-method">
+              <el-radio-button value="CASH">现金</el-radio-button>
+              <el-radio-button value="STORED_VALUE">储值</el-radio-button>
+              <el-radio-button value="WECHAT">微信</el-radio-button>
+              <el-radio-button value="ALIPAY">支付宝</el-radio-button>
+              <el-radio-button value="GROUPON">团购券</el-radio-button>
+              <el-radio-button value="CORP">企业挂账</el-radio-button>
+            </el-radio-group>
+            <el-form
+              v-if="pay.method === 'CASH' || pay.method === 'STORED_VALUE'"
+              inline
+              @submit.prevent
+            >
               <el-form-item v-if="pay.method === 'STORED_VALUE'" label="会员编号">
                 <el-input v-model="pay.memberId" style="width: 160px" @change="loadSvAccount" />
                 <span v-if="svAccount" class="ml-8px text-13px text-gray-500">
-                  余额 {{ fmtMoney(svAccount.principalBalance + svAccount.bonusBalance, svAccount.currency) }}
+                  余额
+                  {{
+                    fmtMoney(
+                      svAccount.principalBalance + svAccount.bonusBalance,
+                      svAccount.currency
+                    )
+                  }}
                 </span>
               </el-form-item>
               <el-form-item label="金额（元）">
                 <el-input v-model="pay.amount" style="width: 140px" data-testid="pay-amount" />
               </el-form-item>
               <el-form-item>
-                <el-button type="success" :loading="busy" data-testid="pay-confirm" @click="doPay">确认收款</el-button>
+                <el-button type="success" :loading="busy" data-testid="pay-confirm" @click="doPay"
+                  >确认收款</el-button
+                >
               </el-form-item>
             </el-form>
+            <ChannelPay
+              v-else-if="pay.method === 'WECHAT' || pay.method === 'ALIPAY'"
+              :key="pay.method + bill.id"
+              :channel="pay.method"
+              :bill-id="String(bill.id)"
+              :remaining="remaining"
+              @paid="reloadAll"
+            />
+            <GrouponPay
+              v-else-if="pay.method === 'GROUPON'"
+              :bill-id="String(bill.id)"
+              :remaining="remaining"
+              @paid="reloadAll"
+            />
+            <CorpPay
+              v-else-if="pay.method === 'CORP'"
+              :bill-id="String(bill.id)"
+              :remaining="remaining"
+              @paid="reloadAll"
+            />
           </div>
           <el-result
             v-if="bill.status === 'PAID'"
@@ -159,7 +236,12 @@
             title="已结清"
             :sub-title="`实收 ${fmtMoney(bill.paidAmount, bill.currency)}`"
             data-testid="bill-paid"
-          />
+          >
+            <template #extra>
+              <el-button data-testid="go-refund" @click="goRefund">退款</el-button>
+              <el-button @click="openReceipt">打印预览</el-button>
+            </template>
+          </el-result>
 
           <!-- 收款记录 -->
           <div v-if="detail.payments.length" class="mt-12px">
@@ -172,30 +254,62 @@
                 <template #default="{ row }">{{ fmtMoney(row.amount, bill.currency) }}</template>
               </el-table-column>
               <el-table-column label="状态" prop="status" width="100" />
+              <el-table-column label="时间" width="170">
+                <template #default="{ row }">{{ fmtTime(row.paidAtUtc) }}</template>
+              </el-table-column>
             </el-table>
           </div>
         </template>
       </ContentWrap>
     </el-col>
   </el-row>
+
+  <el-dialog v-model="receipt.visible" :title="receipt.data?.title || '打印预览'" width="380px">
+    <div class="moozu-receipt" data-testid="cashier-receipt">
+      <div v-for="(l, i) in receipt.data?.lines || []" :key="i" class="whitespace-pre">{{
+        l || ' '
+      }}</div>
+    </div>
+    <template #footer>
+      <el-button @click="receipt.visible = false">关闭</el-button>
+      <el-button type="primary" @click="doPrintReceipt">打印</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as Api from '@/api/moozu'
 import type { BillItemVO, RoomStatusVO, SessionDetailVO } from '@/api/moozu'
+import * as BenefitApi from '@/api/moozu/benefit'
+import * as PayApi from '@/api/moozu/pay'
+import type { PrintRenderedVO } from '@/api/moozu/pay'
 import { useMoozuStore } from '@/store/modules/moozuStore'
-import { ITEM_TYPES, PAY_METHODS, fmtMinutes, fmtMoney, toMinorUnits, IdempotentAction } from '../common'
+import {
+  ITEM_TYPES,
+  PAY_METHODS,
+  fmtMinutes,
+  fmtMoney,
+  toMinorUnits,
+  IdempotentAction
+} from '../common'
+import { fmtTime, rememberBill } from '../backoffice/labels'
+import BenefitPanel from './BenefitPanel.vue'
+import ChannelPay from './ChannelPay.vue'
+import CorpPay from './CorpPay.vue'
+import GrouponPay from './GrouponPay.vue'
 
 defineOptions({ name: 'MoozuCashier' })
 
 /**
- * 收银台：选会话 → 明细（冲销、房费、低消补足）→ 开始结账 → 多笔收款（现金 / 储值）→ 结清；可取消结账。
+ * 收银台：选会话 → 明细（冲销、房费、低消补足）→ 开始结账 →（会员次卡 / 券 / 积分抵扣）→ 多笔收款
+ * （现金 / 储值 / 微信支付宝扫码 / 团购券 / 企业挂账）→ 结清；可取消结账；结清后可退款、打印预览。
  * 所有写请求都带幂等键：同一操作失败重试（含网络超时自动重试）复用同一个键，成功后才换新键，避免重复收款。
  */
 const route = useRoute()
+const router = useRouter()
 const moozuStore = useMoozuStore()
 const storeId = computed(() => moozuStore.currentStoreId)
 const actions = new IdempotentAction()
@@ -230,7 +344,12 @@ const roomNos = computed(() => {
   return [...new Set([...(s ? [s.roomNo, ...s.mergedRooms] : []), ...names])].join(' + ') || '会话'
 })
 const voidedIds = computed(
-  () => new Set((detail.value?.items || []).filter((i) => i.reversesItemId).map((i) => String(i.reversesItemId)))
+  () =>
+    new Set(
+      (detail.value?.items || [])
+        .filter((i) => i.reversesItemId)
+        .map((i) => String(i.reversesItemId))
+    )
 )
 const itemsTotal = computed(() => (detail.value?.items || []).reduce((sum, i) => sum + i.amount, 0))
 const remaining = computed(() => (detail.value ? bill.value.amountDue - bill.value.paidAmount : 0))
@@ -241,8 +360,19 @@ const billStatusLabel = computed(
     ] || bill.value.status
 )
 const billStatusType = computed(() =>
-  bill.value.status === 'PAID' ? 'success' : bill.value.status === 'SETTLING' ? 'warning' : 'primary'
+  bill.value.status === 'PAID'
+    ? 'success'
+    : bill.value.status === 'SETTLING'
+      ? 'warning'
+      : 'primary'
 )
+
+const BENEFIT_TYPES = ['CARD', 'COUPON', 'POINTS']
+const canRevokeBenefit = (row: BillItemVO) =>
+  bill.value.status === 'SETTLING' &&
+  bill.value.paidAmount === 0 &&
+  BENEFIT_TYPES.includes(row.itemType) &&
+  !voidedIds.value.has(String(row.id))
 
 const canVoid = (row: BillItemVO) =>
   bill.value.status === 'OPEN' &&
@@ -260,6 +390,13 @@ const loadDetail = async () => {
     return
   }
   detail.value = await Api.getSession(sessionId.value)
+  if (detail.value?.bill) {
+    rememberBill({
+      billId: String(detail.value.bill.id),
+      sessionId: String(sessionId.value),
+      label: roomNos.value
+    })
+  }
   if (detail.value?.bill?.status === 'SETTLING') {
     const left = detail.value.bill.amountDue - detail.value.bill.paidAmount
     pay.amount = fmtMoney(left, 'X').replace('X ', '')
@@ -316,7 +453,9 @@ const doAddItem = () =>
 const doVoid = (row: BillItemVO) =>
   guard(async () => {
     await ElMessageBox.confirm(`冲销「${row.name}」？将追加一条负数明细`, '冲销确认')
-    await actions.run('void:' + row.id, (idempotencyKey) => Api.voidBillItem({ itemId: row.id, idempotencyKey }))
+    await actions.run('void:' + row.id, (idempotencyKey) =>
+      Api.voidBillItem({ itemId: row.id, idempotencyKey })
+    )
     ElMessage.success('已冲销')
     await reloadAll()
   })
@@ -324,7 +463,9 @@ const doVoid = (row: BillItemVO) =>
 const doStartSettle = () =>
   guard(async () => {
     const b = await Api.startSettle(sessionId.value!)
-    ElMessage.success(b.status === 'PAID' ? '应收为 0，已直接结清' : `应收 ${fmtMoney(b.amountDue, b.currency)}`)
+    ElMessage.success(
+      b.status === 'PAID' ? '应收为 0，已直接结清' : `应收 ${fmtMoney(b.amountDue, b.currency)}`
+    )
     await reloadAll()
   })
 
@@ -334,6 +475,31 @@ const doCancelSettle = () =>
     ElMessage.success('已取消结账，房费明细已冲销，可继续消费')
     await reloadAll()
   })
+
+const doRevokeBenefit = (row: BillItemVO) =>
+  guard(async () => {
+    await ElMessageBox.confirm(`撤销「${row.name}」？次卡次数 / 券 / 积分将归还`, '撤销抵扣')
+    await BenefitApi.revokeBenefit(row.id)
+    ElMessage.success('已撤销抵扣')
+    await reloadAll()
+  })
+
+const goRefund = () =>
+  router.push({
+    path: '/moozu-pay/refund',
+    query: { billId: String(bill.value.id), sessionId: String(sessionId.value) }
+  })
+
+const receipt = reactive<{ visible: boolean; data?: PrintRenderedVO }>({ visible: false })
+const openReceipt = async () => {
+  receipt.data = await PayApi.previewPrint('SETTLE_BILL', bill.value.id)
+  receipt.visible = true
+}
+const doPrintReceipt = async () => {
+  const job = await PayApi.printReceipt({ templateType: 'SETTLE_BILL', refId: bill.value.id })
+  ElMessage.success(job.deviceId ? '已下发打印机' : '本店没有在线打印机，已生成预览任务')
+  receipt.visible = false
+}
 
 const loadSvAccount = async () => {
   svAccount.value = pay.memberId ? await Api.getSvAccount(pay.memberId) : undefined
@@ -401,6 +567,15 @@ onMounted(async () => {
   cursor: pointer;
   border: 1px solid var(--el-border-color);
   border-radius: 6px;
+}
+
+.moozu-receipt {
+  padding: 8px 12px;
+  font-family: monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  background: #fffef5;
+  border: 1px dashed var(--el-border-color);
 }
 
 .moozu-session.active {

@@ -38,12 +38,22 @@ export const ITEM_TYPES: Record<string, string> = {
   VOID: '冲销',
   ROOM_FEE: '房费',
   DISCOUNT: '折扣',
-  MIN_CHARGE: '低消补足'
+  MIN_CHARGE: '低消补足',
+  CARD: '次卡抵扣',
+  COUPON: '券抵扣',
+  POINTS: '积分抵扣'
 }
 
 export const PAY_METHODS: Record<string, string> = {
   CASH: '现金',
-  STORED_VALUE: '储值'
+  STORED_VALUE: '储值',
+  WECHAT: '微信',
+  ALIPAY: '支付宝',
+  GROUPON_MT: '美团团购',
+  GROUPON_DY: '抖音团购',
+  CORPORATE_CREDIT: '企业挂账',
+  RSV_DEPOSIT: '预订定金',
+  PAY_WXPAY: '小程序支付'
 }
 
 /** 最小货币单位 → 显示金额（两位小数）；金额只在显示时换算，提交一律用整数 */
@@ -72,8 +82,13 @@ export const fmtMinutes = (m?: number) => {
 }
 
 export const newIdempotencyKey = () => {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID().replace(/-/g, '')
-  return Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
+    return crypto.randomUUID().replace(/-/g, '')
+  return (
+    Date.now().toString(36) +
+    Math.random().toString(36).slice(2) +
+    Math.random().toString(36).slice(2)
+  )
 }
 
 /**

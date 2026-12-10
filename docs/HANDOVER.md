@@ -160,6 +160,18 @@
     - **废弃表（保留待删，代码不再读写，已在 V3.6.1 加表注释、在 `schema-conventions.txt` 登记）**：`moozu_app_pay_order`、`moozu_svc_room_qr`、`moozu_svc_guest_token`。确认线上无数据后用新脚本删除
     - 验收（48088 / moozu_q / Redis 12）：`app_e2e.py` 59 项（含用券、JSAPI 支付单、并发模拟付款只入账一次、现金先结清后自动退款）、`service_e2e.py` 63 项（改为小程序码 + room-token，含换码即失效）、`pay_e2e.py` 87 项、`marketing_e2e.py` 74 项；单元 / 隔离：app（含新 `WxSubscribeTouchChannelTest`、换码只吊销本店的交叉测试）、pay（含 `WechatPayV3SupportTest`）、service、trade、clock 通过，隔离扫描 / 建表规范 / ArchUnit 通过；`MarketingCrossTenantTest.concurrentIssueRespectsQuotaAndPerMemberLimit` 偶发失败一次（N 的并发发券测试，未改该模块，单独重跑 3 次均通过，疑似测试本身不稳）；前端 build:h5、build:mp-weixin、type-check、i18n:check 通过，冒烟 15 步（扫码 → 会员登录 + 绑定 → 点单 → 呼叫 → 地图 → 点歌 → 加钟 → 报钟结束 → 发券 / 用券 → 小程序支付 JSAPI → 结清）
     - 上线微信资料清单（Q2 第 6、7、9 条）相应调整：商户号 / 证书 / APIv3 密钥配到收银模块的子商户（`/admin-api/pay/merchant/save`，密钥加密存库），回调地址为收银的 `/admin-api/pay/notify/WECHAT/{租户}/{门店}`（`moozu.pay.notify-base-url`），不再有 `moozu.app.wechat.pay.*`；订阅消息模板再加一个"营销通知"（`MARKETING_NOTICE`）
+- 子任务 A2（2026-12-10）：管理后台页面第二部分（只调已有后端接口，后端 Java、Flyway 都没改）
+    - 菜单 component 规则：后端菜单 `component`（如 `pay/order/index`）按 `src/views/<component>.vue` 精确匹配（`src/utils/routerHelper.ts`），页面直接放到菜单已有的 component 路径，不需要新菜单脚本（`V3.7.1` 没有写）
+    - 收银 `src/views/pay/`：支付单（按账单查、详情含回调记录 / 分账、查询补单、关单、同步待支付）、团购核销（校验 → 核销、撤销需原因）、退款（可退收款 = 账单正数收款叠加可退余额行，发起需原因，退款记录）、交班（上班登记备用金、当班汇总、实点 + 差额说明、交班单列表 / 明细、当日汇总与一致性、店长修正）、打印（三种模板编辑 + 预览 + 打印任务）、收银对账（通道 / 团购对账单差异）、子商户配置（品牌默认 / 门店专属，密钥只显示末 4 位、留空不改）、收银审计
+    - 收银台 `src/views/moozu/cashier/`：新增微信 / 支付宝（主扫出二维码、2 秒轮询、主动查询、关单、"模拟顾客已付款"调试按钮；被扫填付款码）`ChannelPay.vue`、团购券 `GrouponPay.vue`、企业挂账 `CorpPay.vue`、会员次卡 / 券 / 积分抵扣 `BenefitPanel.vue`（结账中且未收款时显示，抵扣明细可撤销）；结清后"退款"跳退款页、结账单打印预览
+    - 包房服务 `src/views/service/`：点单菜单（品牌分类 / 商品 / 规格；本店上下架、售罄、门店价、恢复品牌价）、点单与出品（出品单 10 秒刷新、已打印 / 出品完成；员工代点单）、呼叫（待处理 5 秒刷新、超时标红、接单 / 完成、代顾客呼叫、按日记录）、存取酒（查询、存 / 取 / 续存 / 处置、处理过期、按日台账）、预订（包房 × 时间轴视图 + 列表；建预订、收定金、到店开台、取消可选退定金、爽约由定时任务标记）、企业挂账（单位额度 / 账期、签单人、挂账记录、月结对账单、登记还款）
+    - 报表与防飞单：`src/views/audit/auth`（生成授权码 / 作废、远程审批、授权记录、敏感操作审计四个标签）、`audit/anomaly`（重新核对、处理状态）、`report/daily`（指标 + 六个维度占比、近 7 天、生成 / 日终重跑）、`report/brand`、`report/ai`（查看、重跑、推送）
+    - 设备 `src/views/device/`：设备列表（在线汇总、注册后密钥只显示一次、轮换、吊销需原因、对账重发）、通电记录（按日 / 包房、会话"开台 vs 通电"核对）、升级批次（新建、灰度、暂停 / 恢复、派发到本店、本店任务、各店在线）
+    - 平台运营 `src/views/platform/`：套餐权益、品牌订阅（开通、调配额、功能单开单关）、平台账单（明细、登记付款、运行出账周期）、代理商（关联品牌 / 账号、分成）、代登录（申请、审批、开始 / 结束，令牌只显示一次）、平台看板、代理商门户、品牌侧"订阅与权益"（`platform/brand/subscription.vue`）
+    - 共用：`src/api/moozu/{pay,service,audit,device,platform,benefit}.ts`；`src/views/moozu/backoffice/`（状态文案、时间格式、门店墙上时间、`useStorePage`、`BillPicker` 选账单）
+    - 注意：仓库根 `.gitignore` 忽略 `.env`（规范也禁止提交 .env），`frontend/admin/.env` 不在仓库里，新工作树起 vite 时登录页没有默认租户 / 账号、`VITE_APP_TENANT_ENABLE` 未开，冒烟登录会失败。本地需自建 `frontend/admin/.env`：`VITE_APP_TITLE`、`VITE_PORT=48097`、`VITE_APP_TENANT_ENABLE=true`、`VITE_APP_CAPTCHA_ENABLE=false`、`VITE_APP_DOCALERT_ENABLE=false`、`VITE_APP_DEFAULT_LOGIN_TENANT=芋道源码`、`VITE_APP_DEFAULT_LOGIN_USERNAME=admin`、`VITE_APP_DEFAULT_LOGIN_PASSWORD=admin123`、`VITE_APP_API_ENCRYPT_ENABLE=false`（待定：是否把这些挪进已跟踪的 `.env.local` / `.env.dev`）
+    - 冒烟 `frontend/admin/smoke/admin-a2-smoke.cjs`（48087 / moozu_a2 / Redis 11，`start_platform_server.sh` 加 PLATFORM_PORT/DB/REDIS_DB 覆盖起后端；vite 用 `--mode env.local` 起在 48107）：21 步全过、控制台无错误（忽略沙箱外网域名解析失败、vite 首次预构建 504）；脚本为生成日报会前拨交易调试时钟一天，结束时复位
+    - 需要后端补的接口：按营业日列账单（退款 / 团购 / 支付单 / 打印页现在用"在台会话 + 本机最近处理过的账单"选账单，也可手输账单号）；支付单 / 退款 / 团购核销的按日分页列表；可退余额行在第一次退款才建（前端已用收款记录兜底）；预订没有手动"标记爽约"接口（只有定时任务）；代理商门户开店界面未做（接口已有）
 - 全量验收（2026-12-10，主线 dab0310）：全部单元测试；端到端 store_isolation 15 / trade_concurrency 33 / store_migration 24 / rule_pricing 18 / config_cancel 42 / member 74 / karaoke 51 / clock 72 / floor_map 56 / pay 87 / service 63 / marketing 74 / app 59 / platform 73 / device 72 / audit 59；全链路仿真（start_simulation_server.sh，48084 / moozu_s）种子 1、7、20261210 各 84 项、3×3 种子 99 共 136 项，全部通过；小程序 h5 / mp-weixin / type-check / i18n:check 通过。待产品确认规则汇总见 docs/PRODUCT-DECISIONS.md
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
@@ -248,6 +260,8 @@
   - 隔离扫描的建表解析器把以 KEY / INDEX / UNIQUE / CHECK 开头的列名当成索引（列名 key_version 会让 MigrationConventionTest 崩），新列名避开这些前缀
   - 点歌接口不在 edge 租约守卫范围（守卫只管 `/admin-api/trade/` 的 POST）：门店断网时队列在播放盒本地照常工作，云端只是镜像
   - 待做：扫码会话级顾客令牌（本期顾客点歌先用员工接口）；接 NATS/MQTT（指令走 QoS0 主题 + 应用层确认，快照走保留消息，长轮询保留为降级）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁分析存储；播放盒一机一证 mTLS；主密钥轮换过渡（双主密钥）；长轮询占 Servlet 线程（接 MQTT 前设备量大时要改虚拟线程或异步）
+- 管理后台日期默认值按浏览器时区算"今天"，门店在别的时区或凌晨未过营业日切换时要手动选营业日；预订的开始 / 结束按门店当地时间提交（页面用门店时区换算默认值）
+- 营业日报只能在营业日结束后生成（后端限制），本地演示可用 `/trade/debug/clock/advance` 前拨（进程内全局，用完复位）
 - 前端：`pnpm ts:check`（vue-tsc）上游本身就有大量报错（自动导入类型等），CI 只跑 `pnpm build`；`.env.local` 的 VITE_BASE_URL 留空走 vite 代理，代理目标用 `MOOZU_PROXY_TARGET` 覆盖
 - 前端菜单来自后端：V1 基线里商城、ERP、AI 等菜单在前端已无页面，控制台会提示"未找到视图组件"；V2.0–V2.5 的门店 / 包房 / 员工 / 配置等菜单 component 也还没有页面
 - 子代理共用同一个 scratchpad 目录：并行任务的临时文件、jar 副本要用独占前缀，否则会互相覆盖（本次就被覆盖过一次 srv/t6-cloud.jar）
@@ -301,6 +315,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- A2 管理后台第二部分：`frontend/admin/src/views/{pay,service,audit,report,device,platform}/`、`src/views/moozu/backoffice/`、`src/views/moozu/cashier/`（index.vue 与四个新组件）、`src/views/moozu/common.ts`（收款方式 / 抵扣明细文案）、`src/api/moozu/{pay,service,audit,device,platform,benefit}.ts`、`smoke/admin-a2-smoke.cjs`、`UPSTREAM.md`
 - Q3 收尾整合：`moozu-module-trade`（新增 `api/CustomerRoomTokenApi`；BillService 去掉 PAY_WXPAY）、`moozu-module-service`（SvcGuestService / SvcGuestController / SvcGuestFacade / SvcStoreController / SvcContext / SvcConfigKeys / SvcErrorCodes，删 SvcRoomQr*、SvcGuestToken*，测试）、`moozu-module-pay`（JSAPI：MoozuChannelModels、MoozuPayChannelClient、MockPayChannelClient、MoozuPayOrderService；新 `channel/wechat/WechatPayV3Support` + 测试）、`moozu-module-app`（pom 加 pay / marketing / service；MiniPayService、CustomerPay*Controller、MiniMessageService、MiniSceneService.rotateRoomScene、新 CustomerBenefitService / Controller、WxSubscribeTouchChannel + 测试；删支付网关与支付单）、Flyway `V3.6.1__moozu_app_unify.sql`、`application-local.yaml`、`isolation-allowlist.txt`、`schema-conventions.txt`、`scripts/e2e/app_e2e.py`、`service_e2e.py`、`.github/workflows/backend-ci.yml`（隔离测试列表修正）、`frontend/miniapp/`（api、service / member / bill / home 页、locale、errors、smoke，删 `src/api/mock/`）、CLAUDE.md、PLAN.md、BUILD-ROADMAP.md
 - Q2 微信小程序 + 顾客 app-api：`backend/moozu-module-app/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`、Flyway `postgresql/V3.6.0__moozu_app.sql`、`application-local.yaml`（moozu.app、moozu.debug.app-pay-enabled）、`moozu-module-trade` BillService（PAY_WXPAY）、`moozu-module-clock`（previewByToken、CurrentClock 包房号）、隔离白名单 2 条、`scripts/e2e/app_e2e.py`、`.github/workflows/backend-ci.yml`、`frontend/miniapp/`、CLAUDE.md、PLAN.md、BUILD-ROADMAP.md
 - Q 顾客端/技师端：`frontend/miniapp/`（新工程）、`.github/workflows/frontend-ci.yml`（frontend-miniapp 任务）、CLAUDE.md、PLAN.md、HANDOVER.md

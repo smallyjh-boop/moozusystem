@@ -28,7 +28,7 @@
 | `src/layout/components/ToolHeader.vue` | 顶栏用门店切换（StoreSwitch）替换 FMS 账套切换 |
 | `src/components/Editor/src/Editor.vue` | 去掉 BPM 打印模板插件注册 |
 | `src/router/modules/remaining.ts` | 见上方裁剪 |
-| `.gitignore` | 忽略 `smoke/*.png` |
+| `.gitignore` | 忽略 `smoke/*.png`（注意：仓库根 .gitignore 忽略 `.env`，上表 `.env` 的改动不在仓库里，本地需自建，见 docs/HANDOVER.md A2 条） |
 
 ## moozu 新增
 
@@ -37,3 +37,4 @@
 - `src/layout/components/StoreSwitch/`：顶栏门店切换
 - `src/views/moozu/roomStatus`（房态：列表 / 网格 / 地图）、`src/views/moozu/cashier`（收银台）、`src/views/moozu/floorMap`（地图编辑器，Konva）；菜单见 Flyway `V2.9.0__moozu_floor_map.sql`（900600–900622）
 - `smoke/smoke.cjs`：Playwright 冒烟脚本
+- 第二批（A2）：`src/api/moozu/{pay,service,audit,device,platform,benefit}.ts`；页面按后端菜单 component 放在 `src/views/pay|service|audit|report|device|platform/`（注意：芋道 V1 基线的"支付管理 → 支付订单 / 退款订单"菜单 component 也是 `pay/order/index`、`pay/refund/index`，现在会打开 moozu 的页面；上游 pay 视图已裁掉）；共用件 `src/views/moozu/backoffice/`；冒烟 `smoke/admin-a2-smoke.cjs`
