@@ -37,3 +37,5 @@
 - `src/layout/components/StoreSwitch/`：顶栏门店切换
 - `src/views/moozu/roomStatus`（房态：列表 / 网格 / 地图）、`src/views/moozu/cashier`（收银台）、`src/views/moozu/floorMap`（地图编辑器，Konva）；菜单见 Flyway `V2.9.0__moozu_floor_map.sql`（900600–900622）
 - `smoke/smoke.cjs`：Playwright 冒烟脚本
+- A1 管理页面：`src/views/store/`（经营主体、门店 + 开店向导、楼层 / 包房 / 客位、门店员工、配置项）、`src/views/clock/`（服务项目、技师、看板 + 钟单、审计、提成）、`src/views/member/`（档案 + 标签、等级、卡种、次卡、积分、导入、手机号查看审计）、`src/views/marketing/`（券、人群、活动、触达、效果）；接口 `src/api/moozu/{storeBase,clock,member,marketing}.ts`；冒烟 `smoke/admin-a1-smoke.cjs`。芋道上游原有的 `views/member`（会员中心）已在裁剪时删除，现 `views/member` 是 moozu 的
+- 注意：`.env` 被 `.gitignore` 忽略，上表"对上游文件的改动"里的 `.env` 实际未入库

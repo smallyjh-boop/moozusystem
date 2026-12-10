@@ -60,7 +60,10 @@
 - [x] Q3：收尾整合｜顾客令牌统一为 room-token（交易 `CustomerRoomTokenApi`，包房服务顾客接口改用它，L 的签名二维码并入小程序码换码 `/app/scene/room/rotate`）；小程序付款走收银统一支付通道（JSAPI 支付单，回调 / 入账 / 交班 / 退款 / 对账 / 无法入账自动退款都在收银模块，去掉 `BillService.PAY_WXPAY`）；订阅消息走营销触达通道 MINI_APP（`WxSubscribeTouchChannel`）；顾客侧资产 / 存酒 / 绑定会员 / 用券接口；前端接 L / N 真实接口、删 mock；Flyway `V3.6.1`（注释 + 菜单）；废弃表 `moozu_app_pay_order`、`moozu_svc_room_qr`、`moozu_svc_guest_token` 保留待删｜验收：app_e2e 59、service_e2e 63、pay_e2e 87、marketing_e2e 74；冒烟 15 步（扫码 → 点单 → 呼叫 → 用券 → 小程序支付 → 结清）
   - 剩余：收银模块的真实微信支付通道客户端（`WechatPayV3Support` 已就绪）；确认无数据后删除三张废弃表；取酒目前是"呼叫服务员"，如需顾客自助发起取酒申请再加接口
 
+- [x] A1：管理后台页面（门店基础 / 钟房 / 会员 / 营销）｜`frontend/admin/src/views/{store,clock,member,marketing}`、`src/api/moozu/{storeBase,clock,member,marketing}.ts`、Flyway `V3.7.0`（只改菜单 900405 的 component_name）｜验收：`pnpm build`、冒烟 `frontend/admin/smoke/admin-a1-smoke.cjs` 21 步（开店向导 → 员工 → 配置 → 项目 / 技师 → 看板 → 派钟下钟 → 开卡 → 等级 → 售次卡 → 导入 3 行 → 券 → 人群预览 → 活动执行），控制台无错误
+  - 剩余（需要后端接口）：楼层增删改、客位增删改、品牌门店列表、经营主体停用、包房批量新增、钟单按营业日列表、券记录按模板分页、会员昵称模糊查；技师端页面 `clock/tech`；`frontend/admin/.env` 未入库问题待定
+
 ## 不做的事
-- 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
+- 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块
 - 不上 K8s、分析库、Kafka
