@@ -28,7 +28,7 @@
 | `src/layout/components/ToolHeader.vue` | 顶栏用门店切换（StoreSwitch）替换 FMS 账套切换 |
 | `src/components/Editor/src/Editor.vue` | 去掉 BPM 打印模板插件注册 |
 | `src/router/modules/remaining.ts` | 见上方裁剪 |
-| `.gitignore` | 忽略 `smoke/*.png` |
+| `.gitignore` | 忽略 `smoke/*.png`（注意：仓库根 .gitignore 忽略 `.env`，上表 `.env` 的改动不在仓库里，本地需自建，见 docs/HANDOVER.md A2 条） |
 
 ## moozu 新增
 
@@ -39,3 +39,4 @@
 - `smoke/smoke.cjs`：Playwright 冒烟脚本
 - A1 管理页面：`src/views/store/`（经营主体、门店 + 开店向导、楼层 / 包房 / 客位、门店员工、配置项）、`src/views/clock/`（服务项目、技师、看板 + 钟单、审计、提成）、`src/views/member/`（档案 + 标签、等级、卡种、次卡、积分、导入、手机号查看审计）、`src/views/marketing/`（券、人群、活动、触达、效果）；接口 `src/api/moozu/{storeBase,clock,member,marketing}.ts`；冒烟 `smoke/admin-a1-smoke.cjs`。芋道上游原有的 `views/member`（会员中心）已在裁剪时删除，现 `views/member` 是 moozu 的
 - 注意：`.env` 被 `.gitignore` 忽略，上表"对上游文件的改动"里的 `.env` 实际未入库
+- 第二批（A2）：`src/api/moozu/{pay,service,audit,device,platform,benefit}.ts`；页面按后端菜单 component 放在 `src/views/pay|service|audit|report|device|platform/`（注意：芋道 V1 基线的"支付管理 → 支付订单 / 退款订单"菜单 component 也是 `pay/order/index`、`pay/refund/index`，现在会打开 moozu 的页面；上游 pay 视图已裁掉）；共用件 `src/views/moozu/backoffice/`；冒烟 `smoke/admin-a2-smoke.cjs`
