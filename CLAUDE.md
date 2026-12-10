@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`
 - 规则原型：`cd rules-poc/java && mvn -q test`；`cd rules-poc/go && go test ./...`
 
 ## 目录结构
@@ -27,6 +27,7 @@
 - `backend/moozu-*`：我们自己的模块（artifactId 以 moozu- 开头，Java 包仍用 `cn.iocoder.yudao.*` 以便芋道扫描）
   - `moozu-framework-store`：门店上下文、store_id 拦截器、`@StoreRequired`、`@StoreIgnore`、`StoreUtils`
   - `moozu-module-store`：经营主体、门店、楼层、包房、客位、门店员工、全局身份
+  - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
 - `backend/yudao-server/src/main/resources/db/migration/{mysql,postgresql}/`：Flyway 脚本
 - `rules-poc/`、`realtime-poc/`：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md

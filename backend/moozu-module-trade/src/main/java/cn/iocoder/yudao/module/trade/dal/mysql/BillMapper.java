@@ -1,0 +1,57 @@
+package cn.iocoder.yudao.module.trade.dal.mysql;
+
+import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 账单头：所有状态和金额变化都是条件原子更新，返回 0 表示条件不满足（状态已变或会超付）。
+ */
+@Mapper
+public interface BillMapper extends BaseMapperX<BillDO> {
+
+    default BillDO selectBySessionId(Long sessionId) {
+        return selectOne(BillDO::getSessionId, sessionId);
+    }
+
+    default List<BillDO> selectListByBusinessDate(LocalDate businessDate) {
+        return selectList(BillDO::getBusinessDate, businessDate);
+    }
+
+    /** 加明细前占号：只在 OPEN 时成功，与结账互斥（同一行锁） */
+    @Update("UPDATE moozu_bill SET item_seq = item_seq + 1 WHERE id = #{id} AND status = 'OPEN'")
+    int nextItemSeqIfOpen(@Param("id") Long id);
+
+    /** 内部占号（结账流程内追加房费、冲销行），不校验状态，调用方已持有行锁 */
+    @Update("UPDATE moozu_bill SET item_seq = item_seq + 1 WHERE id = #{id}")
+    int nextItemSeq(@Param("id") Long id);
+
+    @Update("UPDATE moozu_bill SET status = 'SETTLING', settle_started_at_utc = #{now} WHERE id = #{id} AND status = 'OPEN'")
+    int lockForSettle(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    @Update("UPDATE moozu_bill SET amount_due = #{amountDue} WHERE id = #{id} AND status = 'SETTLING'")
+    int setAmountDue(@Param("id") Long id, @Param("amountDue") long amountDue);
+
+    /** 收款：不允许超付 */
+    @Update("UPDATE moozu_bill SET paid_amount = paid_amount + #{amount} "
+            + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount + #{amount} <= amount_due")
+    int addPaid(@Param("id") Long id, @Param("amount") long amount);
+
+    @Update("UPDATE moozu_bill SET status = 'PAID', paid_at_utc = #{now} "
+            + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount = amount_due")
+    int markPaidIfFull(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    @Update("UPDATE moozu_bill SET status = 'OPEN', amount_due = 0, settle_started_at_utc = NULL "
+            + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount = 0")
+    int cancelSettle(@Param("id") Long id);
+
+    @Update("UPDATE moozu_bill SET status = 'MERGED' WHERE id = #{id} AND status = 'OPEN'")
+    int markMerged(@Param("id") Long id);
+
+}

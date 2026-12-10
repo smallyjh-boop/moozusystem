@@ -8,13 +8,15 @@
   - 架构方案 v2（`docs/architecture-evaluation.md`），用户已全部确认
   - T1a–T1c：芋道 master-jdk25（SB 4.1.2）底座导入、裁剪、Flyway、启动与登录验证
   - T1d：门店层级（经营主体→门店→区域→楼层→包房→客位）、门店员工、全局身份（手机号 AES-GCM + 盲索引）、store_id 强制隔离；端到端验收 15 项通过
+  - T3：交易核心 `moozu-module-trade`：开台会话 + 占用段（唯一索引防重复占用）、转房/并房、账单明细只追加 + 冲销、结账锁单、AA 并发防超付、储值条件扣减 + 流水 + 幂等、每日对账；并发验收 30 项通过
   - T4：规则引擎原型（`rules-poc/`），Java/Go 45 条用例一致
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. T2：隔离测试框架 + Mapper SQL 静态扫描 + CI
-  2. T3：交易核心（开台会话、追加明细账单、储值账本）
+  1. 合入 T2（子代理在独立工作树做隔离测试框架和 CI）
+  2. T6 离线演练、T7 门店迁移演练
+  3. 房费接入规则引擎（把 rules-poc 的 Java 实现产品化）
 
 ## 已知问题 / 坑
 - 构建必须 UTF-8 环境（芋道测试资源有中文文件名）：`export LC_ALL=C.UTF-8 LANG=C.UTF-8`
@@ -26,6 +28,10 @@
 - 原型压测会占满临时端口，可能抢到 48080：已用 `sysctl -w net.ipv4.ip_local_reserved_ports=48080` 规避（容器重启需重设）
 - PG 的 V2 脚本还没写，等 T1e 结论
 
+- 交易模块的加单/转房/并房先对账单头做 `status='OPEN'` 条件更新（同一行锁），与结账互斥；这是唯一会锁单头的高频操作，晚高峰单张账单并发很低，可接受
+- 储值消费用 `SELECT ... FOR UPDATE` 加锁读后再条件扣减（REPEATABLE READ 下普通读会读到快照，不能用于重试计算）
+- 时间列 `*_utc` 用 UTC 的 LocalDateTime（避免 JDBC serverTimezone 换算）
+
 ## 重要决定（以及原因）
 - 自有模块 artifactId 用 `moozu-` 前缀、包名沿用 `cn.iocoder.yudao.*`：芋道按 base-package 扫描
 - store_id 用第二个 TenantLineInnerInterceptor 实现，只作用于继承 StoreBaseDO 的表；缺上下文报错不跳过；实体 storeId 不参与写入
@@ -34,4 +40,5 @@
 
 ## 本次改动的文件
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
+- `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`
 - `rules-poc/`、`CLAUDE.md`、`docs/PLAN.md`、`.claude/`

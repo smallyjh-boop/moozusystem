@@ -1,0 +1,148 @@
+package cn.iocoder.yudao.module.trade.service.sv;
+
+import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
+import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
+import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
+import cn.iocoder.yudao.module.trade.dal.dataobject.SvAccountDO;
+import cn.iocoder.yudao.module.trade.dal.dataobject.SvLedgerDO;
+import cn.iocoder.yudao.module.trade.dal.mysql.SvAccountMapper;
+import cn.iocoder.yudao.module.trade.dal.mysql.SvLedgerMapper;
+import cn.iocoder.yudao.module.trade.service.TradeClock;
+import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigInteger;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.*;
+
+/**
+ * 储值账本：余额行条件原子更新 + 同一事务写流水（记变动后余额）+ 幂等键唯一索引。
+ *
+ * 消费拆分规则（待产品确认，后续做成品牌配置）：按当前本金/赠送金余额比例拆分，赠送金部分向下取整。
+ */
+@Service
+public class StoredValueService {
+
+    public static final String ENTRY_RECHARGE = "RECHARGE";
+    public static final String ENTRY_CONSUME = "CONSUME";
+
+    @Resource
+    private SvAccountMapper accountMapper;
+    @Resource
+    private SvLedgerMapper ledgerMapper;
+    @Resource
+    private StoreMapper storeMapper;
+    @Resource
+    private TransactionTemplate transactionTemplate;
+    @Resource
+    private TradeClock clock;
+
+    public SvAccountDO getAccount(Long memberId) {
+        return accountMapper.selectByMember(memberId, currentStore().getCurrency());
+    }
+
+    public SvAccountDO getAccountById(Long id) {
+        return accountMapper.selectById(id);
+    }
+
+    /** 充值（幂等）：同一幂等键重复调用只入账一次 */
+    public SvLedgerDO recharge(Long memberId, long principal, long bonus, String idempotencyKey) {
+        if (principal < 0 || bonus < 0 || principal + bonus <= 0) {
+            throw exception(AMOUNT_INVALID);
+        }
+        SvLedgerDO existing = ledgerMapper.selectByIdempotencyKey(idempotencyKey);
+        if (existing != null) {
+            return existing;
+        }
+        StoreDO store = currentStore();
+        SvAccountDO account = findOrCreate(memberId, store.getCurrency());
+        try {
+            return transactionTemplate.execute(status -> {
+                accountMapper.add(account.getId(), principal, bonus);
+                SvAccountDO after = accountMapper.selectByIdForUpdate(account.getId());
+                return insertLedger(after, ENTRY_RECHARGE, principal, bonus, "RECHARGE", null, idempotencyKey,
+                        store.getId());
+            });
+        } catch (DuplicateKeyException e) {
+            return ledgerMapper.selectByIdempotencyKey(idempotencyKey);
+        }
+    }
+
+    /**
+     * 消费扣款：必须在调用方事务内执行。加锁读 → 按比例拆分 → 条件扣减（兜底）→ 写流水。
+     */
+    public SvLedgerDO consumeInTransaction(Long accountId, long amount, String idempotencyKey,
+                                           String refType, Long refId) {
+        if (amount <= 0) {
+            throw exception(AMOUNT_INVALID);
+        }
+        SvAccountDO account = accountMapper.selectByIdForUpdate(accountId);
+        if (account == null) {
+            throw exception(SV_ACCOUNT_NOT_EXISTS);
+        }
+        if (!account.getCurrency().equals(currentStore().getCurrency())) {
+            throw exception(SV_CURRENCY_MISMATCH);
+        }
+        long total = Math.addExact(account.getPrincipalBalance(), account.getBonusBalance());
+        if (total < amount) {
+            throw exception(SV_BALANCE_NOT_ENOUGH);
+        }
+        long bonusPart = BigInteger.valueOf(amount).multiply(BigInteger.valueOf(account.getBonusBalance()))
+                .divide(BigInteger.valueOf(total)).longValueExact();
+        long principalPart = amount - bonusPart;
+        if (accountMapper.deduct(accountId, principalPart, bonusPart) != 1) {
+            // 已持有行锁，正常不会发生；兜底防止扣成负数
+            throw exception(SV_BALANCE_NOT_ENOUGH);
+        }
+        account.setPrincipalBalance(account.getPrincipalBalance() - principalPart);
+        account.setBonusBalance(account.getBonusBalance() - bonusPart);
+        return insertLedger(account, ENTRY_CONSUME, -principalPart, -bonusPart, refType, refId, idempotencyKey,
+                StoreContextHolder.getStoreId());
+    }
+
+    private SvLedgerDO insertLedger(SvAccountDO after, String type, long principalDelta, long bonusDelta,
+                                    String refType, Long refId, String key, Long storeId) {
+        SvLedgerDO ledger = new SvLedgerDO();
+        ledger.setAccountId(after.getId());
+        ledger.setStoreId(storeId);
+        ledger.setEntryType(type);
+        ledger.setPrincipalDelta(principalDelta);
+        ledger.setBonusDelta(bonusDelta);
+        ledger.setPrincipalAfter(after.getPrincipalBalance());
+        ledger.setBonusAfter(after.getBonusBalance());
+        ledger.setRefType(refType);
+        ledger.setRefId(refId);
+        ledger.setIdempotencyKey(key);
+        ledger.setCreatedAtUtc(BusinessDayUtils.utc(clock.now()));
+        ledgerMapper.insert(ledger);
+        return ledger;
+    }
+
+    private SvAccountDO findOrCreate(Long memberId, String currency) {
+        SvAccountDO account = accountMapper.selectByMember(memberId, currency);
+        if (account != null) {
+            return account;
+        }
+        account = new SvAccountDO();
+        account.setMemberId(memberId);
+        account.setCurrency(currency);
+        account.setPrincipalBalance(0L);
+        account.setBonusBalance(0L);
+        account.setStatus(0);
+        try {
+            accountMapper.insert(account);
+            return account;
+        } catch (DuplicateKeyException e) {
+            return accountMapper.selectByMember(memberId, currency);
+        }
+    }
+
+    private StoreDO currentStore() {
+        return storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
+    }
+
+}

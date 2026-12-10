@@ -18,6 +18,7 @@
         <!-- moozu 自有模块 -->
         <module>moozu-framework-store</module>
         <module>moozu-module-store</module>
+        <module>moozu-module-trade</module>
     </modules>
 
     <name>${project.artifactId}</name>

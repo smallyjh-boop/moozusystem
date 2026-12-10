@@ -19,6 +19,7 @@
 | 2026-12-10 | `db/migration/*/V1.0.0__yudao_baseline.sql` | 删除示例文件存储配置（只留数据库存储并设为主存储）；短信渠道示例密钥换成 CHANGE_ME | 上游种子数据含作者公开的云账号密钥，不能进仓库 |
 | 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-framework-store、moozu-module-store 模块 | 门店层级 |
 | 2026-12-10 | `application-local.yaml` | 加 `moozu.identity` 本地开发密钥 | 全局身份加密 |
+| 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-module-trade 模块 | 交易核心 |
 
 ## 合入上游记录
 （暂无）

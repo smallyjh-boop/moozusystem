@@ -30,6 +30,12 @@
       <scope>compile</scope>
     </dependency>
     <dependency>
+      <groupId>cn.iocoder.boot</groupId>
+      <artifactId>moozu-module-trade</artifactId>
+      <version>2026.11-jdk25-SNAPSHOT</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-flyway</artifactId>
       <version>4.1.2</version>
