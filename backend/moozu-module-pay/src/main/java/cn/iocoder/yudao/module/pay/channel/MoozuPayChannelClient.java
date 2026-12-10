@@ -8,7 +8,8 @@ import java.util.Map;
 
 /**
  * 支付通道统一接口（服务商模式：服务商身份 + 子商户号）。真实实现（微信支付 v3 服务商、支付宝 ISV）接入前，
- * 只有模拟实现 {@code MockWechatPayClient} / {@code MockAlipayClient}。
+ * 模拟实现 {@code MockPayChannelClient}（微信 / 支付宝）；真实微信 v3 服务商实现 {@code WechatPayV3ChannelClient}
+ * （经 {@code WechatPayModeRouter} 按子商户配置 mode=REAL / MOCK 选择，默认 MOCK）。
  *
  * 约定：网络 / 通道错误抛 ServiceException（PAY_CHANNEL_ERROR），调用方据此保持"支付中"等待查询，不得当作失败。
  */
@@ -34,6 +35,20 @@ public interface MoozuPayChannelClient {
 
     /** 从回调原文取商户订单号（未验签，只用于定位订单和子商户凭据；之后必须 {@link #verifyNotify}） */
     String peekOrderNo(String body);
+
+    /**
+     * 回调原文里没有明文订单号时（真实微信回调的 resource 是密文）：用候选子商户凭据（本租户该通道全部配置）解密定位，
+     * 仍未验签，之后必须 {@link #verifyNotify}。默认不支持（返回 null）。
+     */
+    default String peekOrderNo(String body, List<MerchantCredential> candidates) {
+        return null;
+    }
+
+    /** 退款结果通知验签并解析（真实微信通道）；默认不支持 */
+    default RefundNotifyResult verifyRefundNotify(MerchantCredential merchant, Map<String, String> headers, String body) {
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.pay.enums.MoozuPayErrorCodes.PAY_MODE_INVALID, "REFUND_NOTIFY@" + channel());
+    }
 
     /** 验签并解析回调；验签失败抛 PAY_NOTIFY_BAD_SIGN */
     NotifyResult verifyNotify(MerchantCredential merchant, Map<String, String> headers, String body);

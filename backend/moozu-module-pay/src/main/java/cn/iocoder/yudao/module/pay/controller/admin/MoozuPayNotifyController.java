@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.pay.service.MoozuPayOrderService;
+import cn.iocoder.yudao.module.pay.service.MoozuPayRefundService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -28,6 +29,8 @@ public class MoozuPayNotifyController {
 
     @Resource
     private MoozuPayOrderService moozuPayOrderService;
+    @Resource
+    private MoozuPayRefundService moozuPayRefundService;
 
     @PostMapping("/{channel}/{tenantId}/{storeId}")
     @PermitAll
@@ -43,6 +46,23 @@ public class MoozuPayNotifyController {
         String text = body == null ? "" : new String(body, StandardCharsets.UTF_8);
         return TenantUtils.execute(tenantId, () -> StoreUtils.execute(storeId,
                 () -> moozuPayOrderService.handleNotify(channel, headers, text).ack()));
+    }
+
+    @PostMapping("/{channel}/{tenantId}/{storeId}/refund")
+    @PermitAll
+    @TenantIgnore
+    @Operation(summary = "退款结果回调（真实微信通道；重复只处理一次）")
+    public String refundNotify(@PathVariable("channel") String channel, @PathVariable("tenantId") Long tenantId,
+                               @PathVariable("storeId") Long storeId, HttpServletRequest request,
+                               @RequestBody(required = false) byte[] body) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        for (String name : Collections.list(request.getHeaderNames())) {
+            headers.put(name, request.getHeader(name));
+        }
+        String text = body == null ? "" : new String(body, StandardCharsets.UTF_8);
+        TenantUtils.execute(tenantId, () -> StoreUtils.execute(storeId,
+                () -> moozuPayRefundService.handleRefundNotify(channel, headers, text)));
+        return "{\"code\":\"SUCCESS\",\"message\":\"成功\"}";
     }
 
 }

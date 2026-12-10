@@ -347,5 +347,9 @@ moozu:
     secret-key: ${MOOZU_PAY_SECRET_KEY:nnOmFnnIWWtHmiFPaiUinFpcGjzNHs0x+0eN3RKnLcQ=} # 仅本地开发用：子商户密钥加密（AES-256）；生产由密钥管理注入
     mock-channels-enabled: true # 仅本地开发：模拟微信 / 支付宝 / 美团 / 抖音（真实通道接入前唯一实现）
     notify-base-url: http://127.0.0.1:48080 # 通道回调地址前缀
+    wechat: # 真实微信支付 v3 服务商通道：本地保持关闭（只用模拟通道）；上线配置项与切换步骤见 docs/HANDOVER.md
+      enabled: false
+      # sp-mch-id / sp-app-id / merchant-serial-no / private-key-path / verify-mode / public-key-id / public-key-path 走环境变量；
+      # 私钥内容 MOOZU_PAY_WECHAT_PRIVATEKEY、APIv3 密钥 MOOZU_PAY_WECHAT_APIV3KEY 只从环境变量注入，不写进本文件
   service:
     mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:dev-only-mock-pay-secret} # 仅本地开发用：模拟支付回调签名密钥
