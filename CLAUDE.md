@@ -49,7 +49,8 @@
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `gateway/`：Go 门店网关正式版（租约与离线收银、设备通道代管继电器 / 打印机、SQLite、命令日志哈希链；`go test ./...`、`make linux-amd64 linux-arm64`）
 - `watch-shell/`：技师手表外壳 App（Android / Kotlin，全屏打开技师端手表版页面 `/#/pages-tech/watch`，JS 桥 `MoozuWatch.vibrate/keepScreenOn`、开机自启、前台服务保活）；编译 `cd watch-shell && ANDROID_HOME=<SDK> JAVA_HOME=<JDK17+> ./gradlew testDebugUnitTest assembleDebug`，批量装机 `scripts/provision.sh <地址>`，见 `watch-shell/README.md`
-- `playerbox/`：播放盒核心（Kotlin/JVM，Maven，`mvn test`）+ 命令行模拟器；Android 外壳 TODO
+- `playerbox/`：播放盒核心（Kotlin/JVM，Maven，`mvn test`）+ 命令行模拟器
+- `playerbox-shell/`：播放盒 Android 外壳 App（Kotlin，minSdk 26，核心以源码 srcDir 编入；前台服务跑核心同步循环、MediaPlayer / 占位画面播放、大屏界面、遥控器、设置页 + 扫登记码、密钥 Keystore 加密）；编译 `cd playerbox-shell && ANDROID_HOME=<SDK> JAVA_HOME=<JDK17+> ./gradlew testDebugUnitTest assembleDebug`，连后端端到端 `MOOZU_BOX_E2E_BASE=http://127.0.0.1:48088 ./gradlew testDebugUnitTest --tests '*BackendE2eTest*'`，批量装机 `scripts/provision.sh <清单.csv>`，见 `playerbox-shell/README.md`
 - `rules-poc/`、`realtime-poc/`、`gateway-poc/`（Go 门店网关）：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
