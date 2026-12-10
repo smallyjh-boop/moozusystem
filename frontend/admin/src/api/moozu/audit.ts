@@ -258,7 +258,49 @@ export interface AiDailyReportVO {
   pushTarget?: string
   pushCount?: number
   pushedAtUtc?: number
+  /** TEMPLATE 规则模板 / LLM 大模型 / LLM_FALLBACK 大模型回退模板；空 = 旧数据 */
+  generationMode?: string
+  fallbackReason?: string
+  aiModel?: string
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
 }
+
+export const AI_GENERATION_MODES: Record<string, string> = {
+  TEMPLATE: '规则模板',
+  LLM: '大模型',
+  LLM_FALLBACK: '大模型回退规则模板'
+}
+
+/** AI 日报大模型用量（按门店 × 营业日 / 按门店 / 合计） */
+export interface AiUsageRowVO {
+  storeId?: Id
+  storeName?: string
+  businessDate?: string
+  attempts: number
+  llmCount: number
+  fallbackCount: number
+  apiCalls: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  lastFallbackReason?: string
+}
+
+/** 品牌级：我可访问的门店（可再按门店筛选）区间内的大模型用量，最多 92 天 */
+export const getAiUsageSummary = (
+  from: string,
+  to: string,
+  storeIds?: Id[]
+): Promise<{ from: string; to: string; days: AiUsageRowVO[]; stores: AiUsageRowVO[]; total: AiUsageRowVO }> =>
+  request.get({
+    url: '/report/ai-usage/summary',
+    params: { from, to, storeIds: storeIds && storeIds.length ? storeIds.join(',') : undefined },
+    headers: { isStore: false }
+  })
 
 export const generateAiReport = (businessDate: string): Promise<AiDailyReportVO> =>
   request.post({ url: '/report/ai/generate?businessDate=' + businessDate })

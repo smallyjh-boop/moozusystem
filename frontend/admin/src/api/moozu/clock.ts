@@ -196,3 +196,44 @@ export const CLOCK_AUDIT_EVENTS: Record<string, string> = {
   OVERTIME_UNCONFIRMED: '超时未确认',
   EARLY_FINISH: '提前下钟'
 }
+
+// ==================== 技师自助（登录用户本人，接口 /clock/tech/*，需技师档案） ====================
+
+export interface TechMyStatusVO {
+  technicianId: Id
+  techNo: string
+  /** IDLE / BUSY / RESTING / OFF */
+  workStatus: string
+  /** 空闲排队时的位置（从 1 开始） */
+  queuePosition?: number | null
+  /** 当前空闲排队人数 */
+  idleCount: number
+  currentClock?: CurrentClockVO | null
+}
+
+export interface TechPerformanceVO {
+  from: any
+  to: any
+  clocks: number
+  requestedClocks: number
+  itemAmount: number
+  commission: number
+  currency: string
+}
+
+export const getTechMy = (): Promise<TechMyStatusVO> => request.get({ url: '/clock/tech/my' })
+export const getTechPerformance = (): Promise<{ today: TechPerformanceVO; month: TechPerformanceVO }> =>
+  request.get({ url: '/clock/tech/performance' })
+/** IDLE 上班签到 / 休息回来；RESTING 休息；OFF 下班 */
+export const setTechWorkStatus = (workStatus: string) =>
+  request.post({ url: '/clock/tech/work-status', data: { workStatus } })
+export const techReportStart = (orderId: Id): Promise<ClockOrderVO> =>
+  request.post({ url: '/clock/tech/report-start?orderId=' + orderId })
+export const techReportFinish = (orderId: Id): Promise<ClockOrderVO> =>
+  request.post({ url: '/clock/tech/report-finish?orderId=' + orderId })
+export const techRequestExtension = (data: {
+  orderId: Id
+  units: number
+  idempotencyKey: string
+}): Promise<{ extension: any; token?: string; applied: boolean }> =>
+  request.post({ url: '/clock/tech/request-extension', data })

@@ -91,6 +91,14 @@ export const getLevelDiscountExpression = (): Promise<string> => request.get({ u
 
 // ==================== 次卡 ====================
 
+/** 次数池按编号登记的适用项：CLOCK_ITEM 服务项目 / SVC_PRODUCT 包房服务商品（与账单明细 ref_type / ref_id 对应） */
+export interface CardItemRef {
+  refType: string
+  refId: Id
+  code?: string
+  name?: string
+}
+
 export interface CardTypeVO {
   id?: Id
   code: string

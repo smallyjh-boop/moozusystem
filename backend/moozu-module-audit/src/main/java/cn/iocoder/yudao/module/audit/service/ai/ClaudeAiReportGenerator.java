@@ -133,23 +133,27 @@ public class ClaudeAiReportGenerator implements AiReportGenerator {
             return fallback(template, "调用失败：" + e.getMessage());
         }
         Object usage = resp.get("usage");
+        String model = String.valueOf(resp.getOrDefault("model", cfg.getModel()));
+        Usage used = new Usage(model, 0, 0, 0, 0);
         if (usage instanceof Map<?, ?> u) {
-            aiCallBudget.recordUsage(tenantId, storeId, String.valueOf(resp.getOrDefault("model", cfg.getModel())),
+            aiCallBudget.recordUsage(tenantId, storeId, model,
                     toLong(u.get("input_tokens")), toLong(u.get("output_tokens")));
+            used = new Usage(model, toLong(u.get("input_tokens")), toLong(u.get("output_tokens")),
+                    toLong(u.get("cache_read_input_tokens")), toLong(u.get("cache_creation_input_tokens")));
         }
         String stop = String.valueOf(resp.get("stop_reason"));
         if (!"end_turn".equals(stop)) {
-            return fallback(template, "模型未正常结束：stop_reason=" + stop);
+            return fallback(template, "模型未正常结束：stop_reason=" + stop, used);
         }
         Output out;
         try {
             out = parseOutput(resp);
         } catch (RuntimeException e) {
-            return fallback(template, "输出不是合格 JSON：" + e.getMessage());
+            return fallback(template, "输出不是合格 JSON：" + e.getMessage(), used);
         }
         String problem = validate(out, facts);
         if (problem != null) {
-            return fallback(template, problem);
+            return fallback(template, problem, used);
         }
         StringBuilder content = new StringBuilder(template.title()).append("\n\n【亮点】\n");
         out.highlights().forEach(h -> content.append("- ").append(h).append('\n'));
@@ -157,12 +161,17 @@ public class ClaudeAiReportGenerator implements AiReportGenerator {
         out.anomalies().forEach(h -> content.append("- ").append(h).append('\n'));
         content.append("\n【建议】\n");
         out.suggestions().forEach(h -> content.append("- ").append(h).append('\n'));
-        return new AiReport(CODE, template.title(), out.highlights(), out.anomalies(), out.suggestions(), content.toString());
+        return new AiReport(CODE, template.title(), out.highlights(), out.anomalies(), out.suggestions(), content.toString(),
+                null, used);
     }
 
     private static AiReport fallback(AiReport template, String reason) {
+        return fallback(template, reason, null);
+    }
+
+    private static AiReport fallback(AiReport template, String reason, Usage usage) {
         log.warn("[report] Claude 日报未采用，回退规则模板：{}", reason);
-        return template;
+        return template.withFallback(reason, usage);
     }
 
     // ==================== 输入（只有数字与系统文案，无个人信息） ====================

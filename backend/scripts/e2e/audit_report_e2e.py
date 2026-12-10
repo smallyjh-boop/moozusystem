@@ -495,6 +495,19 @@ def main():
           any("2 条高等级异常" in s for s in suggestions) and any("继电器" in s for s in suggestions)
           and any("钟单" in s for s in suggestions) and any("点歌" in s for s in suggestions)
           and any("1 张账单未结清" in s for s in suggestions), str(suggestions))
+    # 生成方式 / 回退原因 / 用量落库（D4）：服务端可用 moozu.audit.ai-generator=claude 且不配密钥 → 回退模板并记原因
+    mode = ai.get("generationMode")
+    uses = api("GET", f"/report/ai/usage-list?businessDate={biz}", token=mgr)
+    if mode == "LLM_FALLBACK":
+        check("启用大模型但无密钥：存档记“大模型回退规则模板”、回退原因、用量 0",
+              "API 密钥" in (ai.get("fallbackReason") or "") and ai["inputTokens"] == 0 and ai["outputTokens"] == 0
+              and not ai.get("aiModel"), str({k: ai.get(k) for k in ("generationMode", "fallbackReason", "inputTokens")}))
+        check("用量逐次记录：没真正调用（不计费）、带回退原因",
+              len(uses) >= 1 and all(u["apiCalled"] == 0 and u["generationMode"] == "LLM_FALLBACK"
+                                     and "API 密钥" in u["fallbackReason"] for u in uses), str(uses)[:300])
+    else:
+        check("未启用大模型：生成方式 = 规则模板、无回退原因、无用量记录",
+              mode == "TEMPLATE" and not ai.get("fallbackReason") and uses == [], str(mode))
 
     print("== 11. 处理异常 + 手工重跑：幂等（数字不变、处理状态保留、AI 日报不重复推送）")
     api("POST", "/audit/anomaly/handle", {"id": c["id"], "status": "CONFIRMED", "note": "已追回钟费"}, token=mgr)
@@ -526,6 +539,22 @@ def main():
     s_mgr = call("GET", f"/report/brand/summary?from={biz}&to={biz}&storeIds={store}&storeIds={store2}", mgr, tenant)
     check("店长（只在一店任职）即使指定二店也只看到一店", [str(x["storeId"]) for x in s_mgr["stores"]] == [str(store)]
           and all(str(d["storeId"]) == str(store) for d in s_mgr["daily"]))
+    u_boss = call("GET", f"/report/ai-usage/summary?from={biz}&to={biz}", boss, tenant)
+    u_mgr = call("GET", f"/report/ai-usage/summary?from={biz}&to={biz}&storeIds={store}&storeIds={store2}", mgr, tenant)
+    check("AI 用量（品牌级）：店长指定二店也只看到一店", all(str(d["storeId"]) == str(store) for d in u_mgr["days"])
+          and all(str(d["storeId"]) == str(store) for d in u_mgr["stores"]), str(u_mgr)[:300])
+    if mode == "LLM_FALLBACK":
+        boss_stores = {str(x["storeId"]) for x in u_boss["stores"]}
+        mine = [d for d in u_mgr["days"] if str(d["storeId"]) == str(store)]
+        check("AI 用量：老板看到两家门店；一店次数含日终与重跑、全部回退、0 计费调用",
+              boss_stores == {str(store), str(store2)} and len(mine) == 1 and mine[0]["attempts"] >= len(uses) + 1
+              and mine[0]["fallbackCount"] == mine[0]["attempts"] and mine[0]["apiCalls"] == 0
+              and "API 密钥" in mine[0]["lastFallbackReason"] and u_boss["total"]["attempts"] >= mine[0]["attempts"],
+              str(u_boss)[:400])
+    else:
+        check("AI 用量：未启用大模型时为空", u_boss["days"] == [] and u_boss["total"]["attempts"] == 0)
+    code, _, _ = raw("GET", f"/report/ai-usage/summary?from={biz}&to={biz}", clerk, tenant)
+    check("店员没有 AI 日报权限查不了用量", code != 0, str(code))
     code, _, _ = raw("GET", f"/report/daily/get?businessDate={biz}", clerk, tenant, store)
     check("店员没有报表权限被拒", code != 0, str(code))
     code, _, _ = raw("GET", f"/report/daily/get?businessDate={biz}", mgr, tenant, store2)

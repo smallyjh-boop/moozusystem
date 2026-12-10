@@ -42,6 +42,10 @@ public class BillService {
     public static final String TYPE_VOID = "VOID";
     public static final String TYPE_DISCOUNT = "DISCOUNT";
     public static final String TYPE_MIN_CHARGE = "MIN_CHARGE";
+
+    /** 明细关联对象（ref_type）：包房服务商品（ref_id = 商品编号）、钟房服务项目（ref_id = 项目编号）；次卡按它匹配适用项 */
+    public static final String REF_SVC_PRODUCT = "SVC_PRODUCT";
+    public static final String REF_CLOCK_ITEM = "CLOCK_ITEM";
     private static final Set<String> MANUAL_TYPES = Set.of(TYPE_PRODUCT, TYPE_SERVICE, TYPE_ADJUST);
     /** 结账时系统生成的明细，取消结账时全部冲销 */
     private static final Set<String> SETTLE_TYPES = Set.of(TYPE_ROOM_FEE, TYPE_DISCOUNT, TYPE_MIN_CHARGE);
@@ -99,6 +103,15 @@ public class BillService {
     /** 加明细（幂等）。ADJUST 可为负数（折扣），其余单价必须 ≥ 0 */
     public BillItemDO addItem(Long sessionId, String itemType, String name, int quantity, long unitPrice,
                               String idempotencyKey) {
+        return addItem(sessionId, itemType, name, quantity, unitPrice, null, null, idempotencyKey);
+    }
+
+    /**
+     * 加明细（幂等），带关联对象（如 SVC_PRODUCT + 商品编号、CLOCK_ITEM + 服务项目编号），金额规则同上。
+     * 关联对象只用于识别明细是什么（次卡按编号匹配适用项、报表），不影响金额。
+     */
+    public BillItemDO addItem(Long sessionId, String itemType, String name, int quantity, long unitPrice,
+                              String refType, Long refId, String idempotencyKey) {
         if (!MANUAL_TYPES.contains(itemType)) {
             throw exception(ITEM_TYPE_INVALID, itemType);
         }
@@ -118,7 +131,11 @@ public class BillService {
                 guardItemChange(new cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard.ItemChange(
                         false, sessionId, bill.getId(), itemType, name, quantity, unitPrice,
                         Math.multiplyExact(unitPrice, (long) quantity), null));
-                return insertItem(bill.getId(), itemType, name, quantity, unitPrice, null, idempotencyKey);
+                BillItemDO item = newItem(bill.getId(), itemType, name, quantity, unitPrice, null, idempotencyKey);
+                item.setRefType(refType);
+                item.setRefId(refId);
+                itemMapper.insert(item);
+                return item;
             });
         } catch (DuplicateKeyException e) {
             return itemMapper.selectByIdempotencyKey(idempotencyKey);
@@ -629,6 +646,13 @@ public class BillService {
 
     private BillItemDO insertItem(Long billId, String type, String name, int quantity, long unitPrice,
                                   Long reversesItemId, String idempotencyKey) {
+        BillItemDO item = newItem(billId, type, name, quantity, unitPrice, reversesItemId, idempotencyKey);
+        itemMapper.insert(item);
+        return item;
+    }
+
+    private BillItemDO newItem(Long billId, String type, String name, int quantity, long unitPrice,
+                               Long reversesItemId, String idempotencyKey) {
         BillDO bill = billMapper.selectById(billId);
         BillItemDO item = new BillItemDO();
         item.setBillId(billId);
@@ -643,7 +667,6 @@ public class BillService {
         item.setIdempotencyKey(idempotencyKey);
         item.setCreatedAtUtc(BusinessDayUtils.utc(clock.now()));
         item.setOrigin(TradeOrigin.get());
-        itemMapper.insert(item);
         return item;
     }
 

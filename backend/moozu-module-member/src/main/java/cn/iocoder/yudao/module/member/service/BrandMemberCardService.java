@@ -30,6 +30,10 @@ import static cn.iocoder.yudao.module.member.enums.MemberBenefitErrorCodes.*;
 public class BrandMemberCardService {
 
     public static final String ANY_ITEM = "*";
+    /** 适用项可按编号登记的对象（与账单明细 ref_type 一致）：包房服务商品、钟房服务项目 */
+    public static final String REF_SVC_PRODUCT = "SVC_PRODUCT";
+    public static final String REF_CLOCK_ITEM = "CLOCK_ITEM";
+    private static final Set<String> REF_TYPES = Set.of(REF_SVC_PRODUCT, REF_CLOCK_ITEM);
 
     @Resource
     private BrandMemberCardTypeMapper cardTypeMapper;
@@ -47,8 +51,24 @@ public class BrandMemberCardService {
     /** 次数池定义（卡种 entries JSON 的元素） */
     @Data
     public static class Entry {
+        /** 适用明细名称（"*" 为任意）；按编号登记时可为空 */
         private List<String> items;
+        /** 按编号登记的适用项（商品 / 服务项目），匹配时优先 */
+        private List<ItemRef> refs;
         private Integer times;
+    }
+
+    /** 适用项编号：refType + refId 与账单明细的 ref_type / ref_id 对应；code、name 是登记时的商品 / 项目编码与名称（展示用） */
+    @Data
+    public static class ItemRef {
+        private String refType;
+        private Long refId;
+        private String code;
+        private String name;
+
+        String key() {
+            return refType + ":" + refId;
+        }
     }
 
     @Data
@@ -192,7 +212,15 @@ public class BrandMemberCardService {
             balance.setCardId(card.getId());
             balance.setMemberId(memberId);
             balance.setEntryNo(i);
-            balance.setItems(JsonUtils.toJsonString(entries.get(i).getItems()));
+            // 名称：登记的名称 + 按编号登记项的名称（展示用；也让没带编号的明细，如网关离线加单，能按名称兼容匹配）
+            List<ItemRef> refs = entries.get(i).getRefs();
+            LinkedHashSet<String> names = new LinkedHashSet<>(entries.get(i).getItems() == null ? List.of() : entries.get(i).getItems());
+            if (refs != null) {
+                refs.stream().map(ItemRef::getName).filter(StrUtil::isNotBlank).forEach(names::add);
+            }
+            balance.setItems(JsonUtils.toJsonString(names));
+            balance.setItemRefs(refs == null || refs.isEmpty() ? null
+                    : JsonUtils.toJsonString(refs.stream().map(ItemRef::key).toList()));
             balance.setTotalTimes(times);
             balance.setRemainingTimes(times);
             cardBalanceMapper.insert(balance);
@@ -243,7 +271,7 @@ public class BrandMemberCardService {
 
     /**
      * 明细名称去掉末尾的全角括号说明：钟房写账的服务明细是"项目名（工号 号，点钟）"，卡种登记的是项目名。
-     * 以后账单明细带上商品 / 项目编码后改为按编码匹配（见 docs/PRODUCT-DECISIONS.md 第 49 条）。
+     * 账单明细带商品 / 服务项目编号（ref_type / ref_id）时优先按编号匹配，名称匹配作兼容（老卡、老明细、离线明细）。
      */
     static String baseItemName(String itemName) {
         if (itemName == null) {
@@ -258,19 +286,41 @@ public class BrandMemberCardService {
      * 核销前校验（只读）：卡属于该会员、可用、未过期、适用本店，且有覆盖该明细名称、剩余次数足够的次数池（多个时取剩余最少的先用）。
      */
     public Match match(Long cardId, Long memberId, Long storeId, String itemName, int times, LocalDateTime nowUtc) {
+        return match(cardId, memberId, storeId, itemName, null, null, times, nowUtc);
+    }
+
+    /**
+     * 同上，明细带关联对象（refType + refId）时优先用按编号登记的次数池：有编号命中的次数池就只在这些池里选；
+     * 没有再按名称（含 "*"）匹配。
+     */
+    public Match match(Long cardId, Long memberId, Long storeId, String itemName, String refType, Long refId, int times,
+                       LocalDateTime nowUtc) {
         BrandMemberCardDO card = validateCard(cardId);
         if (!Objects.equals(card.getMemberId(), memberId)) {
             throw exception(CARD_NOT_EXISTS);
         }
         checkUsable(card, storeId, nowUtc);
-        BrandMemberCardBalanceDO best = null;
-        boolean applicable = false;
-        for (BrandMemberCardBalanceDO b : cardBalanceMapper.selectListByCard(cardId)) {
-            List<String> items = JsonUtils.parseArray(b.getItems(), String.class);
-            if (!items.contains(ANY_ITEM) && !items.contains(itemName) && !items.contains(baseItemName(itemName))) {
-                continue;
+        List<BrandMemberCardBalanceDO> all = cardBalanceMapper.selectListByCard(cardId);
+        List<BrandMemberCardBalanceDO> candidates = new ArrayList<>();
+        if (refType != null && refId != null) {
+            String key = refType + ":" + refId;
+            for (BrandMemberCardBalanceDO b : all) {
+                if (b.getItemRefs() != null && JsonUtils.parseArray(b.getItemRefs(), String.class).contains(key)) {
+                    candidates.add(b);
+                }
             }
-            applicable = true;
+        }
+        if (candidates.isEmpty()) {
+            for (BrandMemberCardBalanceDO b : all) {
+                List<String> items = JsonUtils.parseArray(b.getItems(), String.class);
+                if (items.contains(ANY_ITEM) || items.contains(itemName) || items.contains(baseItemName(itemName))) {
+                    candidates.add(b);
+                }
+            }
+        }
+        BrandMemberCardBalanceDO best = null;
+        boolean applicable = !candidates.isEmpty();
+        for (BrandMemberCardBalanceDO b : candidates) {
             if (b.getRemainingTimes() >= times && (best == null || b.getRemainingTimes() < best.getRemainingTimes())) {
                 best = b;
             }
@@ -446,15 +496,43 @@ public class BrandMemberCardService {
             }
             List<String> items = e.getItems() == null ? List.of() : e.getItems().stream()
                     .filter(StrUtil::isNotBlank).map(String::trim).distinct().toList();
-            if (items.isEmpty() || items.stream().anyMatch(s -> s.length() > 64)) {
-                throw exception(CARD_TYPE_INVALID, "适用明细名称必填（\"*\" 为任意），每个不超过 64 字");
+            List<ItemRef> refs = normalizeRefs(e.getRefs());
+            if ((items.isEmpty() && refs.isEmpty()) || items.stream().anyMatch(s -> s.length() > 64)) {
+                throw exception(CARD_TYPE_INVALID, "适用明细名称或适用商品 / 服务项目至少一项（\"*\" 为任意），名称每个不超过 64 字");
             }
             Entry n = new Entry();
             n.setItems(items);
+            n.setRefs(refs.isEmpty() ? null : refs);
             n.setTimes(e.getTimes());
             out.add(n);
         }
         return out;
+    }
+
+    private static List<ItemRef> normalizeRefs(List<ItemRef> refs) {
+        if (refs == null || refs.isEmpty()) {
+            return List.of();
+        }
+        if (refs.size() > 200) {
+            throw exception(CARD_TYPE_INVALID, "每个次数池最多 200 个适用商品 / 服务项目");
+        }
+        Map<String, ItemRef> out = new LinkedHashMap<>();
+        for (ItemRef r : refs) {
+            if (r == null || !REF_TYPES.contains(r.getRefType()) || r.getRefId() == null) {
+                throw exception(CARD_TYPE_INVALID, "适用项类型只能是 SVC_PRODUCT（商品）/ CLOCK_ITEM（服务项目），且编号必填");
+            }
+            ItemRef n = new ItemRef();
+            n.setRefType(r.getRefType());
+            n.setRefId(r.getRefId());
+            n.setCode(cut(StrUtil.trimToNull(r.getCode())));
+            n.setName(cut(StrUtil.trimToNull(r.getName())));
+            out.putIfAbsent(n.key(), n);
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static String cut(String s) {
+        return s == null || s.length() <= 64 ? s : s.substring(0, 64);
     }
 
 }

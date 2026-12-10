@@ -56,6 +56,8 @@ class AuditCrossTenantIsolationTest extends BaseDbUnitTest {
     @Resource
     private AiDailyReportMapper aiDailyReportMapper;
     @Resource
+    private AiReportUsageMapper aiReportUsageMapper;
+    @Resource
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -82,7 +84,9 @@ class AuditCrossTenantIsolationTest extends BaseDbUnitTest {
                 new StoreLevel<>("moozu_report_store_daily_dim", storeDailyDimMapper, this::dim, StoreDailyDimDO::getId,
                         StoreDailyDimDO::setId),
                 new StoreLevel<>("moozu_report_ai_daily", aiDailyReportMapper, this::ai, AiDailyReportDO::getId,
-                        AiDailyReportDO::setId));
+                        AiDailyReportDO::setId),
+                new StoreLevel<>("moozu_report_ai_usage", aiReportUsageMapper, this::aiUsage, AiReportUsageDO::getId,
+                        AiReportUsageDO::setId));
         for (long tenant : List.of(T1, T2)) {
             for (long store : stores.get(tenant)) {
                 in(tenant, store, () -> {
@@ -112,6 +116,9 @@ class AuditCrossTenantIsolationTest extends BaseDbUnitTest {
         AiDailyReportDO ai = ai();
         aiDailyReportMapper.insert(ai);
         put("moozu_report_ai_daily", store, ai.getId());
+        AiReportUsageDO u = aiUsage();
+        aiReportUsageMapper.insert(u);
+        put("moozu_report_ai_usage", store, u.getId());
     }
 
     // ========== 工厂 ==========
@@ -193,6 +200,20 @@ class AuditCrossTenantIsolationTest extends BaseDbUnitTest {
         a.setPushStatus(AiDailyReportDO.PUSH_PENDING);
         a.setPushCount(0);
         return a;
+    }
+
+    private AiReportUsageDO aiUsage() {
+        AiReportUsageDO u = new AiReportUsageDO();
+        u.setBusinessDate(DAY);
+        u.setGenerationMode(AiDailyReportDO.MODE_LLM_FALLBACK);
+        u.setApiCalled(1);
+        u.setInputTokens(100L);
+        u.setOutputTokens(20L);
+        u.setCacheReadTokens(0L);
+        u.setCacheCreationTokens(0L);
+        u.setFallbackReason("数字校验不过");
+        u.setCreatedAtUtc(T0);
+        return u;
     }
 
     // ========== 工具 ==========

@@ -21,6 +21,11 @@ public class AiDailyReportDO extends StoreBaseDO {
     public static final String PUSH_FAILED = "FAILED";
     public static final String PUSH_SKIPPED = "SKIPPED";
 
+    /** 生成方式：未启用大模型 / 采用大模型 / 启用了大模型但回退规则模板 */
+    public static final String MODE_TEMPLATE = "TEMPLATE";
+    public static final String MODE_LLM = "LLM";
+    public static final String MODE_LLM_FALLBACK = "LLM_FALLBACK";
+
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private LocalDate businessDate;
@@ -39,5 +44,13 @@ public class AiDailyReportDO extends StoreBaseDO {
     private Integer pushCount;
     private LocalDateTime pushedAtUtc;
     private String pushMessageId;
+    /** 最近一次生成：生成方式、回退原因、模型、token 用量（见 moozu_report_ai_usage 的逐次记录） */
+    private String generationMode;
+    private String fallbackReason;
+    private String aiModel;
+    private Long inputTokens;
+    private Long outputTokens;
+    private Long cacheReadTokens;
+    private Long cacheCreationTokens;
 
 }

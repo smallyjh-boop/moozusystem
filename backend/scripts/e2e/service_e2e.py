@@ -306,6 +306,10 @@ def main():
                                                  "idempotencyKey": key()})
     check("员工代下单同一路径（STAFF，写账 + 厨房出品单）", staff["order"]["channel"] == "STAFF"
           and staff["tickets"][0]["station"] == "KITCHEN" and len(session_detail(s1)["items"]) == 10)
+    fruit_item = next(i for i in session_detail(s1)["items"] if str(i["id"]) == str(staff["lines"][0]["billItemId"]))
+    check("点单写账明细关联商品编号（SVC_PRODUCT + 商品编号，次卡按编号匹配用），金额不变",
+          fruit_item["refType"] == "SVC_PRODUCT" and str(fruit_item["refId"]) == str(fruit["product"]["id"])
+          and fruit_item["amount"] == 5800, str({k: fruit_item.get(k) for k in ("refType", "refId", "amount")}))
     guest("POST", "/order", T2, {"lines": [{"skuId": sku["beer1"], "quantity": 3}], "idempotencyKey": key()[:32]})
     o_r1 = guest("GET", "/orders", T1)
     o_r2 = guest("GET", "/orders", T2)

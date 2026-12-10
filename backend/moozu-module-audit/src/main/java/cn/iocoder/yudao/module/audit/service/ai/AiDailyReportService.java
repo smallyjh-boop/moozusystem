@@ -5,6 +5,9 @@ import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.audit.dal.dataobject.AiDailyReportDO;
+import cn.iocoder.yudao.module.audit.dal.dataobject.AiReportUsageDO;
+import cn.iocoder.yudao.module.audit.dal.mysql.AiReportUsageMapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import cn.iocoder.yudao.module.audit.dal.dataobject.StoreDailyReportDO;
 import cn.iocoder.yudao.module.audit.dal.mysql.AiDailyReportMapper;
 import cn.iocoder.yudao.module.audit.dal.mysql.AnomalyEventMapper;
@@ -58,6 +61,8 @@ public class AiDailyReportService {
     private AuditClock auditClock;
     @Resource
     private StoreStaffMapper auditStoreStaffMapper;
+    @Resource
+    private AiReportUsageMapper aiReportUsageMapper;
 
     boolean claudeEnabled() {
         String g = auditProperties.getAiGenerator();
@@ -99,6 +104,15 @@ public class AiDailyReportService {
         row.setSuggestions(JsonUtils.toJsonString(report.suggestions()));
         row.setContentHash(hash);
         row.setGeneratedAtUtc(auditClock.nowUtc());
+        String mode = generationMode(report);
+        AiReportGenerator.Usage usage = report.usage();
+        row.setGenerationMode(mode);
+        row.setFallbackReason(truncate(report.fallbackReason(), 512));
+        row.setAiModel(usage == null ? null : truncate(usage.model(), 64));
+        row.setInputTokens(usage == null ? 0L : usage.inputTokens());
+        row.setOutputTokens(usage == null ? 0L : usage.outputTokens());
+        row.setCacheReadTokens(usage == null ? 0L : usage.cacheReadTokens());
+        row.setCacheCreationTokens(usage == null ? 0L : usage.cacheCreationTokens());
         if (existing == null) {
             row.setPushStatus(AiDailyReportDO.PUSH_PENDING);
             row.setPushCount(0);
@@ -108,11 +122,55 @@ public class AiDailyReportService {
                 row.setPushStatus(AiDailyReportDO.PUSH_PENDING);
             }
             aiDailyReportMapper.updateById(row);
+            // updateById 跳过空值：回退原因 / 模型可能从有变无，单独置空
+            aiDailyReportMapper.update(null, new LambdaUpdateWrapper<AiDailyReportDO>()
+                    .eq(AiDailyReportDO::getId, row.getId())
+                    .set(AiDailyReportDO::getFallbackReason, row.getFallbackReason())
+                    .set(AiDailyReportDO::getAiModel, row.getAiModel()));
+        }
+        if (!AiDailyReportDO.MODE_TEMPLATE.equals(mode)) {
+            recordUsage(row, mode, report);
         }
         if (changed || !AiDailyReportDO.PUSH_SENT.equals(row.getPushStatus())) {
             push(row);
         }
         return aiDailyReportMapper.selectById(row.getId());
+    }
+
+    /** 生成方式：未启用大模型 TEMPLATE；启用时采用 LLM，否则 LLM_FALLBACK */
+    String generationMode(AiReportGenerator.AiReport report) {
+        if (!claudeEnabled()) {
+            return AiDailyReportDO.MODE_TEMPLATE;
+        }
+        return ClaudeAiReportGenerator.CODE.equals(report.generator()) ? AiDailyReportDO.MODE_LLM
+                : AiDailyReportDO.MODE_LLM_FALLBACK;
+    }
+
+    /** 用量逐次记录（只追加）：启用大模型的每次生成尝试一行，含没真正调用的回退（无密钥、超上限、超时） */
+    private void recordUsage(AiDailyReportDO row, String mode, AiReportGenerator.AiReport report) {
+        AiReportGenerator.Usage usage = report.usage();
+        AiReportUsageDO u = new AiReportUsageDO();
+        u.setBusinessDate(row.getBusinessDate());
+        u.setReportId(row.getId());
+        u.setGenerationMode(mode);
+        u.setAiModel(usage == null ? null : truncate(usage.model(), 64));
+        u.setApiCalled(usage == null ? 0 : 1);
+        u.setInputTokens(usage == null ? 0L : usage.inputTokens());
+        u.setOutputTokens(usage == null ? 0L : usage.outputTokens());
+        u.setCacheReadTokens(usage == null ? 0L : usage.cacheReadTokens());
+        u.setCacheCreationTokens(usage == null ? 0L : usage.cacheCreationTokens());
+        u.setFallbackReason(truncate(report.fallbackReason(), 512));
+        u.setCreatedAtUtc(auditClock.nowUtc());
+        aiReportUsageMapper.insert(u);
+    }
+
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+
+    /** 当前门店某营业日的用量逐次记录 */
+    public List<AiReportUsageDO> usageList(LocalDate businessDate) {
+        return aiReportUsageMapper.selectListByBusinessDate(businessDate);
     }
 
     /** 推送（模拟通道）：配置关闭时记 SKIPPED */

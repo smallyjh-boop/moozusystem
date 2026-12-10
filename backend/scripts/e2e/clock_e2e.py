@@ -374,6 +374,8 @@ def main():
     item1 = next(i for i in items1 if sid(i["id"]) == sid(f1["billItemId"]))
     check("明细幂等键 = clock:钟单号，数量 2 × 单价 19800", item1["idempotencyKey"] == f"clock:{o1['id']}"
           and item1["quantity"] == 2 and item1["unitPrice"] == 19800)
+    check("明细关联服务项目编号（CLOCK_ITEM + 项目编号，次卡按编号匹配用）", item1["refType"] == "CLOCK_ITEM"
+          and sid(item1["refId"]) == sid(order_detail(o1["id"])["order"]["itemId"]), str({k: item1.get(k) for k in ("refType", "refId")}))
     c = {no: order_detail(o["id"])["commission"] for no, o in (("001", o1), ("002", o2), ("006", o6), ("003", o3))}
     check("提成 001（初级 20%，轮钟）= 39600 × 0.2 = 7920", c["001"]["commissionAmount"] == 7920
           and c["001"]["ruleId"] == "clock-commission" and c["001"]["ruleVersion"] == 1 and c["001"]["detail"])

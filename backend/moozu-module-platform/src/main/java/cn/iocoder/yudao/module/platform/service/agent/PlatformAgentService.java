@@ -155,6 +155,17 @@ public class PlatformAgentService {
         }
     }
 
+    /** 名下品牌的经营主体（开店向导选主体用；只返回编号、名称、国家、状态） */
+    public record AgentLegalEntity(Long id, String name, String countryCode, Integer status) {
+    }
+
+    /** 实施：名下品牌的经营主体列表（在该品牌上下文中执行） */
+    public List<AgentLegalEntity> implementLegalEntityList(Long brandTenantId) {
+        checkImplement(brandTenantId);
+        return TenantUtils.execute(brandTenantId, () -> storeService.getLegalEntityList().stream()
+                .map(e -> new AgentLegalEntity(e.getId(), e.getName(), e.getCountryCode(), e.getStatus())).toList());
+    }
+
     /** 实施：为名下品牌登记经营主体（在该品牌上下文中执行） */
     public Long implementLegalEntity(AgentLegalEntityReqVO reqVO) {
         checkImplement(reqVO.getBrandTenantId());

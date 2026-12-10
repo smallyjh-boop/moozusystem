@@ -50,6 +50,15 @@ public class AgentPortalController {
         return success(agentService.myCommissions());
     }
 
+    @GetMapping("/legal-entities")
+    @Operation(summary = "实施：名下品牌的经营主体列表（开店向导选主体）")
+    @PreAuthorize("@ss.hasPermission('platform:agent-portal:implement')")
+    public CommonResult<List<PlatformAgentService.AgentLegalEntity>> legalEntities(
+            @RequestParam("brandTenantId") Long brandTenantId) {
+        tenantGuard.requirePlatform();
+        return success(agentService.implementLegalEntityList(brandTenantId));
+    }
+
     @PostMapping("/legal-entity")
     @Operation(summary = "实施：为名下品牌登记经营主体")
     @PreAuthorize("@ss.hasPermission('platform:agent-portal:implement')")

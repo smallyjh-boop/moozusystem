@@ -80,7 +80,9 @@ public class MemberBenefitCheckoutService {
                                 .anyMatch(b -> billItemId.equals(b.getRefId()))) {
                             throw exception(BENEFIT_ITEM_DEDUCTED);
                         }
-                        matched[0] = brandMemberCardService.match(cardId, memberId, storeId, item.getName(), item.getQuantity(), ctx.nowUtc());
+                        // 明细带商品 / 服务项目编号时优先按编号匹配，名称兼容
+                        matched[0] = brandMemberCardService.match(cardId, memberId, storeId, item.getName(),
+                                item.getRefType(), item.getRefId(), item.getQuantity(), ctx.nowUtc());
                         target[0] = item;
                         return Math.min(item.getAmount(), ctx.bill().getAmountDue());
                     }

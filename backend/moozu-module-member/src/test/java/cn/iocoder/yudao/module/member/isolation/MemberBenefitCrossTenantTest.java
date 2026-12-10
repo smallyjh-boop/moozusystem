@@ -115,6 +115,90 @@ class MemberBenefitCrossTenantTest extends BaseDbUnitTest {
         }
     }
 
+    private static BrandMemberCardService.ItemRef ref(String type, long id, String code, String name) {
+        BrandMemberCardService.ItemRef r = new BrandMemberCardService.ItemRef();
+        r.setRefType(type);
+        r.setRefId(id);
+        r.setCode(code);
+        r.setName(name);
+        return r;
+    }
+
+    @Test
+    void cardMatchesByRefFirstThenName() {
+        Long ma = open(A, "13800002011");
+        // 套餐卡：池 0 按编号登记足疗项目（CLOCK_ITEM:501）2 次；池 1 任意明细 10 次；池 2 按编号登记果盘商品（SVC_PRODUCT:888）
+        BrandMemberCardService.Entry foot = new BrandMemberCardService.Entry();
+        foot.setRefs(List.of(ref("CLOCK_ITEM", 501, "FOOT60", "足疗60分钟")));
+        foot.setTimes(2);
+        BrandMemberCardService.Entry any = new BrandMemberCardService.Entry();
+        any.setItems(List.of("*"));
+        any.setTimes(10);
+        BrandMemberCardService.Entry fruit = new BrandMemberCardService.Entry();
+        fruit.setRefs(List.of(ref("SVC_PRODUCT", 888, "FRUIT", "果盘"), ref("SVC_PRODUCT", 888, "FRUIT", "果盘")));
+        fruit.setTimes(3);
+        BrandMemberCardService.CardTypeSave req = new BrandMemberCardService.CardTypeSave();
+        req.setCode("PKG-REF");
+        req.setName("编号套餐卡");
+        req.setEntries(List.of(foot, any, fruit));
+        req.setValidDays(30);
+        req.setPrice(50000L);
+        req.setCurrency("CNY");
+        BrandMemberCardTypeDO type = in(A, () -> brandMemberCardService.saveType(req));
+        // 卡种快照：refs 去重
+        List<BrandMemberCardService.Entry> entries = in(A, () -> brandMemberCardService.entries(type));
+        assertEquals(1, entries.get(2).getRefs().size());
+        BrandMemberCardDO card = sell(A, ma, type, "sale-ref");
+        List<BrandMemberCardBalanceDO> balances = in(A, () -> cardBalanceMapper.selectListByCard(card.getId()));
+        balances.sort(java.util.Comparator.comparing(BrandMemberCardBalanceDO::getEntryNo));
+        assertTrue(balances.get(0).getItemRefs().contains("CLOCK_ITEM:501"));
+        assertTrue(balances.get(0).getItems().contains("足疗60分钟"), "按编号登记项的名称进 items（展示 + 名称兼容）");
+        assertNull(balances.get(1).getItemRefs());
+
+        // 编号命中：只在编号池里选（不会落到剩余更多的"任意"池）
+        BrandMemberCardService.Match m = in(A, () -> brandMemberCardService.match(card.getId(), ma, 11L,
+                "足疗60分钟（101 号，点钟）", "CLOCK_ITEM", 501L, 1, NOW));
+        assertEquals(0, m.balance().getEntryNo());
+        // 名字被改过的明细也按编号命中
+        m = in(A, () -> brandMemberCardService.match(card.getId(), ma, 11L, "西瓜拼盘（大）", "SVC_PRODUCT", 888L, 1, NOW));
+        assertEquals(2, m.balance().getEntryNo());
+        // 编号不在任何池：按名称兼容（"*"）
+        m = in(A, () -> brandMemberCardService.match(card.getId(), ma, 11L, "可乐（听）", "SVC_PRODUCT", 777L, 1, NOW));
+        assertEquals(1, m.balance().getEntryNo());
+        // 没带编号的明细（老明细 / 网关离线）：按名称
+        m = in(A, () -> brandMemberCardService.match(card.getId(), ma, 11L, "啤酒", null, null, 1, NOW));
+        assertEquals(1, m.balance().getEntryNo());
+        // 编号池次数不够：不退回到名称池，报次数不足
+        ServiceException e = assertThrows(ServiceException.class, () -> in(A, () -> brandMemberCardService.match(card.getId(), ma,
+                11L, "足疗60分钟", "CLOCK_ITEM", 501L, 3, NOW)));
+        assertEquals(CARD_TIMES_NOT_ENOUGH.getCode(), e.getCode());
+
+        // 只按编号登记的次卡：编号不符且名称不符 → 不适用
+        BrandMemberCardService.Entry onlyRef = new BrandMemberCardService.Entry();
+        onlyRef.setRefs(List.of(ref("SVC_PRODUCT", 888, "FRUIT", "果盘")));
+        onlyRef.setTimes(1);
+        BrandMemberCardService.CardTypeSave req2 = new BrandMemberCardService.CardTypeSave();
+        req2.setCode("FRUIT-REF");
+        req2.setName("果盘次卡");
+        req2.setEntries(List.of(onlyRef));
+        req2.setValidDays(30);
+        req2.setPrice(1000L);
+        req2.setCurrency("CNY");
+        BrandMemberCardTypeDO t2 = in(A, () -> brandMemberCardService.saveType(req2));
+        BrandMemberCardDO c2 = sell(A, ma, t2, "sale-ref-2");
+        e = assertThrows(ServiceException.class, () -> in(A, () -> brandMemberCardService.match(c2.getId(), ma, 11L,
+                "西瓜", "SVC_PRODUCT", 999L, 1, NOW)));
+        assertEquals(CARD_ITEM_NOT_APPLICABLE.getCode(), e.getCode());
+
+        // 非法类型 / 缺编号
+        BrandMemberCardService.Entry bad = new BrandMemberCardService.Entry();
+        bad.setRefs(List.of(ref("ROOM", 1, null, null)));
+        bad.setTimes(1);
+        req2.setEntries(List.of(bad));
+        e = assertThrows(ServiceException.class, () -> in(A, () -> brandMemberCardService.saveType(req2)));
+        assertEquals(CARD_TYPE_INVALID.getCode(), e.getCode());
+    }
+
     @Test
     void cardsAreIsolatedAndConcurrentRedeemNeverOverdraws() throws Exception {
         Long ma = open(A, "13800002001");

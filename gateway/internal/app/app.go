@@ -62,6 +62,13 @@ func New(cfg *config.Config) (*App, error) {
 		switch r.Driver {
 		case "", "sim":
 			d = relay.NewSim(r.FailFirst)
+		case "modbus-tcp":
+			unit := 1
+			if r.UnitID != nil {
+				unit = *r.UnitID
+			}
+			d = &relay.ModbusTCP{Addr: r.Addr, UnitID: byte(unit), Coil: uint16(r.Coil),
+				Timeout: time.Duration(r.TimeoutMs) * time.Millisecond, Retries: retries(r.Retries, 2), Verify: r.Verify}
 		default:
 			return nil, fmt.Errorf("未知继电器驱动 %q（真实驱动实现 relay.Driver 后在这里注册）", r.Driver)
 		}
@@ -76,6 +83,9 @@ func New(cfg *config.Config) (*App, error) {
 				path = filepath.Join(cfg.DataDir, p.DeviceCode+".escpos")
 			}
 			printers[p.DeviceCode] = &printer.SimFile{Path: path}
+		case "tcp9100":
+			printers[p.DeviceCode] = &printer.TCP{Addr: p.Addr, Timeout: time.Duration(p.TimeoutMs) * time.Millisecond,
+				Retries: retries(p.Retries, 1), StatusQuery: p.StatusQuery}
 		default:
 			return nil, fmt.Errorf("未知打印驱动 %q", p.Driver)
 		}
@@ -90,6 +100,18 @@ func New(cfg *config.Config) (*App, error) {
 		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion}, a.event)
 	a.channel.LocalAuthority = func() bool { return a.pos.PendingCount() > 0 }
 	return a, nil
+}
+
+// retries 配置的重试次数：0（未填）取默认值，负数表示不重试
+func retries(v, def int) int {
+	switch {
+	case v < 0:
+		return 0
+	case v == 0:
+		return def
+	default:
+		return v
+	}
 }
 
 func (a *App) event(format string, args ...any) {
