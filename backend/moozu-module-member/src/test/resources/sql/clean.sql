@@ -1,0 +1,9 @@
+DELETE FROM "moozu_global_account";
+DELETE FROM "moozu_global_account_wechat";
+DELETE FROM "moozu_account_link";
+DELETE FROM "moozu_member_level";
+DELETE FROM "moozu_member";
+DELETE FROM "moozu_member_tag";
+DELETE FROM "moozu_member_visit";
+DELETE FROM "moozu_member_store_stat";
+DELETE FROM "moozu_member_pii_audit";

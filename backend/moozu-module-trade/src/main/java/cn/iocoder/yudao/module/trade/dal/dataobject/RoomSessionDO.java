@@ -26,4 +26,6 @@ public class RoomSessionDO extends StoreBaseDO {
     private String idempotencyKey;
     /** 写入来源：CLOUD / GATEWAY / GATEWAY_OFFLINE，见 TradeOrigin */
     private String origin;
+    /** 绑定的品牌会员（空为散客），结账计价按会员等级 */
+    private Long memberId;
 }

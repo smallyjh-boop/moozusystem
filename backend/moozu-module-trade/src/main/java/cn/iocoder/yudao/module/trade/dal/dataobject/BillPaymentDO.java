@@ -27,4 +27,8 @@ public class BillPaymentDO extends StoreBaseDO {
     private LocalDateTime paidAtUtc;
     /** 写入来源：CLOUD / GATEWAY / GATEWAY_OFFLINE，见 TradeOrigin */
     private String origin;
+    /** 储值支付：储值账户所属会员 */
+    private Long svMemberId;
+    /** 代付：会话绑定的会员与储值账户所属会员不同，收银明确选择了代付 */
+    private Boolean proxyPay;
 }

@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.trade.service.rule;
 
 import cn.iocoder.yudao.framework.rules.PricingEngine;
 import cn.iocoder.yudao.framework.rules.RuleException;
+import cn.iocoder.yudao.module.member.api.BrandMemberTradeApi.MemberPricing;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.RoomOccupancyDO;
 import jakarta.annotation.Resource;
@@ -13,6 +14,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,12 +47,23 @@ public class RoomPricingService {
     }
 
     public Result price(StoreDO store, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount) {
+        return price(store, segments, nowUtc, goodsAmount, MemberPricing.NONE);
+    }
+
+    /**
+     * 计价。member 为会话绑定的会员身份（已按会员通用范围判定）：规则表达式可用 isMember / memberLevel，
+     * 会员等级折扣通过 discountBps 表达式生效；计价过程里记录会员编号与判定结果，便于回放。
+     */
+    public Result price(StoreDO store, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount,
+                        MemberPricing member) {
         ObjectNode in = RuleService.MAPPER.createObjectNode();
         in.put("ruleId", store.getRoomPricingRuleId());
         in.put("timezone", store.getTimezone());
         in.put("currency", store.getCurrency());
         in.put("goodsAmount", Math.max(0, goodsAmount));
-        in.put("isMember", false);
+        ObjectNode memberNode = in.putObject("member");
+        memberNode.put("isMember", member.isMember());
+        memberNode.put("level", member.level() == null ? "" : member.level());
         ArrayNode segs = in.putArray("segments");
         segments.stream().sorted((a, b) -> a.getStartAtUtc().compareTo(b.getStartAtUtc())).forEach(s -> {
             ObjectNode n = segs.addObject();
@@ -79,7 +92,14 @@ public class RoomPricingService {
         }
         result.setDiscountAmount(((Number) out.get("discountAmount")).longValue());
         result.setMinChargeTopUp(((Number) out.get("minChargeTopUp")).longValue());
-        result.setDetailJson(RuleService.MAPPER.writeValueAsString(out));
+        Map<String, Object> memberDetail = new LinkedHashMap<>();
+        memberDetail.put("memberId", member.memberId() == null ? null : String.valueOf(member.memberId()));
+        memberDetail.put("isMember", member.isMember());
+        memberDetail.put("level", member.level());
+        memberDetail.put("note", member.note());
+        Map<String, Object> detail = new LinkedHashMap<>(out);
+        detail.put("member", memberDetail);
+        result.setDetailJson(RuleService.MAPPER.writeValueAsString(detail));
         return result;
     }
 

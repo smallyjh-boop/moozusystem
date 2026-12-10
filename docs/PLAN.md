@@ -27,6 +27,8 @@
 
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
+- [x] T10：会员档案（MVP）｜`moozu-module-member`：品牌会员（同一手机号在各品牌独立，手机号只在全局账号里存密文 + 盲索引，界面脱敏，明文需 member:mobile:view 且写审计）、等级表（门槛自动升级、折扣经规则表达式 discountBps 生效）、标签、到店统计（结账 PAID 同一事务内记录，按账单幂等）、会话绑定会员、储值归属校验与代付记录、会员通用范围 member.scope（BRAND / HOME_STORE）｜Flyway `postgresql/V2.7.0`（菜单 900400–900407）｜验收：`backend/scripts/e2e/member_e2e.py` 74 项
+  - 剩余：门店组（指定门店集合）通用范围；小程序登录与微信绑定接口（服务方法已预留）；换手机号；会员注销（销毁个人信息）；门店迁移带会员档案；标签人群大时改联表分页；储值"散客持卡消费"与"跨店消费是否计到店"等规则待产品确认
 
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
