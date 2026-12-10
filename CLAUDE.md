@@ -1,0 +1,56 @@
+# 项目说明（Claude 每次会话自动读取，保持简短）
+
+## 项目
+- 名称：moozusystem（K歌沐足融合店 SaaS）
+- 一句话：给 K歌+沐足融合店用的多租户 SaaS，"一张单管全店"：房态、统一账单、钟房、收银、点歌、会员、防飞单；大陆与海外同时做
+- 当前阶段：动手前验证（底座搭建 + 6 个原型验证），见 `docs/PLAN.md`
+- 架构方案（必读）：`docs/architecture-evaluation.md`
+
+## 技术栈
+- 后端：芋道 ruoyi-vue-pro `master-jdk25` 一次性 fork（JDK 25 + Spring Boot 4.1），模块化单体，目录 `backend/`
+- 数据库：MySQL 8（默认）/ PostgreSQL（评估中），Flyway 管理；Redis 7
+- 规则引擎：CEL + 决策表，Java 与 Go 共用同一份规则（原型 `rules-poc/`）
+- 实时与设备：NATS（MQTT）+ 设备影子，WebSocket 网关（原型 `realtime-poc/`）
+- 门店网关：Go；播放盒：Android（Kotlin）；前端：uni-app + Vue 3（尚未建）
+
+## 常用命令（构建前必须 UTF-8 环境，芋道测试资源里有中文文件名）
+- 环境：`export LC_ALL=C.UTF-8 LANG=C.UTF-8 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64`
+- 起依赖：`service mysql start && redis-server --daemonize yes`（本地库 `ruoyi-vue-pro`，root/123456，仅开发用）
+- 构建：`cd backend && mvn -q -B install -DskipTests`
+- 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
+- 测试：`cd backend && mvn -q -B test`
+- 规则原型：`cd rules-poc/java && mvn -q test`；`cd rules-poc/go && go test ./...`
+
+## 目录结构
+- `backend/`：芋道 fork（只保留 system、infra 模块），上游信息见 `backend/UPSTREAM.md`
+- `backend/yudao-server/src/main/resources/db/migration/{mysql,postgresql}/`：Flyway 脚本
+- `rules-poc/`、`realtime-poc/`：验证原型，不是正式代码
+- `docs/`：架构方案、PLAN.md、HANDOVER.md
+
+## 规范（详见架构方案第 3、6、9、12 节）
+- 业务代码放我们自己的 `yudao-module-*` 模块；改芋道核心代码要记入 `backend/UPSTREAM.md` 补丁清单
+- 门店级表必须带 `tenant_id` + `store_id`；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
+- 金额：最小货币单位 long + 币种，绝不用浮点；时间存 UTC，门店带时区；营业日写入时算好存列
+- 账单明细只追加；储值用条件原子扣减 + 流水 + 幂等键；领域事件走发件箱表
+- 表结构变更只能新增 Flyway 脚本（`V<版本>__<说明>.sql`），先扩后缩，不改已发布脚本
+- 不做进程内租户插件；定制走配置、规则、开放 API、Webhook
+- 新功能必须附带测试；资金类功能必须有并发测试
+- 提交信息：`feat: / fix: / refactor: / docs:` + 中文说明
+
+## 禁止
+- 不要修改已发布的 Flyway 脚本
+- 不要提交 `.env`、密钥、`target/`、`bin/`、压测结果大文件
+- 不要自行引入新的重量级中间件（K8s、Doris、Kafka 等），阶段 A 只用托管库 + Redis + 应用机
+- 不要一次性大范围重构，除非我明确要求
+
+## 工作方式（省 token）
+- 开始新任务前先读 `docs/HANDOVER.md` 和 `docs/PLAN.md`
+- 大范围查找交给 `code-searcher`；跑测试交给 `test-runner`；翻译交给 `translator`；审查交给 `reviewer`
+- 只读完成任务所需的文件；不读 target、node_modules、日志、大 SQL
+- 回复简洁：说改了什么、为什么
+- 任务做完后更新 `docs/HANDOVER.md`
+
+## Compact instructions（自动压缩上下文时保留什么）
+- 保留：当前任务和进度、改过的文件路径、未解决的报错、已做的决定和原因、下一步
+- 丢弃：已读文件的全文、命令完整日志、已解决问题的排查过程
+- 压缩前如有重要进展，先更新 `docs/HANDOVER.md`
