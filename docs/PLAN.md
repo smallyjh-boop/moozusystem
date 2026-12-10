@@ -32,6 +32,8 @@
 
 - [x] K1：统一点歌层（MVP，云端部分 + 模拟曲库 + 模拟播放盒）｜`backend/moozu-module-karaoke`、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_player_box.py`｜验收：`backend/scripts/e2e/karaoke_e2e.py` 51 项 + 适配器契约测试
   - 剩余：扫码会话级顾客令牌；接 NATS/MQTT（指令 QoS0 + 快照保留消息，长轮询降级）；全民K歌 IOT / KaraFun / 视易K米 适配器（等文档与测试 appid）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁到分析存储；会话 member_id（会员模块 V2.7.x 合入后接）；播放盒一机一证
+- [x] T11：MVP 钟房与技师｜`backend/moozu-module-clock`：服务项目、技师档案（关联后台用户 + 门店员工 TECHNICIAN）与技能、轮钟队列（门店锁行串行，策略 `clock.rotation.strategy`、`clock.rotation.requestedKeepsPosition`）、钟单（轮钟/点钟/上钟/加钟/退钟/下钟）、同一技师同一时段一个钟（PG 排他约束 btree_gist + 应用层）、加钟顾客扫码确认（一次性令牌，超时作废，防飞单审计）、下钟写账单 SERVICE + 规则引擎提成存档、有未下钟技师不能结账（交易模块 SessionCloseGuard 扩展点）、钟房看板、技师端｜Flyway `postgresql/V2.6.0`（菜单 900300–900341）｜验收：`backend/scripts/e2e/clock_e2e.py` 72 项
+  - 剩余：小程序端确认加钟页面；转房时迁移进行中的钟（目前钟单留在原包房，下钟仍写同一会话账单）；`/admin-api/clock/` 纳入门店租约守卫（网关离线时钟房怎么记）；借调技师提成归属店与排钟店分开记；技师跨门店业绩汇总；到钟提醒（延迟消息）；待产品确认的业务规则见 HANDOVER
 
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）

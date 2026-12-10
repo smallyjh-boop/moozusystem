@@ -189,6 +189,23 @@ class SessionCancelServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void closeGuardBlocksCancel() {
+        // 扩展点（如钟房"有未下钟的技师"）抛异常 → 取消中止，不写审计
+        cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard guard = (ids, action) -> {
+            assertEquals(List.of(SESSION), ids);
+            assertEquals(cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard.Action.CANCEL, action);
+            throw new ServiceException(1_103_002_006, "有未下钟的技师");
+        };
+        org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard> provider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.orderedStream()).thenAnswer(inv -> java.util.stream.Stream.of(guard));
+        ReflectionTestUtils.setField(service, "closeGuards", provider);
+        assertEquals(1_103_002_006, code(() -> service.cancel(SESSION, null, "k1", 100L, true)));
+        verify(auditMapper, never()).insert(any(SessionCancelAuditDO.class));
+    }
+
+    @Test
     void idempotentReplay() {
         SessionCancelAuditDO existing = new SessionCancelAuditDO();
         when(auditMapper.selectByIdempotencyKey("k1")).thenReturn(existing);

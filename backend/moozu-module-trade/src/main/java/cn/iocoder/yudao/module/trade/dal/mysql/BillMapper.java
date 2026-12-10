@@ -28,6 +28,10 @@ public interface BillMapper extends BaseMapperX<BillDO> {
     @Update("UPDATE moozu_bill SET item_seq = item_seq + 1 WHERE id = #{id} AND status = 'OPEN'")
     int nextItemSeqIfOpen(@Param("id") Long id);
 
+    /** 只取行锁不改数据：只在 OPEN 时成功（钟房派钟 / 下钟先锁账单头，与结账互斥） */
+    @Update("UPDATE moozu_bill SET item_seq = item_seq WHERE id = #{id} AND status = 'OPEN'")
+    int lockIfOpen(@Param("id") Long id);
+
     /** 内部占号（结账流程内追加房费、冲销行），不校验状态，调用方已持有行锁 */
     @Update("UPDATE moozu_bill SET item_seq = item_seq + 1 WHERE id = #{id}")
     int nextItemSeq(@Param("id") Long id);

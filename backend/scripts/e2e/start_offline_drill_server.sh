@@ -20,6 +20,7 @@ GRANT CONNECT ON DATABASE $DB TO moozu_app, moozu_platform;
 GRANT USAGE ON SCHEMA public TO moozu_app, moozu_platform;
 ALTER DEFAULT PRIVILEGES FOR ROLE moozu_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO moozu_app, moozu_platform;
 ALTER DEFAULT PRIVILEGES FOR ROLE moozu_owner IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO moozu_app, moozu_platform;
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 SQL
 cp "$JAR_SRC" "$WORK/t6-cloud.jar"
 export LC_ALL=C.UTF-8 LANG=C.UTF-8

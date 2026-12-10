@@ -72,6 +72,8 @@ public class BillService {
     @Resource
     private TradeClock clock;
     @Resource
+    private org.springframework.beans.factory.ObjectProvider<SessionCloseGuard> closeGuards;
+    @Resource
     private BrandMemberTradeApi memberApi;
 
     // ==================== 明细 ====================
@@ -144,6 +146,8 @@ public class BillService {
                 throw exception(BILL_NOT_OPEN);
             }
             List<Long> sessionIds = sessionGroup(sessionId);
+            // 扩展点：如钟房模块"有未下钟的技师不能结账"（已持有账单行锁，与派钟 / 下钟互斥）
+            closeGuards.orderedStream().forEach(g -> g.beforeClose(sessionIds, SessionCloseGuard.Action.SETTLE));
             long settleMark = nowUtc.toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
             String keyPrefix = "settle:" + bill.getId() + ":" + settleMark + ":";
             List<RoomOccupancyDO> segments = occupancyMapper.selectListBySessions(sessionIds);
@@ -312,6 +316,11 @@ public class BillService {
 
     public List<BillItemDO> getItems(Long sessionId) {
         return itemMapper.selectListByBillIds(billGroupIds(sessionGroup(sessionId)));
+    }
+
+    /** 会话本身 + 并入它的会话（给钟房等模块用） */
+    public List<Long> getSessionGroup(Long sessionId) {
+        return sessionGroup(sessionId);
     }
 
     public List<BillPaymentDO> getPayments(Long billId) {

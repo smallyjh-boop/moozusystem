@@ -1,0 +1,9 @@
+DELETE FROM "moozu_clock_service_item";
+DELETE FROM "moozu_clock_technician";
+DELETE FROM "moozu_clock_technician_skill";
+DELETE FROM "moozu_clock_queue";
+DELETE FROM "moozu_clock_rotation";
+DELETE FROM "moozu_clock_order";
+DELETE FROM "moozu_clock_extension";
+DELETE FROM "moozu_clock_commission";
+DELETE FROM "moozu_clock_audit";
