@@ -36,6 +36,12 @@ public class MoozuStoreAutoConfiguration {
     }
 
     @Bean
+    public MybatisExceptionTranslatorWarmup mybatisExceptionTranslatorWarmup(
+            org.springframework.beans.factory.ObjectProvider<org.mybatis.spring.SqlSessionTemplate> templates) {
+        return new MybatisExceptionTranslatorWarmup(templates);
+    }
+
+    @Bean
     public StoreIgnoreAspect storeIgnoreAspect() {
         return new StoreIgnoreAspect();
     }

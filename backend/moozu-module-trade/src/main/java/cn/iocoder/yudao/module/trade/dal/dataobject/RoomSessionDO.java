@@ -24,4 +24,6 @@ public class RoomSessionDO extends StoreBaseDO {
     private LocalDateTime openedAtUtc;
     private LocalDateTime closedAtUtc;
     private String idempotencyKey;
+    /** 写入来源：CLOUD / GATEWAY / GATEWAY_OFFLINE，见 TradeOrigin */
+    private String origin;
 }

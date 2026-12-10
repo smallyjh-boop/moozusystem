@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则原型：`cd rules-poc/java && mvn -q test`；`cd rules-poc/go && go test ./...`
 
 ## 目录结构
@@ -29,8 +29,9 @@
   - `moozu-module-store`：经营主体、门店、楼层、包房、客位、门店员工、全局身份
   - `moozu-framework-rules`：计价与提成规则引擎（CEL + 决策表，与 Go 网关共用共享用例）
   - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
+  - `moozu-module-edge`：门店租约（fencing token）、交易写入租约守卫、网关离线命令重放、离线日报
 - `backend/yudao-server/src/main/resources/db/migration/{mysql,postgresql}/`：Flyway 脚本
-- `rules-poc/`、`realtime-poc/`：验证原型，不是正式代码
+- `rules-poc/`、`realtime-poc/`、`gateway-poc/`（Go 门店网关）：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
 ## 规范（详见架构方案第 3、6、9、12 节）

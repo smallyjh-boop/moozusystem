@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.trade.service.rule.RoomPricingService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
+import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import cn.iocoder.yudao.module.trade.service.fee.RoomFeeCalculator;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import cn.iocoder.yudao.module.trade.service.sv.StoredValueService;
@@ -246,6 +247,7 @@ public class BillService {
                 payment.setBusinessDate(bill.getBusinessDate());
                 payment.setIdempotencyKey(idempotencyKey);
                 payment.setPaidAtUtc(nowUtc);
+                payment.setOrigin(TradeOrigin.get());
                 paymentMapper.insert(payment);
                 if (billMapper.markPaidIfFull(billId, nowUtc) == 1) {
                     closeSessions(bill.getSessionId(), nowUtc);
@@ -340,6 +342,7 @@ public class BillService {
         item.setBusinessDate(bill.getBusinessDate());
         item.setIdempotencyKey(idempotencyKey);
         item.setCreatedAtUtc(BusinessDayUtils.utc(clock.now()));
+        item.setOrigin(TradeOrigin.get());
         itemMapper.insert(item);
         return item;
     }

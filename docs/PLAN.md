@@ -18,7 +18,8 @@
 - [x] T8：房费接入规则引擎｜`moozu-framework-rules`（自 rules-poc 产品化，Jackson 3 下 45 条共享用例仍一致）、规则版本存库、门店绑定、结账按规则计价并存计价过程｜验收：`backend/scripts/e2e/rule_pricing_e2e.py` 18 项
 - [x] T5：实时与设备原型（NATS + 设备影子 + WebSocket 压测）｜`realtime-poc/`｜验收：压测报告（README）
   - 结论：设备侧改为"状态走保留消息+对账、事件走 QoS0+应用层确认"，已改架构方案第 7 节；NATS 集群、TLS、真实网络、长稳未测
-- [ ] T6：离线演练：网关断网 + 顾客 4G 下单，验证租约制
+- [x] T6：离线演练：网关断网 + 顾客 4G 下单，验证租约制｜`backend/moozu-module-edge`、`gateway-poc/`｜验收：`backend/scripts/e2e/offline_drill_e2e.py` 44 项通过
+  - 剩余：4G 下单改"排队转发"而非拒绝；一机一证 mTLS；两级租约（心跳 / 离线营业租约）；epoch 校验进业务事务；计价接 CEL 规则；PG 版 V2.3.0（详见 `gateway-poc/README.md` 第 5、6 节）
 - [x] T7：门店迁移演练：一家门店迁到另一租户，出余额核对报告（`backend/scripts/e2e/store_migration_e2e.py` 24 项）
   - 剩余：跨单元迁移（导出 → 改写 → 导入）；共享会员储值的划转流程（目前只出清单，线下按协议处理）；会员档案模块建好后一起迁移
 
