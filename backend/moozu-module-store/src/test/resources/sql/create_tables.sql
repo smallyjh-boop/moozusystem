@@ -200,3 +200,47 @@ CREATE TABLE IF NOT EXISTS "moozu_config_store" (
     PRIMARY KEY ("id"),
     UNIQUE ("tenant_id", "store_id", "config_key")
 );
+
+-- 与 Flyway postgresql/V2.9.0__moozu_floor_map.sql 保持一致（楼层地图、定位码）；H2 没有 jsonb，用 text 存 JSON，部分唯一索引省略
+CREATE TABLE IF NOT EXISTS "moozu_floor_map" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "store_id" bigint NOT NULL,
+    "floor_id" bigint NOT NULL,
+    "status" varchar(16) NOT NULL,
+    "version" int NOT NULL DEFAULT 0,
+    "revision" int NOT NULL DEFAULT 1,
+    "canvas_width" int NOT NULL,
+    "canvas_height" int NOT NULL,
+    "background_url" varchar(512),
+    "elements" text NOT NULL,
+    "staff_json" text,
+    "customer_json" text,
+    "published_at_utc" timestamp(3),
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_floor_map_locator" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "store_id" bigint NOT NULL,
+    "code" varchar(32) NOT NULL,
+    "name" varchar(64) NOT NULL,
+    "floor_id" bigint NOT NULL,
+    "x" int NOT NULL,
+    "y" int NOT NULL,
+    "heading_deg" int NOT NULL DEFAULT 0,
+    "status" smallint NOT NULL DEFAULT 0,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    UNIQUE ("tenant_id", "store_id", "code", "deleted")
+);

@@ -48,11 +48,17 @@
     - 看板 `GET /clock/board`；技师端 `/clock/tech/my|performance|work-status|report-start|report-finish|request-extension`（登录用户须有技师档案，只能操作自己的钟）
     - Flyway 只写 PG：`postgresql/V2.6.0__moozu_clock.sql`（菜单 900300–900341，9 张表全部开 RLS）；`init-postgres.sql` 与演练启动脚本加了 `CREATE EXTENSION IF NOT EXISTS btree_gist`
     - 测试：单元（ClockRulesTest、ClockOrderServiceTest、SessionCancelServiceTest 新增守卫用例）、H2 交叉隔离 `ClockCrossTenantIsolationTest`（模块自带建表脚本，已加进 CI 隔离测试列表）；端到端 `backend/scripts/e2e/clock_e2e.py` 72 项在 PG 16（库 moozu_h、端口 48084）连跑两次通过，原有 4 套端到端在同一实例上回归通过；已加进 CI postgres-e2e
+  - T12 管理后台前端 + 楼层地图后端（2026-12-10）：
+    - 后端 `moozu-module-store` 的 `service/map` + `controller/admin/map`：楼层地图表 `moozu_floor_map`（每层一份草稿 + 只追加的已发布版本，元素 jsonb，修订号乐观锁）、定位码表 `moozu_floor_map_locator`（带朝向）；接口 `/store/floor-map/*`（floor-list、draft、save-draft、generate-draft、publish、published、published-list、locator/list|save|delete|resolve）；发布校验包房存在、属于本门店本楼层、不重复，版本 +1，生成员工版 / 顾客版（顾客版去掉仅员工元素、员工备注、房型、客位数，两版都不含状态）
+    - 房态聚合 `GET /store/room-status/list`：基础状态（空闲 / K歌中 / 足疗中 / K歌+足疗 / 维修停用；待清洁、预订 TODO）+ 叠加标记（SETTLING 结账中、SETTLE_STALE 结账超时、OVERTIME 超时未结、MERGED 已并房）+ 会话编号、开台时长、应收预估；阈值是配置项 `store.roomStatus.overtimeMinutes`（默认 360）、`store.roomStatus.settleStaleMinutes`（默认 15）。门店模块不依赖交易：SPI `RoomActivityProvider` 由交易模块 `TradeRoomActivityProvider` 实现；`BillService.estimateDue` 只读试算
+    - Flyway 只写 PG `V2.9.0__moozu_floor_map.sql`（两表 + RLS + 菜单 900600 前台 / 900601 房态 / 900610 收银台 / 900620 楼层地图 / 900621 编辑 / 900622 发布）
+    - 前端 `frontend/admin`：芋道 yudao-ui-admin-vue3 master@0993222 裁剪（见 `frontend/admin/UPSTREAM.md`）；顶栏门店切换（my-list，axios 自动带 store-id）；房态（列表 / 网格 / Konva 地图，8 秒轮询，超时标记闪烁，点包房开台 / 加单 / 转房 / 并房 / 结账 / 收款 / 取消结账 / 误开台取消）；收银台（明细含冲销、房费、低消补足，开始 / 取消结账，多笔现金 / 储值收款，写请求幂等键失败重试复用、网络错误自动重试）；地图编辑器（生成方格草稿、拖动、文字指引、保存、发布）
+    - 验收：`floor_map_e2e.py` 56 项（PG 16、库 moozu_k、48087）；模块测试（FloorMapServiceTest H2、RoomStatusAndGridTest、隔离交叉测试加两张表、ArchUnit、建表规范）通过；`pnpm build` 通过；Playwright 冒烟（登录 → 选门店 → 房态 5 间 → 开台 → 加单 → 结账收款 → 地图视图 → 编辑器）通过
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. MVP 第一批：收银台与房态地图前端（会员 T10、点歌层 K1、钟房 T11 已合入；钟房待做小程序确认加钟页）
+  1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房待做小程序确认加钟页
   2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
@@ -120,6 +126,10 @@
   - 隔离扫描的建表解析器把以 KEY / INDEX / UNIQUE / CHECK 开头的列名当成索引（列名 key_version 会让 MigrationConventionTest 崩），新列名避开这些前缀
   - 点歌接口不在 edge 租约守卫范围（守卫只管 `/admin-api/trade/` 的 POST）：门店断网时队列在播放盒本地照常工作，云端只是镜像
   - 待做：扫码会话级顾客令牌（本期顾客点歌先用员工接口）；接 NATS/MQTT（指令走 QoS0 主题 + 应用层确认，快照走保留消息，长轮询保留为降级）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁分析存储；播放盒一机一证 mTLS；主密钥轮换过渡（双主密钥）；长轮询占 Servlet 线程（接 MQTT 前设备量大时要改虚拟线程或异步）
+- 前端：`pnpm ts:check`（vue-tsc）上游本身就有大量报错（自动导入类型等），CI 只跑 `pnpm build`；`.env.local` 的 VITE_BASE_URL 留空走 vite 代理，代理目标用 `MOOZU_PROXY_TARGET` 覆盖
+- 前端菜单来自后端：V1 基线里商城、ERP、AI 等菜单在前端已无页面，控制台会提示"未找到视图组件"；V2.0–V2.5 的门店 / 包房 / 员工 / 配置等菜单 component 也还没有页面
+- 子代理共用同一个 scratchpad 目录：并行任务的临时文件、jar 副本要用独占前缀，否则会互相覆盖（本次就被覆盖过一次 srv/t6-cloud.jar）
+- H2 测试建表里地图 JSON 列用 text（H2 没有 jsonb），部分唯一索引省略
 
 ## 重要决定（以及原因）
 - 交易依赖会员、会员不依赖交易（`BrandMemberTradeApi` 是唯一入口）：计价、储值、到店统计都在交易流程里发生，会员模块只提供身份与统计；避免循环依赖
@@ -145,6 +155,7 @@
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md
+- T12 前端+地图：`moozu-module-store`（service/map、controller/admin/map、FloorMap*DO/Mapper、错误码、H2 建表、隔离交叉测试、FloorMapServiceTest、RoomStatusAndGridTest）、`moozu-module-trade`（TradeRoomActivityProvider、BillService.estimateDue）、Flyway `postgresql/V2.9.0`、`scripts/e2e/floor_map_e2e.py`、`frontend/admin/`、`.github/workflows/frontend-ci.yml`、CLAUDE.md、PLAN.md
 - 配置/取消：`moozu-module-store`（service/config、BrandConfigDO/StoreConfigDO 及 Mapper、StoreConfigController、H2 建表、隔离交叉测试）、`moozu-module-trade`（TradeConfigKeys、SvSplitStrategy、cancel/SessionCancelService、SessionCancelAuditDO/Mapper、TradeController、ReconcileService）、`moozu-framework-rules`（minChargePolicy、共享用例）、`rules-poc/`、Flyway `postgresql/V2.5.0`、`yudao-server/pom.xml`（PG 驱动）、`scripts/e2e/config_cancel_e2e.py`、CI（rules-poc 任务只跑 Go）
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
 - `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`

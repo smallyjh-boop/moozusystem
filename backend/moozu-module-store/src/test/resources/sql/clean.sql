@@ -10,3 +10,5 @@ DELETE FROM "moozu_global_account_wechat";
 DELETE FROM "moozu_account_link";
 DELETE FROM "moozu_config_brand";
 DELETE FROM "moozu_config_store";
+DELETE FROM "moozu_floor_map";
+DELETE FROM "moozu_floor_map_locator";
