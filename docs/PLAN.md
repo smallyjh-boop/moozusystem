@@ -28,7 +28,10 @@
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
 
+- [x] T10：管理后台前端 + 楼层地图后端｜`moozu-module-store/service/map`（地图草稿 / 发布、员工版与顾客版、定位码、方格草稿生成、房态聚合）、Flyway `V2.9.0`（菜单 900600–900622）、`frontend/admin`（芋道 vue3 前端裁剪；门店切换、房态 列表/网格/地图、收银台、地图编辑器）｜验收：`backend/scripts/e2e/floor_map_e2e.py` 56 项、`pnpm build`、Playwright 冒烟 `frontend/admin/smoke/smoke.cjs`
+  - 剩余：待清洁 / 预订状态与呼叫、即将到钟、设备离线等叠加标记（等钟房、预订、设备模块）；房态实时推送（WebSocket）替代轮询；顾客小程序 app-api（顾客版地图、定位码"你在这里"）；地图 JSON 进对象存储 + 签名地址 + 网关缓存；编辑器底图上传、多边形编辑、按位置自动重算指引、定位码画布摆放；门店 / 包房 / 员工 / 配置等管理页面（V2.0–V2.5 菜单的 component 还没有对应页面）；后端 V1 基线里商城、ERP 等菜单在前端无页面（菜单数据待清理）
+
 ## 不做的事
-- 不做前端界面（验证阶段只做接口）
+- 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块
 - 不上 K8s、分析库、Kafka

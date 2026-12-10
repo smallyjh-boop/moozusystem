@@ -26,4 +26,17 @@ public interface ErrorCodeConstants {
     ErrorCode CONFIG_VALUE_INVALID = new ErrorCode(1_100_006_002, "配置项 {} 的值不合法：{}");
     ErrorCode CONFIG_STORE_REQUIRED = new ErrorCode(1_100_006_003, "门店级配置必须带 store-id 请求头");
 
+    // ========== 楼层地图 1-100-007-xxx ==========
+    ErrorCode FLOOR_MAP_DRAFT_NOT_EXISTS = new ErrorCode(1_100_007_000, "该楼层还没有地图草稿");
+    ErrorCode FLOOR_MAP_ELEMENT_INVALID = new ErrorCode(1_100_007_001, "地图元素不合法：{}");
+    ErrorCode FLOOR_MAP_ROOM_INVALID = new ErrorCode(1_100_007_002, "地图元素 {} 关联的包房不存在或不属于本门店：{}");
+    ErrorCode FLOOR_MAP_ROOM_DUPLICATE = new ErrorCode(1_100_007_003, "同一包房在地图上重复出现：{}");
+    ErrorCode FLOOR_MAP_ROOM_FLOOR_MISMATCH = new ErrorCode(1_100_007_004, "包房 {} 不在该楼层，不能放到这张地图上");
+    ErrorCode FLOOR_MAP_DRAFT_EXISTS = new ErrorCode(1_100_007_005, "楼层 {} 已有地图草稿（如需覆盖请传 overwrite=true）");
+    ErrorCode FLOOR_MAP_PUBLISH_CONFLICT = new ErrorCode(1_100_007_006, "地图正在被其他人发布，请刷新后重试");
+    ErrorCode FLOOR_MAP_NOT_PUBLISHED = new ErrorCode(1_100_007_007, "该楼层地图尚未发布");
+    ErrorCode FLOOR_MAP_DRAFT_STALE = new ErrorCode(1_100_007_008, "草稿已被其他人修改（当前修订 {}），请刷新后重试");
+    ErrorCode FLOOR_MAP_LOCATOR_NOT_EXISTS = new ErrorCode(1_100_007_100, "定位码不存在：{}");
+    ErrorCode FLOOR_MAP_LOCATOR_CODE_DUPLICATE = new ErrorCode(1_100_007_101, "定位码编码已存在：{}");
+
 }

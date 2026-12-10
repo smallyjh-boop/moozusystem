@@ -277,6 +277,43 @@ public class BillService {
         return paymentMapper.selectListByBillId(billId);
     }
 
+    /**
+     * 应收预估（房态用，只读）：结账中返回冻结的应收；消费中 = 已有明细（含并入会话）+ 按当前时刻试算的房费
+     * （绑定规则时含折扣、低消补足）。试算失败返回 null，不影响房态。
+     */
+    public Long estimateDue(Long sessionId, BillDO bill) {
+        if (bill == null) {
+            return null;
+        }
+        if (!RoomSessionService.OPEN.equals(bill.getStatus())) {
+            return bill.getAmountDue();
+        }
+        try {
+            LocalDateTime nowUtc = BusinessDayUtils.utc(clock.now());
+            List<Long> sessionIds = sessionGroup(sessionId);
+            List<Long> billIds = billGroupIds(sessionIds);
+            long items = sumItems(billIds);
+            List<RoomOccupancyDO> segments = occupancyMapper.selectListBySessions(sessionIds);
+            StoreDO store = storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
+            long fee = 0;
+            if (store.getRoomPricingRuleId() != null) {
+                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goodsAmount(billIds));
+                for (RoomPricingService.Line line : priced.getRoomLines()) {
+                    fee = Math.addExact(fee, line.getAmount());
+                }
+                fee = fee - priced.getDiscountAmount() + priced.getMinChargeTopUp();
+            } else {
+                for (RoomOccupancyDO seg : segments) {
+                    LocalDateTime end = seg.getEndAtUtc() != null ? seg.getEndAtUtc() : nowUtc;
+                    fee = Math.addExact(fee, feeCalculator.fee(seg.getRoomType(), seg.getStartAtUtc(), end));
+                }
+            }
+            return Math.max(0, Math.addExact(items, fee));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     // ==================== 内部 ====================
 
     private BillDO validateBillBySession(Long sessionId) {

@@ -11,7 +11,7 @@
 - 数据库：**PostgreSQL 16**（已定，2026-12-10），Flyway 管理（表所有者 moozu_owner 执行迁移）；应用角色 moozu_app 受行级安全（RLS）约束；平台跨租户操作走 platform 数据源（moozu_platform）；Redis 7
 - 规则引擎：CEL + 决策表，Java 与 Go 共用同一份规则（原型 `rules-poc/`）
 - 实时与设备：NATS（MQTT）+ 设备影子，WebSocket 网关（原型 `realtime-poc/`）
-- 门店网关：Go；播放盒：Android（Kotlin）；前端：uni-app + Vue 3（尚未建）
+- 门店网关：Go；播放盒：Android（Kotlin）；前端：管理后台 `frontend/admin`（芋道 yudao-ui-admin-vue3：Vue 3 + Element Plus + Vite + TS，地图用 Konva.js）；小程序 / 技师端 uni-app + Vue 3（尚未建）
 
 ## 常用命令（构建前必须 UTF-8 环境，芋道测试资源里有中文文件名）
 - 环境：`export LC_ALL=C.UTF-8 LANG=C.UTF-8 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64`
@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`；行级安全测试需要真实 PG：设置 `MOOZU_PG_URL=jdbc:postgresql://127.0.0.1:5432/moozu MOOZU_PG_USER=moozu_app MOOZU_PG_PASSWORD=app123 MOOZU_PG_PLATFORM_USER=moozu_platform MOOZU_PG_PLATFORM_PASSWORD=platform123` 后跑 `TenantRlsConnectionsPgTest`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则引擎：Java 正式实现在 `backend/moozu-framework-rules`（共享用例 `src/test/resources/rules-poc/` 为唯一权威）；Go 网关版 `cd rules-poc/go && go test ./...`（读同一份用例）
 
 ## 目录结构
@@ -30,6 +30,8 @@
   - `moozu-framework-rules`：计价与提成规则引擎（CEL + 决策表，与 Go 网关共用共享用例）
   - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
   - `moozu-module-edge`：门店租约（fencing token）、交易写入租约守卫、网关离线命令重放、离线日报
+  - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
+- `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `rules-poc/`、`realtime-poc/`、`gateway-poc/`（Go 门店网关）：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md

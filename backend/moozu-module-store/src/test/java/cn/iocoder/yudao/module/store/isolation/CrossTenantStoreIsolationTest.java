@@ -63,6 +63,10 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
     @Resource
     private BrandConfigMapper brandConfigMapper;
     @Resource
+    private FloorMapMapper floorMapMapper;
+    @Resource
+    private FloorMapLocatorMapper locatorMapper;
+    @Resource
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -128,7 +132,9 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
                     o.setConfigKey("k" + System.nanoTime());
                     o.setConfigValue("v");
                     return o;
-                }));
+                }),
+                new StoreLevel<>("moozu_floor_map", floorMapMapper, () -> newFloorMap(0L)),
+                new StoreLevel<>("moozu_floor_map_locator", locatorMapper, () -> newLocator("L" + System.nanoTime(), 0L)));
 
         for (long tenant : List.of(T1, T2)) {
             TenantUtils.execute(tenant, () -> {
@@ -204,6 +210,38 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
         config.setConfigValue(String.valueOf(storeId % 50));
         storeConfigMapper.insert(config);
         put("moozu_config_store", storeId, config.getId());
+
+        FloorMapDO map = newFloorMap(floor.getId()); // 每家门店的 3F 都有草稿
+        floorMapMapper.insert(map);
+        put("moozu_floor_map", storeId, map.getId());
+
+        FloorMapLocatorDO locator = newLocator("3F-LIFT", floor.getId()); // 每家门店都有同一个定位码编码
+        locatorMapper.insert(locator);
+        put("moozu_floor_map_locator", storeId, locator.getId());
+    }
+
+    private static FloorMapDO newFloorMap(Long floorId) {
+        FloorMapDO o = new FloorMapDO();
+        o.setFloorId(floorId);
+        o.setStatus(FloorMapDO.STATUS_DRAFT);
+        o.setVersion(0);
+        o.setRevision(1);
+        o.setCanvasWidth(800);
+        o.setCanvasHeight(600);
+        o.setElements("[]");
+        return o;
+    }
+
+    private static FloorMapLocatorDO newLocator(String code, Long floorId) {
+        FloorMapLocatorDO o = new FloorMapLocatorDO();
+        o.setCode(code);
+        o.setName("电梯口");
+        o.setFloorId(floorId);
+        o.setX(10);
+        o.setY(10);
+        o.setHeadingDeg(90);
+        o.setStatus(0);
+        return o;
     }
 
     private void put(String table, Long storeId, Long id) {
@@ -439,6 +477,49 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
     void floorMapperCustomMethods() {
         List<StoreFloorDO> floors = in(T2, s(T2, 2), () -> floorMapper.selectListOrdered());
         assertEquals(List.of(floorByStore.get(s(T2, 2))), floors.stream().map(StoreFloorDO::getId).toList());
+    }
+
+    @Test
+    void floorMapMapperCustomMethods() {
+        long own = s(T1, 1);
+        Long floorId = floorByStore.get(own);
+        FloorMapDO draft = in(T1, own, () -> floorMapMapper.selectDraft(floorId));
+        assertEquals(rows.get("moozu_floor_map").get(own), draft.getId());
+        // 别的门店的楼层编号在本店上下文里查不到草稿
+        assertNull(in(T1, own, () -> floorMapMapper.selectDraft(floorByStore.get(s(T2, 1)))));
+        assertEquals(List.of(draft.getId()),
+                in(T1, own, () -> floorMapMapper.selectDraftHeads()).stream().map(FloorMapDO::getId).toList());
+        assertTrue(in(T1, own, () -> floorMapMapper.selectPublishedHeads()).isEmpty());
+        assertNull(in(T1, own, () -> floorMapMapper.selectLatestPublished(floorId)));
+        // 乐观锁更新只能改到本店的草稿
+        for (Long otherId : allIds("moozu_floor_map")) {
+            if (otherId.equals(draft.getId())) {
+                continue;
+            }
+            FloorMapDO update = new FloorMapDO();
+            update.setId(otherId);
+            update.setRevision(9);
+            assertEquals(0, in(T1, own, () -> floorMapMapper.updateDraftIfRevision(update, 1)));
+            assertEquals(1, longOf(raw("moozu_floor_map", otherId), "revision"));
+        }
+        FloorMapDO update = new FloorMapDO();
+        update.setId(draft.getId());
+        update.setRevision(2);
+        assertEquals(1, in(T1, own, () -> floorMapMapper.updateDraftIfRevision(update, 1)));
+        assertEquals(0, in(T1, own, () -> floorMapMapper.updateDraftIfRevision(update, 1)), "修订号已变，乐观锁失败");
+    }
+
+    @Test
+    void locatorMapperCustomMethods() {
+        for (long tenant : List.of(T1, T2)) {
+            for (int i = 1; i <= 2; i++) {
+                long own = s(tenant, i);
+                FloorMapLocatorDO byCode = in(tenant, own, () -> locatorMapper.selectByCode("3F-LIFT"));
+                assertEquals(rows.get("moozu_floor_map_locator").get(own), byCode.getId(), "每家门店同一编码，只能拿到本店的");
+                assertEquals(List.of(byCode.getId()), in(tenant, own, () -> locatorMapper.selectListByFloor(null))
+                        .stream().map(FloorMapLocatorDO::getId).toList());
+            }
+        }
     }
 
     @Test
