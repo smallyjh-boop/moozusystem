@@ -43,6 +43,9 @@
 - [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
   - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；Android App 外壳；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
 
+- [x] Q：uni-app 顾客端 + 技师端｜`frontend/miniapp`（uni-app + Vue 3 + TS，pnpm；H5 主验收、可编译微信小程序；顾客端/技师端两个分包；接口层 + 模拟数据；zh/en/th）、CI `frontend-ci.yml` 新增 frontend-miniapp 任务｜验收：`pnpm build:h5`、`build:mp-weixin`、`type-check`、`i18n:check` 通过；Playwright 冒烟 `frontend/miniapp/smoke/smoke.cjs`（48088 / moozu_q）走通"扫码进包房 → 地图找房 → 点歌 → 确认加钟；技师登录 → 上班 → 报钟开始 → 发起加钟 → 报钟结束 → 账单 2 个钟"
+  - 剩余（需要后端）：顾客扫码会话令牌与 /app-api（目前开发构建用员工令牌桥接 st 参数，生产构建关闭）；加钟令牌预览接口；CurrentClock 带包房号；小程序码短码解析；点单/呼叫/存酒接 L、支付接 M、次卡/积分/券接 N；点歌队列推送；微信登录与会员 /app-api/member/me
+
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

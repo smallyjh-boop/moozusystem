@@ -68,11 +68,20 @@
     - 端到端 `backend/scripts/e2e/device_e2e.py` 72 项通过（`start_device_server.sh`：48089、库 moozu_r、Redis 13、离线阈值 6 秒）
     - `gateway/`（Go，正式版，`gateway-poc/` 保留）：config / clock / cloud / store / cmdlog / lease / pos / relay / printer / devicechan / app；本地权威规则（开台本地合闸、结清本地分闸、有未重放离线命令时不执行云端通电期望）、上报断网缓冲（带离线时间补报）、事件按 msgId 幂等、ESC/POS 模拟打印、systemd 单元、交叉编译 Makefile；`go test ./...` 通过
     - `playerbox/`（Kotlin/JVM，Maven）：队列状态机（与点歌层 QueueReducer 一致）、按指令 ID 幂等 / seq 顺序 / 缺口等待、resync、本地操作、快照 + 单调回报序号、断网缓冲与重连补齐、打分缓冲；HTTP 客户端按 J 工作树里的 `/karaoke/device-api/pull|report|score` 实现；模拟器 `--fake`；`docs/device-protocol.md` 定义两套协议与合并对齐点
+  - 子任务 Q（2026-12-10）：uni-app 顾客端 + 技师端 `frontend/miniapp`（未改后端）
+    - 工程：uni-app vue3 `3.0.0-5030920261208003` + Vite 5.2.8 + TS（pnpm，`pnpm-workspace.yaml` 只放行 esbuild 构建脚本）；manifest H5 hash 路由；分包 `pages-customer/`、`pages-tech/`，入口 `pages/index/index` 解析扫码参数（包房码 tenant/store/room/code[/st/loc/lang]；加钟确认码 tenant/ext → 确认页）
+    - 接口层 `src/api/request.ts`（uni.request，tenant-id / store-id / Bearer 头，CommonResult 解包，幂等键 newIdempotencyKey，Id = string | number 比较一律 String()）、`context.ts`（顾客 / 技师上下文存 uni 存储）、`customer.ts`、`tech.ts`；未上线接口在 `api/mock/customer.ts`，每个函数上方写了要的后端接口
+    - 顾客令牌：后端没有，开发构建 `VITE_CUSTOMER_STAFF_BRIDGE=true`（`.env.development`）时扫码 URL 带 `st=员工令牌` 代调员工接口（房态、顾客版地图、定位码、点歌、会话账单、会员档案）；生产构建关闭，走演示数据。**上线前必须换成顾客令牌**
+    - 已接真实接口：房态 `/store/room-status/list`（取包房与会话）、`/store/floor-map/published-list?audience=CUSTOMER`、`locator/resolve`、`/karaoke/room/capabilities|song/search|queue/*`（按能力显示按钮，3 秒轮询）、`/clock/customer/extension/confirm`（免登录）、`/trade/session/get`（账单）、`/member/get`（会话绑定会员时）、技师 `/system/tenant/get-id-by-name` + `/system/auth/login` + `/store/store/my-list` + `/clock/tech/my|performance|work-status|report-start|report-finish|request-extension`
+    - 模拟：点单 / 呼叫 / 存取酒（L）、支付（M）、次卡 / 积分 / 券 / 储值余额（N）、未绑定会员时的会员档案
+    - 地图用 view 绝对定位渲染（不依赖 canvas，小程序可用），我的包房高亮、找房高亮 + 文字指引、定位码"你在这里"带朝向；加钟确认码用 qrcode-generator 纯 JS 生成 GIF data URL（H5 内容是确认页链接；小程序 TODO 小程序码）
+    - 多语言不用 vue-i18n（小程序禁 eval），`src/locale/index.ts` 自写 t() + money()；`scripts/check-i18n.mjs` 校验代码用到的键与三语结构一致
+    - 验收：`pnpm install --frozen-lockfile && pnpm i18n:check && pnpm type-check && pnpm build:h5 && pnpm build:mp-weixin` 通过；冒烟 `smoke/smoke.cjs` 在 48088 / moozu_q / Redis 12（用 `start_platform_server.sh` 覆盖 PLATFORM_DB=moozu_q 启动）+ vite 48098 上 12 步全过；CI `frontend-ci.yml` 新增 `frontend-miniapp` 任务
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房待做小程序确认加钟页
+  1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房小程序确认加钟页已由 Q 完成（H5）
   2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
@@ -176,6 +185,7 @@
 - 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
 
 ## 本次改动的文件
+- Q 顾客端/技师端：`frontend/miniapp/`（新工程）、`.github/workflows/frontend-ci.yml`（frontend-miniapp 任务）、CLAUDE.md、PLAN.md、HANDOVER.md
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md

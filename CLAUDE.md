@@ -11,7 +11,7 @@
 - 数据库：**PostgreSQL 16**（已定，2026-12-10），Flyway 管理（表所有者 moozu_owner 执行迁移）；应用角色 moozu_app 受行级安全（RLS）约束；平台跨租户操作走 platform 数据源（moozu_platform）；Redis 7
 - 规则引擎：CEL + 决策表，Java 与 Go 共用同一份规则（原型 `rules-poc/`）
 - 实时与设备：NATS（MQTT）+ 设备影子，WebSocket 网关（原型 `realtime-poc/`）
-- 门店网关：Go；播放盒：Android（Kotlin）；前端：管理后台 `frontend/admin`（芋道 yudao-ui-admin-vue3：Vue 3 + Element Plus + Vite + TS，地图用 Konva.js）；小程序 / 技师端 uni-app + Vue 3（尚未建）
+- 门店网关：Go；播放盒：Android（Kotlin）；前端：管理后台 `frontend/admin`（芋道 yudao-ui-admin-vue3：Vue 3 + Element Plus + Vite + TS，地图用 Konva.js）；顾客端 / 技师端 `frontend/miniapp`（uni-app + Vue 3 + TS，H5 为主、可编译微信小程序）
 
 ## 常用命令（构建前必须 UTF-8 环境，芋道测试资源里有中文文件名）
 - 环境：`export LC_ALL=C.UTF-8 LANG=C.UTF-8 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64`
@@ -35,6 +35,7 @@
   - `moozu-module-clock`：钟房与技师（服务项目、技师档案与技能、轮钟队列、钟单派钟/上钟/加钟顾客确认/下钟/退钟、提成存档、防飞单审计、看板与技师端）
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
 - `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
+- `frontend/miniapp`：顾客端（扫包房码：包房首页、顾客版楼层地图与自助找房、点歌、点单/呼叫/存酒、确认加钟、会员中心、账单）+ 技师端（登录、我的钟、排队、报钟、上下班、加钟确认码、业绩）；接口层 `src/api/`（未上线的后端接口用 `src/api/mock/` 模拟，均标 TODO）；多语言 `src/locale/{zh,en,th}.ts`（`pnpm i18n:check` 检查）；命令 `pnpm install && pnpm build:h5`（`build:mp-weixin`、`type-check`）；冒烟 `MOOZU_PROXY_TARGET=http://localhost:48088 pnpm dev:h5` 后 `node smoke/smoke.cjs`
   - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
   - `moozu-module-device`：云端设备通道：设备注册（一机一密钥 HMAC，预留证书列）、吊销、设备影子 + 对账重发、下发通道（HTTP 长轮询 / NATS MQTT）、在线检测、继电器通电控制（监听交易 `RoomSessionEvent`）+ 通电区间、升级批次（晚高峰禁止）
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
