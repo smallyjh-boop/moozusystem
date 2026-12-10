@@ -138,6 +138,13 @@ async function main() {
   // 1. 登录 + 选门店
   currentStep = 'login'
   await page.goto(FRONT + '/login')
+  // 显式填写租户 / 账号 / 密码（不依赖本地 .env 的默认登录值；.env 不入库）
+  await page.getByPlaceholder('请输入用户名').first().waitFor({ timeout: 60000 })
+  await page.waitForTimeout(1500)
+  const tenantBox = page.getByPlaceholder('请输入租户名称').first()
+  if (await tenantBox.count()) await tenantBox.fill('芋道源码')
+  await page.getByPlaceholder('请输入用户名').first().fill('admin')
+  await page.getByPlaceholder('请输入密码').first().fill('admin123')
   await page
     .getByRole('button', { name: /登\s*录/ })
     .first()
