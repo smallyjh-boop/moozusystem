@@ -111,9 +111,11 @@ TRADE_MENUS = [900100, 900101, 900102, 900103, 900104, 900110, 900111, 900120, 9
 MEMBER_MENUS = [900400, 900401, 900402, 900403, 900404, 900405, 900406, 900407]
 CLOCK_MENUS = [900300, 900301, 900302, 900310, 900311, 900320, 900321, 900322, 900323, 900324, 900330, 900340, 900341]
 # 第 3 批：包房服务（service_e2e）、收银补全（pay_e2e）、会员权益 + 营销（marketing_e2e）、防飞单 + 报表（audit_report_e2e）
-SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901013, 901020, 901021, 901030, 901031,
+SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901020, 901021, 901030, 901031,
                  901032, 901040, 901041, 901042, 901050, 901051, 901052, 901053, 901054]
 PAY_MENUS = list(range(901100, 901171))
+# 包房小程序码（V3.6.1 起替代 901013 包房二维码）
+APP_MENUS = [901400, 901401, 901402]
 BENEFIT_MENUS = list(range(901200, 901212))
 MARKETING_MENUS = [901220, 901221, 901222, 901223, 901224, 901230, 901231, 901240, 901241, 901242, 901250, 901251,
                    901260, 901270]
@@ -139,7 +141,8 @@ def raw(method, path, token=None, tenant=None, store=None, body=None, headers=No
     if headers:
         h.update(headers)
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    url = BASE_URL + path if path.startswith("/app-api/") else BASE + path   # 顾客侧接口在 /app-api
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             result = json.loads(resp.read())
@@ -235,7 +238,7 @@ class Store:
         return raw(method, path, token or self.brand.boss, self.brand.tenant, self.id, body, headers)
 
     def guest(self, method, path, token, body=None):
-        return raw(method, "/service/guest" + path, None, self.brand.tenant, None, body, {"Guest-Token": token})
+        return raw(method, "/service/guest" + path, None, self.brand.tenant, None, body, {"room-token": token})
 
     def detail(self, session):
         return self.api("GET", f"/trade/session/get?id={session}")
@@ -290,7 +293,7 @@ def main():
     perm_id = {m["permission"]: m["id"] for m in menus if m.get("permission")}
     existing = {m["id"] for m in menus}
     base_menus = call("GET", "/system/tenant-package/get?id=111", platform, 1)["menuIds"]
-    wanted = (set(STORE_MENUS) | set(TRADE_MENUS) | set(MEMBER_MENUS) | set(CLOCK_MENUS) | set(SERVICE_MENUS)
+    wanted = (set(STORE_MENUS) | set(TRADE_MENUS) | set(MEMBER_MENUS) | set(CLOCK_MENUS) | set(SERVICE_MENUS) | set(APP_MENUS)
               | set(PAY_MENUS) | set(BENEFIT_MENUS) | set(MARKETING_MENUS) | set(AUDIT_MENUS)) & existing
     package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
         "name": f"仿真-{SUFFIX}", "status": 0, "menuIds": sorted(set(base_menus) | wanted)})
@@ -466,8 +469,8 @@ def main():
     # ---- 扫码点单 / 呼叫 ----
     def scan_token(st, room):
         if room not in st.qr:
-            st.qr[room] = st.api("GET", f"/service/qr/get?roomId={room}")["code"]
-        return call("POST", "/service/guest/scan", None, st.brand.tenant, None, {"code": st.qr[room]})["guestToken"]
+            st.qr[room] = st.api("POST", "/app/scene/room", {"roomId": room})["scene"]
+        return call("POST", "/app-api/customer/room/enter", None, st.brand.tenant, None, {"scene": st.qr[room]})["roomToken"]
 
     def guest_activity(st, live):
         rng = st.rng
