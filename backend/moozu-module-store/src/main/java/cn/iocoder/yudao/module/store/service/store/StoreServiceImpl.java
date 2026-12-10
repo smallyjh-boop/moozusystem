@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
+import cn.iocoder.yudao.module.store.api.quota.BrandQuotaHook;
 import cn.iocoder.yudao.module.store.controller.admin.vo.LegalEntitySaveReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.StoreSetupReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.StoreUpdateReqVO;
@@ -11,6 +12,7 @@ import cn.iocoder.yudao.module.store.dal.dataobject.*;
 import cn.iocoder.yudao.module.store.dal.mysql.*;
 import cn.iocoder.yudao.module.store.enums.RoomTypeEnum;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -36,6 +38,9 @@ public class StoreServiceImpl implements StoreService {
     private RoomMapper roomMapper;
     @Resource
     private RoomSeatMapper seatMapper;
+    /** 订阅配额（平台模块实现；没有实现时不限制） */
+    @Resource
+    private ObjectProvider<BrandQuotaHook> quotaHooks;
 
     @Override
     public Long saveLegalEntity(LegalEntitySaveReqVO reqVO) {
@@ -83,12 +88,21 @@ public class StoreServiceImpl implements StoreService {
             throw exception(STORE_ROOM_QUOTA_EXCEEDED, reqVO.getRoomQuota());
         }
 
+        // 订阅门店配额：新增门店是管理操作，超配额直接拒绝
+        long storeCount = storeMapper.selectCount();
+        quotaHooks.orderedStream().forEach(h -> h.beforeCreateStore(storeCount));
+
         StoreDO store = BeanUtils.toBean(reqVO, StoreDO.class);
         store.setStatus(0);
         storeMapper.insert(store);
 
         // 门店下的数据在该门店上下文中写入：store_id 由拦截器自动填充
         StoreUtils.execute(store.getId(), () -> createFloorsAndRooms(reqVO));
+        // 订阅包房配额：不阻断，超出部分由平台记超额
+        if (totalRooms > 0) {
+            int added = totalRooms;
+            quotaHooks.orderedStream().forEach(h -> h.afterRoomsAdded(store.getId(), added));
+        }
         return store.getId();
     }
 

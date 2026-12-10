@@ -37,6 +37,8 @@
 
 - [x] T12：管理后台前端 + 楼层地图后端｜`moozu-module-store/service/map`（地图草稿 / 发布、员工版与顾客版、定位码、方格草稿生成、房态聚合）、Flyway `V2.9.0`（菜单 900600–900622）、`frontend/admin`（芋道 vue3 前端裁剪；门店切换、房态 列表/网格/地图、收银台、地图编辑器）｜验收：`backend/scripts/e2e/floor_map_e2e.py` 56 项、`pnpm build`、Playwright 冒烟 `frontend/admin/smoke/smoke.cjs`
   - 剩余：待清洁 / 预订状态与呼叫、即将到钟、设备离线等叠加标记（等钟房、预订、设备模块）；房态实时推送（WebSocket）替代轮询；顾客小程序 app-api（顾客版地图、定位码"你在这里"）；地图 JSON 进对象存储 + 签名地址 + 网关缓存；编辑器底图上传、多边形编辑、按位置自动重算指引、定位码画布摆放；门店 / 包房 / 员工 / 配置等管理页面（V2.0–V2.5 菜单的 component 还没有对应页面）；后端 V1 基线里商城、ERP 等菜单在前端无页面（菜单数据待清理）
+- [x] P：平台运营后台｜`backend/moozu-module-platform`、Flyway V3.0.0–V3.0.3、菜单 900700–900772｜验收：`backend/scripts/e2e/platform_e2e.py` 73 项（48088 / moozu_p）
+  - 剩余：钟房、点歌、营销、自助等模块加 `@RequireFeature`（或配 path-features）；资金类新接口标 `@FundOperation`；定时任务 platformBillingJob 在"定时任务"里登记；品牌自助在线续费（模拟支付通道接 M）；代理商"登记设备"（等 R 的设备注册）；看板改读控制面汇总表（拆单元时）
 
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补

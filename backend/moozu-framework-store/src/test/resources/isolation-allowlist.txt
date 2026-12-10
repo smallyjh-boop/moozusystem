@@ -74,3 +74,18 @@ cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountWechatDO#* 平台级�
 cn.iocoder.yudao.module.store.dal.dataobject.AccountLinkDO#* 平台级全局账号与品牌身份的关联表（列名 link_tenant_id，无 tenant_id）；按品牌查询时必须显式带 link_tenant_id
 cn.iocoder.yudao.module.store.service.staff.StoreAccessCheckerImpl#getAccessibleStoreIds 品牌级跨店查"我在哪些门店任职"，仍受租户隔离；结果按有效员工过滤
 cn.iocoder.yudao.module.clock.service.ClockOrderService#confirmByToken 顾客扫码确认加钟时不知道门店：按令牌摘要（192 位随机令牌的 SHA-256，租户内唯一索引）跨门店定位加钟请求，仍受租户隔离（必须带 tenant-id）；定位后立即用 StoreUtils.execute(该请求的门店) 处理
+
+# ===================== moozu 平台运营（moozu-module-platform） =====================
+cn.iocoder.yudao.module.platform.dal.dataobject.PlanDO#* 平台级表（无 tenant_id）：套餐权益；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.SubscriptionDO#* 平台级表（无 tenant_id）：品牌订阅（品牌列 brand_tenant_id）；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.PlatformBillDO#* 平台级表（无 tenant_id）：平台对品牌的账单；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.PlatformBillItemDO#* 平台级表（无 tenant_id）：平台账单明细；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.PendingChargeDO#* 平台级表（无 tenant_id）：中途增减折算的待入账费用；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.UsageDailyDO#* 平台级表（无 tenant_id）：品牌每日用量快照；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.AgentDO#* 平台级表（无 tenant_id）：代理商；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.AgentBrandDO#* 平台级表（无 tenant_id）：代理商名下品牌（替代 system_tenant.agent_id）；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.AgentUserDO#* 平台级表（无 tenant_id）：代理商账号；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.AgentCommissionDO#* 平台级表（无 tenant_id）：代理商分成记录；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.dal.dataobject.ImpersonationDO#* 平台级表（无 tenant_id）：代登录申请（跨品牌）；品牌侧接口按 brand_tenant_id = 当前租户显式过滤
+cn.iocoder.yudao.module.platform.service.entitlement.BrandUsageService#countRooms 品牌内跨门店统计包房总数（配额、计费），仍受租户隔离与行级安全，只取 COUNT
+cn.iocoder.yudao.module.platform.service.dashboard.PlatformDashboardService#<init> 平台看板 / 代理商汇总：平台数据源（moozu_platform）跨品牌只读聚合（COUNT / SUM，按门店分组），不返回个人数据；代理商门户在 Java 里按名下品牌过滤

@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`；行级安全测试需要真实 PG：设置 `MOOZU_PG_URL=jdbc:postgresql://127.0.0.1:5432/moozu MOOZU_PG_USER=moozu_app MOOZU_PG_PASSWORD=app123 MOOZU_PG_PLATFORM_USER=moozu_platform MOOZU_PG_PLATFORM_PASSWORD=platform123` 后跑 `TenantRlsConnectionsPgTest`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`、`python3 -I backend/scripts/e2e/platform_e2e.py`（平台运营需用 `start_platform_server.sh` 单独起实例，见 HANDOVER）；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则引擎：Java 正式实现在 `backend/moozu-framework-rules`（共享用例 `src/test/resources/rules-poc/` 为唯一权威）；Go 网关版 `cd rules-poc/go && go test ./...`（读同一份用例）
 
 ## 目录结构
@@ -35,6 +35,7 @@
   - `moozu-module-clock`：钟房与技师（服务项目、技师档案与技能、轮钟队列、钟单派钟/上钟/加钟顾客确认/下钟/退钟、提成存档、防飞单审计、看板与技师端）
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
 - `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
+  - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `rules-poc/`、`realtime-poc/`、`gateway-poc/`（Go 门店网关）：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md

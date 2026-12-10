@@ -24,6 +24,7 @@
         <module>moozu-module-edge</module>
         <module>moozu-module-karaoke</module>
         <module>moozu-module-clock</module>
+        <module>moozu-module-platform</module>
     </modules>
 
     <name>${project.artifactId}</name>

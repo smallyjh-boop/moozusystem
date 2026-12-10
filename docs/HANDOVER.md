@@ -54,6 +54,14 @@
     - Flyway 只写 PG `V2.9.0__moozu_floor_map.sql`（两表 + RLS + 菜单 900600 前台 / 900601 房态 / 900610 收银台 / 900620 楼层地图 / 900621 编辑 / 900622 发布）
     - 前端 `frontend/admin`：芋道 yudao-ui-admin-vue3 master@0993222 裁剪（见 `frontend/admin/UPSTREAM.md`）；顶栏门店切换（my-list，axios 自动带 store-id）；房态（列表 / 网格 / Konva 地图，8 秒轮询，超时标记闪烁，点包房开台 / 加单 / 转房 / 并房 / 结账 / 收款 / 取消结账 / 误开台取消）；收银台（明细含冲销、房费、低消补足，开始 / 取消结账，多笔现金 / 储值收款，写请求幂等键失败重试复用、网络错误自动重试）；地图编辑器（生成方格草稿、拖动、文字指引、保存、发布）
     - 验收：`floor_map_e2e.py` 56 项（PG 16、库 moozu_k、48087）；模块测试（FloorMapServiceTest H2、RoomStatusAndGridTest、隔离交叉测试加两张表、ArchUnit、建表规范）通过；`pnpm build` 通过；Playwright 冒烟（登录 → 选门店 → 房态 5 间 → 开台 → 加单 → 结账收款 → 地图视图 → 编辑器）通过
+  - P 平台运营后台（`moozu-module-platform`，Flyway V3.0.0–V3.0.3，菜单 900700–900772）：
+    - 权益：套餐 `moozu_platform_plan`（功能键 clock/karaoke/marketing/ai-report/self-service + 配额 + 价格）；有效功能 = 套餐 ∪ 订阅单开 − 单关；接口层 `@RequireFeature`（切面）+ `moozu.platform.entitlement.path-features`（按前缀，给老接口）；`EntitlementApi`（hasFeature / checkManagementQuota / consume）。门店数、账号数超配额阻断（账号配额同步 system_tenant.account_count）；包房、短信、AI 超额不阻断，记 `moozu_platform_quota_overage` 并计费。门店模块开店向导 / 新增包房经 `BrandQuotaHook`（store 模块 api/quota）接入
+    - 订阅计费：`moozu_platform_subscription`（TRIAL/ACTIVE/GRACE/READONLY），提前 7 天出下一期账单（幂等），周期费按购买的门店数/包房数；中途增减按天折算进待入账；包房超额按每日快照后付；短信/AI 超额按已结束周期计；付款条件更新防重复（并发只成功一次），续费顺延并立即恢复
+    - 只读：宽限期结束后每家门店在它的下一个营业日切换时刻才只读（SubscriptionStates，接口层 `SubscriptionGuardInterceptor` 实时判断）；品牌级写等最后一家门店；放行登录与 /admin-api/platform/
+    - 代理商：`moozu_platform_agent_brand` 关联表（不改 system_tenant），分成比例 + 生效期，出账生成分成、付款后可结算；代理商门户只看名下品牌汇总，可为名下品牌开店
+    - 代登录：申请 → 品牌管理员授权 或 平台主管审批（芋道参数配置 `moozu.platform.impersonation.approval-mode`）→ 以品牌管理员签发 scope=moozu-impersonation:<id> 的令牌，限时默认 30 分钟；`ImpersonationGuardInterceptor` 拒绝 /admin-api/trade|member|pay|platform|system/user|permission|role|tenant 的写和 `@FundOperation`；响应手机号脱敏；审计 `moozu_platform_impersonation_audit`（品牌级，品牌可查）
+    - 看板：平台数据源只读聚合（品牌数、门店数、在线门店 = 租约表心跳 90 秒内、今日营业额按门店营业日、到期提醒）
+    - 本地开发 `moozu.platform.entitlement.unsubscribed-policy: ALLOW`（application-local）；代码默认 DENY（未订阅品牌不能开店、功能全关），生产保持默认
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -130,6 +138,9 @@
 - 前端菜单来自后端：V1 基线里商城、ERP、AI 等菜单在前端已无页面，控制台会提示"未找到视图组件"；V2.0–V2.5 的门店 / 包房 / 员工 / 配置等菜单 component 也还没有页面
 - 子代理共用同一个 scratchpad 目录：并行任务的临时文件、jar 副本要用独占前缀，否则会互相覆盖（本次就被覆盖过一次 srv/t6-cloud.jar）
 - H2 测试建表里地图 JSON 列用 text（H2 没有 jsonb），部分唯一索引省略
+- P 平台模块注意：@Resource 按字段名先匹配 bean，平台模块字段曾因 `billMapper` 撞上交易模块 BillMapper 启动失败，已改名 platformBillMapper / platformClock / platformProperties；以后新模块注意字段名
+- 代登录签发令牌要包 `DataPermissionUtils.executeIgnore`：芋道签发时读被代登录账号，会套用平台客服在品牌租户里的数据权限（查不到）
+- 芋道自带"切换租户"（system:tenant:visit）可绕开代登录审批，品牌套餐不要给这个权限，平台侧应收紧（未改）
 
 ## 重要决定（以及原因）
 - 交易依赖会员、会员不依赖交易（`BrandMemberTradeApi` 是唯一入口）：计价、储值、到店统计都在交易流程里发生，会员模块只提供身份与统计；避免循环依赖

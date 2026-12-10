@@ -12,7 +12,9 @@ import cn.iocoder.yudao.module.store.dal.mysql.RoomSeatMapper;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreFloorMapper;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
 import cn.iocoder.yudao.module.store.enums.RoomTypeEnum;
+import cn.iocoder.yudao.module.store.api.quota.BrandQuotaHook;
 import jakarta.annotation.Resource;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +35,9 @@ public class RoomServiceImpl implements RoomService {
     private RoomMapper roomMapper;
     @Resource
     private RoomSeatMapper seatMapper;
+    /** 订阅配额（平台模块实现）：包房超配额不阻断，只记超额 */
+    @Resource
+    private ObjectProvider<BrandQuotaHook> quotaHooks;
 
     @Override
     public List<StoreFloorDO> getFloorList() {
@@ -69,6 +74,7 @@ public class RoomServiceImpl implements RoomService {
             seat.setName(i + "号床");
             seatMapper.insert(seat);
         }
+        quotaHooks.orderedStream().forEach(h -> h.afterRoomsAdded(store.getId(), 1));
         return room.getId();
     }
 
