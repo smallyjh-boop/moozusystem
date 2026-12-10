@@ -21,6 +21,7 @@
         <module>moozu-module-store</module>
         <module>moozu-module-trade</module>
         <module>moozu-module-edge</module>
+        <module>moozu-module-karaoke</module>
     </modules>
 
     <name>${project.artifactId}</name>

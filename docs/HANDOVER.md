@@ -22,12 +22,19 @@
     - 规则 `minChargePolicy`：MAX（默认）/ LAST，Java、Go 同步实现；共享用例加 R32–R35（共 49 条），唯一权威副本在 `backend/moozu-framework-rules/src/test/resources/rules-poc`，Go 默认读它；`rules-poc/java` 原型源码与 `rules-poc/{rules,cases}` 副本已删除
     - 储值拆分改为读品牌配置（`SvSplitStrategy`）
     - Flyway 只写了 PG 版 `postgresql/V2.5.0__moozu_config_and_cancel.sql`（菜单 900140–900144）；端到端 `backend/scripts/e2e/config_cancel_e2e.py` 42 项在本地 PG 16 上通过（见下方"已知问题"的 PG 本地跑法）
+  - K1 统一点歌层（MVP，`backend/moozu-module-karaoke`，Flyway 只写 PG 版 `postgresql/V2.8.0__moozu_karaoke.sql`，菜单 900500–900520）：
+    - 适配器 SPI `provider/spi/KaraokeProvider`（search / songDetail / playbackControl / queueOperation / reportScore / redirect，能力用 `capabilities()` 声明，未声明的抛 PROVIDER_UNSUPPORTED）、`ProviderMode` A_PLAYER_BOX / B_VENDOR_ADAPTER / C_REDIRECT；实现 `MockCatalogProvider`（资源 `karaoke/mock-catalog.json`，500 首虚构中/英/泰文，拼音首字母/歌名/歌手/泰文罗马音搜索，热度降序）、`RedirectProvider`（url 模板 + 占位符 {storeId}{roomId}{sessionId}）；全民K歌 IOT / KaraFun / 视易K米 只有骨架（不声明能力，绑定时报"未实现"），TODO 写在类注释里
+    - 包房绑定 `moozu_karaoke_room_binding`（门店级，同店混用）；`/karaoke/room/capabilities` 查包房能力
+    - 已点队列：`moozu_karaoke_queue`（每会话一行：seq、ackedSeq、version、镜像 state_json、播放盒回报 reported_state_json）+ `moozu_karaoke_command`（只追加，指令 ID = UUID，会话内 seq 唯一、幂等键唯一）；状态机 `queue/QueueReducer`（Python 模拟播放盒有同样实现，改一边要改另一边）
+    - 点歌记录 `moozu_karaoke_play_record`（每次点唱一条，营业日索引，member_id 可空，打分只记第一次）
+    - 播放盒设备接口 `/karaoke/device-api/pull|report|score`（@PermitAll + 设备签名，HTTP 长轮询）；登记 / 轮换 / 停用 `/karaoke/device/*`
+    - 端到端 `backend/scripts/e2e/karaoke_e2e.py` 51 项、模拟播放盒 `karaoke_player_box.py`（可单独运行）；单元测试：适配器契约测试（`KaraokeProviderContractTest`，Mock / Redirect / 三个骨架都跑）、状态机、签名向量（与 Python 一致）
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. MVP 第一批：钟房与技师端（排他约束保证同一技师同一时段一个钟）、会员档案、统一点歌层（模拟曲库）、收银台与房态地图前端
-  2. 业务侧：申请全民K歌开放平台测试账号；走访 2–3 家融合店签种子门店意向
+  1. MVP 第一批：钟房与技师端（排他约束保证同一技师同一时段一个钟）、会员档案、收银台与房态地图前端（统一点歌层云端部分已完成，见 K1）
+  2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
@@ -75,7 +82,20 @@
 
 - 我们的类名避开芋道已有 bean 名（如 ConfigController/ConfigService → StoreConfigController/MoozuConfigService）
 
+- 点歌层（K1）：
+  - 本地跑：库 `moozu_j`、端口 48086、Redis 库 10（`DRILL_PORT=48086 DRILL_DB=moozu_j DRILL_REDIS_DB=10 start_offline_drill_server.sh`），`BASE_URL=http://127.0.0.1:48086 python3 -I backend/scripts/e2e/karaoke_e2e.py`
+  - 需要配置 `moozu.karaoke.device-master-key`（application-local.yaml 有开发值，环境变量 MOOZU_KARAOKE_DEVICE_KEY）；为空则所有播放盒请求被拒
+  - 错误码用 1-108（1-103~1-107 留给并行的钟房、会员等模块）
+  - 隔离扫描的建表解析器把以 KEY / INDEX / UNIQUE / CHECK 开头的列名当成索引（列名 key_version 会让 MigrationConventionTest 崩），新列名避开这些前缀
+  - 点歌接口不在 edge 租约守卫范围（守卫只管 `/admin-api/trade/` 的 POST）：门店断网时队列在播放盒本地照常工作，云端只是镜像
+  - 待做：扫码会话级顾客令牌（本期顾客点歌先用员工接口）；接 NATS/MQTT（指令走 QoS0 主题 + 应用层确认，快照走保留消息，长轮询保留为降级）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁分析存储；播放盒一机一证 mTLS；主密钥轮换过渡（双主密钥）；长轮询占 Servlet 线程（接 MQTT 前设备量大时要改虚拟线程或异步）
+
 ## 重要决定（以及原因）
+- 点歌队列串行化用"队列行 SELECT ... FOR UPDATE"，不用 Redis 原子操作：seq、指令、镜像、点歌记录同库同事务落盘，没有双写补偿；一个包房并发只有十几人，行锁足够，不同包房互不影响
+- 点歌镜像 = 播放盒最近回报的快照 + 重放 seq 大于回报 seq 的指令；回报带单调 reportNo，旧回报丢弃；播放盒回报的 appliedSeq 小于已确认值（重启丢状态）也照收，之后的指令会再次下发；镜像变化（含播放盒自己唱完切歌）version +1，客户端按 sinceVersion 轮询、sinceSeq 取指令增量
+- 播放盒换会话（开台 / 转房 / 换机）时拉取返回 resync + 完整镜像，队列跟着会话走不跟包房
+- 播放盒身份独立于 edge 网关：一机一密钥，密钥 = HMAC(主密钥, 租户|门店|设备编号|版本) 不入库，轮换版本即吊销；签名覆盖请求体 + nonce（Redis 防重放）；不要求员工登录，门店上下文只取自已验签的设备记录（不用 store-id 头，那个头要求登录）
+- C 模式不接管队列，A/B 包房调跳转、C 包房调点歌都返回 PROVIDER_UNSUPPORTED；B 模式指令由适配器同步转原厂，转发成功即视为确认（Delivery.VENDOR）
 - StoreContextHolder 关闭"随新线程继承"（只经 TtlRunnable/TtlExecutors 显式传递），防止线程池工作线程永久带上某门店或 ignore=true；StoreDatabaseInterceptor 不缓存"表未注册"的结论
 - 自有模块 artifactId 用 `moozu-` 前缀、包名沿用 `cn.iocoder.yudao.*`：芋道按 base-package 扫描
 - store_id 用第二个 TenantLineInnerInterceptor 实现，只作用于继承 StoreBaseDO 的表；缺上下文报错不跳过；实体 storeId 不参与写入
@@ -84,6 +104,7 @@
 - 门店租约：epoch 即 fencing token，每次易主（获取 / 交还 / 收回）+1，到期一律用数据库时间判断；过期后不能续约只能重新获取；收回为惰性（读时条件更新）；离线重放用网关估算的业务时间（TradeClock.callAt），网关会话引用 = 开台幂等键
 
 ## 本次改动的文件
+- K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 配置/取消：`moozu-module-store`（service/config、BrandConfigDO/StoreConfigDO 及 Mapper、StoreConfigController、H2 建表、隔离交叉测试）、`moozu-module-trade`（TradeConfigKeys、SvSplitStrategy、cancel/SessionCancelService、SessionCancelAuditDO/Mapper、TradeController、ReconcileService）、`moozu-framework-rules`（minChargePolicy、共享用例）、`rules-poc/`、Flyway `postgresql/V2.5.0`、`yudao-server/pom.xml`（PG 驱动）、`scripts/e2e/config_cancel_e2e.py`、CI（rules-poc 任务只跑 Go）
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
 - `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`

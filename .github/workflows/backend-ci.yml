@@ -45,12 +45,12 @@ jobs:
       # 新增 moozu-module-* 时，把它加进下面两条命令的 -pl 列表（ArchUnit 只扫描已编译的 moozu 模块）
       - name: 隔离规范测试
         run: >
-          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-trade,moozu-module-edge -am test
+          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-trade,moozu-module-edge,moozu-module-karaoke -am test
           -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest'
           -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 门店模块及其依赖的全部测试
-        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-trade,moozu-module-edge -am test
+        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-trade,moozu-module-edge,moozu-module-karaoke -am test
 
       - name: 上传测试报告
         if: failure()
@@ -105,13 +105,14 @@ jobs:
           for i in $(seq 1 90); do curl -s -o /dev/null http://127.0.0.1:48080/ && exit 0; sleep 2; done
           tail -100 ../server.log; exit 1
 
-      - name: 端到端验收（门店隔离、交易并发、门店迁移、规则计价）
+      - name: 端到端验收（门店隔离、交易并发、门店迁移、规则计价、统一点歌层）
         working-directory: backend
         run: |
           python3 -I scripts/e2e/store_isolation_e2e.py
           python3 -I scripts/e2e/trade_concurrency_e2e.py
           python3 -I scripts/e2e/store_migration_e2e.py
           python3 -I scripts/e2e/rule_pricing_e2e.py
+          python3 -I scripts/e2e/karaoke_e2e.py
 
       - name: 行级安全测试（越权读写被拒、连接池复用不泄漏）
         working-directory: backend

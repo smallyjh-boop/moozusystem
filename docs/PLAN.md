@@ -28,6 +28,9 @@
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
 
+- [x] K1：统一点歌层（MVP，云端部分 + 模拟曲库 + 模拟播放盒）｜`backend/moozu-module-karaoke`、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_player_box.py`｜验收：`backend/scripts/e2e/karaoke_e2e.py` 51 项 + 适配器契约测试
+  - 剩余：扫码会话级顾客令牌；接 NATS/MQTT（指令 QoS0 + 快照保留消息，长轮询降级）；全民K歌 IOT / KaraFun / 视易K米 适配器（等文档与测试 appid）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁到分析存储；会话 member_id（会员模块 V2.7.x 合入后接）；播放盒一机一证
+
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块
