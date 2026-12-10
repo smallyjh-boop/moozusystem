@@ -96,6 +96,15 @@ func New(cfg *config.Config) (*App, error) {
 	}
 	a.pos = pos.New(db, a.cloud, a.clock, a.lease, a.relays,
 		pos.Options{Rooms: rooms, PerHour: cfg.Pricing.PerHour, DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
+	a.pos.SetOps(pos.OpsOptions{
+		ExtensionConfirmTTL:    time.Duration(cfg.Ops.ExtensionConfirmTTLMinutes) * time.Minute,
+		RequireCustomerConfirm: *cfg.Ops.RequireCustomerConfirm,
+		TicketPrinter:          cfg.Ops.TicketPrinter,
+		StationPrinters:        cfg.Ops.StationPrinters,
+		ClockPrinter:           cfg.Ops.ClockPrinter,
+		ConfirmURL:             cfg.Ops.ConfirmURL,
+		MaxQuantity:            cfg.Ops.MaxQuantity,
+	}, printers)
 	a.channel = devicechan.New(db, a.cloud, a.clock, a.relays, printers, devicechan.Options{
 		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion}, a.event)
 	a.channel.LocalAuthority = func() bool { return a.pos.PendingCount() > 0 }
@@ -151,7 +160,28 @@ func (a *App) Run(ctx context.Context) error {
 		defer wg.Done()
 		a.channel.Run(ctx)
 	}()
-	srv := &http.Server{Addr: a.cfg.Listen, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	// 钟房本地计时（到点提醒、离线确认码过期）+ 在线时定期拉目录、镜像云端未结会话
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		refreshEvery := time.Duration(a.cfg.Ops.CatalogRefreshMs) * time.Millisecond
+		var lastRefresh time.Time
+		for {
+			a.pos.ClockTick()
+			if time.Since(lastRefresh) >= refreshEvery {
+				a.pos.RefreshFromCloud()
+				lastRefresh = time.Now()
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: withCORS(a.Handler()), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -228,6 +258,7 @@ func (a *App) Handler() http.Handler {
 		out, err := a.pos.SettleCash(req.SessionRef)
 		reply(w, out, err)
 	})
+	a.registerOps(mux)
 	// 演练：模拟断网 / 恢复
 	mux.HandleFunc("POST /debug/network", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

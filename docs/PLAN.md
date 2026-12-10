@@ -33,7 +33,7 @@
 - [x] K1：统一点歌层（MVP，云端部分 + 模拟曲库 + 模拟播放盒）｜`backend/moozu-module-karaoke`、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_player_box.py`｜验收：`backend/scripts/e2e/karaoke_e2e.py` 51 项 + 适配器契约测试
   - 剩余：扫码会话级顾客令牌；接 NATS/MQTT（指令 QoS0 + 快照保留消息，长轮询降级）；全民K歌 IOT / KaraFun / 视易K米 适配器（等文档与测试 appid）；B 模式原厂队列回报；点歌记录按营业日分区 / 迁到分析存储；会话 member_id（会员模块 V2.7.x 合入后接）；播放盒一机一证
 - [x] T11：MVP 钟房与技师｜`backend/moozu-module-clock`：服务项目、技师档案（关联后台用户 + 门店员工 TECHNICIAN）与技能、轮钟队列（门店锁行串行，策略 `clock.rotation.strategy`、`clock.rotation.requestedKeepsPosition`）、钟单（轮钟/点钟/上钟/加钟/退钟/下钟）、同一技师同一时段一个钟（PG 排他约束 btree_gist + 应用层）、加钟顾客扫码确认（一次性令牌，超时作废，防飞单审计）、下钟写账单 SERVICE + 规则引擎提成存档、有未下钟技师不能结账（交易模块 SessionCloseGuard 扩展点）、钟房看板、技师端｜Flyway `postgresql/V2.6.0`（菜单 900300–900341）｜验收：`backend/scripts/e2e/clock_e2e.py` 72 项
-  - 剩余：小程序端确认加钟页面；转房时迁移进行中的钟（目前钟单留在原包房，下钟仍写同一会话账单）；`/admin-api/clock/` 纳入门店租约守卫（网关离线时钟房怎么记）；借调技师提成归属店与排钟店分开记；技师跨门店业绩汇总；到钟提醒（延迟消息）；待产品确认的业务规则见 HANDOVER
+  - 剩余：小程序端确认加钟页面；转房时迁移进行中的钟（目前钟单留在原包房，下钟仍写同一会话账单）；借调技师提成归属店与排钟店分开记；技师跨门店业绩汇总；到钟提醒（延迟消息）；待产品确认的业务规则见 HANDOVER
 
 - [x] T12：管理后台前端 + 楼层地图后端｜`moozu-module-store/service/map`（地图草稿 / 发布、员工版与顾客版、定位码、方格草稿生成、房态聚合）、Flyway `V2.9.0`（菜单 900600–900622）、`frontend/admin`（芋道 vue3 前端裁剪；门店切换、房态 列表/网格/地图、收银台、地图编辑器）｜验收：`backend/scripts/e2e/floor_map_e2e.py` 56 项、`pnpm build`、Playwright 冒烟 `frontend/admin/smoke/smoke.cjs`
   - 剩余：待清洁 / 预订状态与呼叫、即将到钟、设备离线等叠加标记（等钟房、预订、设备模块）；房态实时推送（WebSocket）替代轮询；顾客小程序 app-api（顾客版地图、定位码"你在这里"）；地图 JSON 进对象存储 + 签名地址 + 网关缓存；编辑器底图上传、多边形编辑、按位置自动重算指引、定位码画布摆放；门店 / 包房 / 员工 / 配置等管理页面（V2.0–V2.5 菜单的 component 还没有对应页面）；后端 V1 基线里商城、ERP 等菜单在前端无页面（菜单数据待清理）
@@ -81,6 +81,9 @@
   - 剩余：支付宝分账回退（退款带 refund_royalty_parameters）；对账单自然日与营业日口径转换；会员营销走企业微信"客户联系"；拿到真实账号后各做一次 1 分钱 / 单条冒烟
 
 - [x] D4：零散缺口｜管理后台 `clock/tech`（技师自助：状态、排队位置、上下班 / 休息、我的钟报钟开始 / 结束、发起加钟、今日 / 本月业绩）；代理商门户"为名下品牌开店"（选 / 登记经营主体 + 开店表单，新增只读接口 `/platform/agent-portal/legal-entities`）；AI 日报生成方式 / 回退原因 / token 用量落库（存档表加列 + 只追加用量表 `moozu_report_ai_usage`，品牌级 `/report/ai-usage/summary`，门店级 `/report/ai/usage-list`，report/ai 页显示）；次卡按商品 / 服务项目编号匹配（点单写账 SVC_PRODUCT、下钟写账 CLOCK_ITEM，卡种 entries.refs，次数池 item_refs，编号优先、名称兼容，后台卡种页可选商品 / 服务项目）；网关真实驱动 `relay.ModbusTCP`、`printer.TCP`（9100）｜Flyway `V4.2.0`、`V4.2.1`（无新菜单）
+
+- [x] E3：门店网关离线扩展到钟房与点单｜后端：租约守卫前缀扩到钟房营业与点单 / 呼叫写接口（配置项），顾客直连写入经交易扩展点 `StoreLeaseWriteGuard`（网关心跳新鲜放行、断网拒绝）；离线重放新增 9 种命令（派钟 / 上钟 / 加钟发起与确认 / 下钟 / 排钟 / 点单 / 呼叫 / 呼叫完成，`EdgeStoreOpsReplayer`，按网关业务时间与幂等键，派钟按网关选定技师与派钟类型，点单不重打出品单）；网关 `gateway/`：本地 SQLite 钟单 / 加钟 / 点单 / 呼叫 / 技师队列 / 目录缓存，与云端同路径的最小接口子集（在线用调用方令牌转发、断网本地处理），本地计时到点提醒，离线出品单本地打印，加钟本地确认码 + 店内确认页，在线时镜像云端未结会话明细，重放后回填云端编号｜验收：`go test ./...`（含离线钟房与点单重放）、edge / clock / service 测试、`backend/scripts/e2e/offline_clock_service_e2e.py`、原 `offline_drill_e2e.py`
+  - 剩余：真实设备上验证店内确认页（https 混合内容、店内证书）；技师端小程序加"网关地址"设置界面（现在只认本地存储 moozu.apiBase）；离线退钟（需离线授权码）；离线提成预估在网关显示；到点提醒推送到手表（现在是事件 + 打印）；顾客断网窗口内 4G 点单的自动对账
 
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）

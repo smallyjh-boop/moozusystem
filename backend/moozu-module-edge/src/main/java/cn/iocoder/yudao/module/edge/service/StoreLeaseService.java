@@ -63,6 +63,21 @@ public class StoreLeaseService {
         return current().isGatewayActive();
     }
 
+    /**
+     * 网关持有租约（未过期）且最近一次心跳距今超过 freshMs（用数据库时间判断）：视为网关已断网、门店离线营业中。
+     * freshMs <= 0：网关持有租约即算。
+     */
+    public boolean isGatewayOffline(long freshMs) {
+        StoreLeaseDO lease = current();
+        if (!lease.isGatewayActive()) {
+            return false;
+        }
+        if (freshMs <= 0 || lease.getLastHeartbeatUtc() == null) {
+            return true;
+        }
+        return java.time.Duration.between(lease.getLastHeartbeatUtc(), lease.getDbNowUtc()).toMillis() > freshMs;
+    }
+
     public LeaseView acquire(String gatewayId) {
         StoreLeaseDO lease = current();
         if (leaseMapper.acquire(lease.getId(), lease.getEpoch(), gatewayId, ttlMicros()) != 1) {

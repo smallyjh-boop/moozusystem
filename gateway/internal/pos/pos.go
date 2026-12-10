@@ -1,4 +1,4 @@
-// Package pos 收银：在线转发云端交易接口（带网关签名 + fencing token），断网时本地记账、命令入队，
+// Package pos 门店营业：收银（本文件）、钟房（clockops.go）、包房服务点单与呼叫（svcops.go）。收银：在线转发云端交易接口（带网关签名 + fencing token），断网时本地记账、命令入队，
 // 恢复后按序重放（命令日志 + 幂等键）。离线白名单：开台、加单（酒水 PRODUCT / 服务 SERVICE）、现金结账；
 // 储值、券、折扣、冲销、转房并房一律不允许（云端重放时再校验一遍）。
 //
@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"moozu/gateway/internal/clock"
 	"moozu/gateway/internal/cloud"
 	"moozu/gateway/internal/cmdlog"
 	"moozu/gateway/internal/lease"
+	"moozu/gateway/internal/printer"
 	"moozu/gateway/internal/relay"
 	"moozu/gateway/internal/store"
 )
@@ -55,6 +57,9 @@ type POS struct {
 	rooms    map[int64]string
 	log      func(string, ...any)
 	lastSync *SyncSummary
+	// 钟房 / 包房服务（ops.go）
+	ops      OpsOptions
+	printers map[string]printer.Driver
 }
 
 func New(db *sql.DB, c *cloud.Client, clk *clock.Clock, l *lease.Manager, r *relay.Manager, opts Options,
@@ -63,7 +68,8 @@ func New(db *sql.DB, c *cloud.Client, clk *clock.Clock, l *lease.Manager, r *rel
 	for _, rm := range opts.Rooms {
 		rooms[rm.ID] = rm.RoomType
 	}
-	return &POS{db: db, cloud: c, clock: clk, lease: l, relays: r, opts: opts, rooms: rooms, log: log}
+	return &POS{db: db, cloud: c, clock: clk, lease: l, relays: r, opts: opts, rooms: rooms, log: log,
+		ops: OpsOptions{ExtensionConfirmTTL: 10 * time.Minute, RequireCustomerConfirm: true, MaxQuantity: 99}}
 }
 
 // ==================== 本地记账 ====================
@@ -525,6 +531,7 @@ func (p *POS) Sync() bool {
 				_, _ = p.db.Exec(`UPDATE sessions SET cloud_bill_id=? WHERE ref=(SELECT session_ref FROM command_log WHERE idem_key=?)`,
 					int64(*r.CloudID), r.IdempotencyKey)
 			}
+			p.onOpsReplayed(r)
 		case "REJECTED":
 			_ = cmdlog.Mark(p.db, r.IdempotencyKey, cmdlog.Rejected, string(res))
 			p.log("离线命令 seq=%d %s 被云端拒绝（需人工处理）：%d %s", r.Seq, r.Type, r.Code, r.Msg)

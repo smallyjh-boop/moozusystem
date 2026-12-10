@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""
+E3 门店网关离线扩展到钟房与点单（正式网关 gateway/ + 后端）：
+
+  1. 准备：品牌、门店（KTV 包房带客位）、提成规则、服务项目、两名技师（上班排队）、菜单、网关设备
+  2. 网关取得租约（在线）：员工 / 技师直连云端写钟房、点单 → 被租约守卫拒绝；经网关（与云端同路径）在线转发成功；
+     顾客 4G 扫码点单（网关心跳新鲜）照常成功，网关把这条明细镜像到本地
+  3. 断网：顾客 4G 扫码点单 → 被拒（门店离线营业中）；网关本地：开台、轮钟派钟（本地队列）、技师端报钟上钟、
+     发起加钟（网关本地确认码）→ 顾客在店内网关确认、下钟（含在线派的钟）、员工点单（本地打印出品单）、店内扫码点单、
+     呼叫 / 完成、现金结账
+  4. 恢复：网关按序重放 → 云端钟单（技师、派钟类型、上下钟时间、加钟、计费）、提成、点单（出品单不重打、标记网关已打印）、
+     呼叫、账单与网关本地一致，命令全部 OK 且无"应收不一致"；同一批命令再上传全部按幂等键去重；网关哈希链完整
+
+顾客确认加钟（离线）：网关生成一次性确认码（只存摘要），确认页在店内网关上（顾客手机连店内 Wi-Fi 扫技师端二维码），
+恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认（渠道 GATEWAY）。
+
+前提：后端已启动（默认 http://127.0.0.1:48096，租约 15 秒、顾客写入新鲜窗口 5 秒），例如：
+  DRILL_PORT=48096 DRILL_DB=moozu_e3 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 backend/scripts/e2e/start_offline_drill_server.sh
+用法：BASE_URL=http://127.0.0.1:48096 python3 -I backend/scripts/e2e/offline_clock_service_e2e.py
+"""
+import datetime
+import hashlib
+import hmac
+import json
+import os
+import random
+import signal
+import sqlite3
+import string
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+CLOUD = os.environ.get("BASE_URL", "http://127.0.0.1:48096")
+BASE = CLOUD + "/admin-api"
+SECRET = os.environ.get("MOOZU_EDGE_SECRET", "dev-only-edge-secret")
+GW_PORT = int(os.environ.get("GW_PORT", "48196"))
+GW = f"http://127.0.0.1:{GW_PORT}"
+SUFFIX = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
+PASSED = []
+
+STORE_LEASE_HELD_BY_GATEWAY = 1_102_000_000
+
+STORE_MENUS = [900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 900020, 900021, 900022, 900023,
+               900030, 900031, 900032, 900140, 900141, 900142]
+TRADE_MENUS = [900100, 900101, 900102, 900103, 900104, 900110, 900111, 900120, 900130, 900131, 900143, 900144]
+CLOCK_MENUS = [900300, 900301, 900302, 900310, 900311, 900320, 900321, 900322, 900323, 900324, 900330, 900340, 900341]
+SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901020, 901021, 901030, 901031,
+                 901032, 901040, 901041, 901042, 901050, 901051, 901052, 901053, 901054]
+APP_MENUS = [901400, 901401, 901402]
+DEVICE_MENUS = list(range(900800, 900809))
+EDGE_MENUS = [900200, 900201, 900202]
+TECH_MENUS = [900300, 900330]
+
+
+def http(method, url, headers=None, body=None):
+    h = {"Content-Type": "application/json"}
+    h.update(headers or {})
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            r = json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        raise AssertionError(f"{method} {url} HTTP {e.code}: {e.read().decode()[:300]}")
+    return r.get("code"), r.get("data"), r.get("msg")
+
+
+def check(name, condition, detail=""):
+    if not condition:
+        raise AssertionError(f"失败：{name} {detail}")
+    PASSED.append(name)
+    print(f"  ✓ {name}")
+
+
+def wait_until(desc, fn, timeout=60, interval=0.5):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            last = fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+        if last and not isinstance(last, Exception):
+            return last
+        time.sleep(interval)
+    raise AssertionError(f"等待超时：{desc}（最后一次：{last}）")
+
+
+def key():
+    return uuid.uuid4().hex
+
+
+def sign_headers(store, gateway_id, token, method, path):
+    ts = int(time.time() * 1000)
+    uri = "/admin-api" + path.split("?")[0]
+    text = f"{gateway_id}\n{store}\n{token}\n{ts}\n{method.upper()}\n{uri}"
+    sig = hmac.new(SECRET.encode(), text.encode(), hashlib.sha256).hexdigest()
+    return {"X-Gateway-Id": gateway_id, "X-Gateway-Ts": str(ts), "X-Lease-Token": str(token), "X-Gateway-Sign": sig}
+
+
+def main():
+    print(f"== 1. 准备（后缀 {SUFFIX}），云端 {CLOUD}")
+    platform = http("POST", BASE + "/system/auth/login", {"tenant-id": "1"},
+                    {"username": "admin", "password": "admin123"})[1]["accessToken"]
+
+    def call(method, path, token, tenant, store=None, body=None, extra=None, expect=0):
+        h = {"tenant-id": str(tenant)}
+        if token:
+            h["Authorization"] = "Bearer " + token
+        if store:
+            h["store-id"] = str(store)
+        h.update(extra or {})
+        url = (CLOUD + path) if path.startswith("/app-api/") else BASE + path
+        code, data, msg = http(method, url, h, body)
+        if expect is not None and code != expect:
+            raise AssertionError(f"{method} {path} 期望 code={expect}，实际 code={code} msg={msg}")
+        return data if expect is not None else (code, data, msg)
+
+    http("POST", BASE + "/trade/debug/clock/reset", {"tenant-id": "1", "Authorization": "Bearer " + platform})
+    base_menus = call("GET", "/system/tenant-package/get?id=111", platform, 1)["menuIds"]
+    menus = set(base_menus) | set(STORE_MENUS + TRADE_MENUS + CLOCK_MENUS + SERVICE_MENUS + APP_MENUS + DEVICE_MENUS
+                                  + EDGE_MENUS) | {901700, 901701}
+    package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
+        "name": f"离线钟房-{SUFFIX}", "status": 0, "menuIds": sorted(menus)})
+    tenant = call("POST", "/system/tenant/create", platform, 1, body={
+        "name": f"离线钟房{SUFFIX}", "contactName": "老板", "contactMobile": "13800000031", "status": 0,
+        "packageId": package_id, "expireTime": "2099-12-31T00:00:00", "accountCount": 100,
+        "username": f"boss{SUFFIX}", "password": "Boss@12345"})
+
+    def login(u, p):
+        return call("POST", "/system/auth/login", None, tenant, body={"username": u, "password": p})["accessToken"]
+
+    boss = login(f"boss{SUFFIX}", "Boss@12345")
+    entity = call("POST", "/store/legal-entity/save", boss, tenant, body={"name": "离线钟房公司", "entityType": 1})
+    store = call("POST", "/store/store/setup", boss, tenant, body={
+        "legalEntityId": entity, "code": "E3", "name": "离线钟房店", "timezone": "Asia/Shanghai", "currency": "CNY",
+        "floors": [{"floorNo": 1, "roomGroups": [{"roomType": "KTV_MEDIUM", "count": 3, "seatCount": 2}]}]})
+    rooms = [r["id"] for r in call("GET", "/store/room/list", boss, tenant, store)]
+    room_a, room_b = rooms[0], rooms[1]
+    seats_a = [s["id"] for s in call("GET", f"/store/room/seat-list?roomId={room_a}", boss, tenant, store)]
+    seats_b = [s["id"] for s in call("GET", f"/store/room/seat-list?roomId={room_b}", boss, tenant, store)]
+
+    def api(method, path, body=None, token=None, expect=0, extra=None):
+        return call(method, path, token or boss, tenant, store, body, extra, expect)
+
+    rule = {"ruleId": "e3-commission", "version": 1, "effectiveFrom": "2026-01-01T00:00:00+08:00",
+            "kind": "COMMISSION", "currency": "CNY",
+            "levelTable": [{"level": "JUNIOR", "coefficientBps": 2000}, {"level": "SENIOR", "coefficientBps": 3000},
+                           {"level": "MASTER", "coefficientBps": 4000}],
+            "expressions": {"commission": "itemPrice * coefficientBps / 10000 + (requested ? 1500 : 0)"}}
+    call("POST", "/trade/rule/publish", boss, tenant, body=rule)
+    foot = api("POST", "/clock/item/save", {"code": "FOOT60", "name": "足疗 60 分钟", "category": "FOOT",
+                                            "durationMinutes": 60, "price": 19800, "currency": "CNY",
+                                            "commissionRuleId": "e3-commission"})
+    tech_role = call("POST", "/system/role/create", boss, tenant, body={"name": "技师", "code": f"tech_{SUFFIX}", "sort": 2, "status": 0})
+    call("POST", "/system/permission/assign-role-menu", boss, tenant, body={"roleId": tech_role, "menuIds": TECH_MENUS})
+    T, TOK = {}, {}
+    for no, level in (("001", "SENIOR"), ("002", "JUNIOR")):
+        uid = call("POST", "/system/user/create", boss, tenant, body={
+            "username": f"t{no}{SUFFIX}", "nickname": f"技师{no}", "password": "Tech@12345"})
+        call("POST", "/system/permission/assign-user-role", boss, tenant, body={"userId": uid, "roleIds": [tech_role]})
+        call("POST", "/store/staff/assign", boss, tenant, body={"storeId": store, "userId": uid, "staffRole": "TECHNICIAN"})
+        view = api("POST", "/clock/technician/save", {"userId": uid, "techNo": no, "name": f"{no}号", "level": level,
+                                                      "skillItemIds": [foot["id"]]})
+        T[no] = int(view["technician"]["id"])
+        TOK[no] = login(f"t{no}{SUFFIX}", "Tech@12345")
+        api("POST", "/clock/rotation/work-status", {"technicianId": T[no], "workStatus": "IDLE"})
+        time.sleep(0.05)  # 001 先排队
+    cat = call("POST", "/service/menu/category/save", boss, tenant, body={"name": "酒水", "sort": 1, "status": 0})
+    beer = call("POST", "/service/menu/product/save", boss, tenant, body={
+        "categoryId": cat["id"], "code": "BEER", "name": "啤酒", "unit": "瓶", "station": "BAR", "currency": "CNY",
+        "specs": [{"specName": "单瓶", "price": 1500}]})
+    fruit = call("POST", "/service/menu/product/save", boss, tenant, body={
+        "categoryId": cat["id"], "code": "FRUIT", "name": "果盘", "station": "KITCHEN", "currency": "CNY",
+        "specs": [{"specName": "标准", "price": 6800}]})
+    beer_sku, fruit_sku = beer["skus"][0]["id"], fruit["skus"][0]["id"]
+    gw_dev = api("POST", "/device/register", {"deviceCode": f"gw-{SUFFIX}", "deviceType": "GATEWAY", "name": "前台网关"})
+    check("准备：品牌、门店、提成规则、服务项目、2 名技师上班排队、菜单、网关设备", len(T) == 2 and len(seats_b) == 2)
+
+    # ---------- 网关 ----------
+    work = tempfile.mkdtemp(prefix="e3-gateway-")
+    binary = os.path.join(work, "moozu-gateway")
+    subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=os.path.join(ROOT, "gateway"),
+                   env=dict(os.environ, GOTOOLCHAIN="local"), check=True)
+    printer_path = os.path.join(work, "printer-bar.escpos")
+    cfg = {
+        "cloud": {"baseUrl": CLOUD, "tenantId": str(tenant), "storeId": str(store), "token": boss,
+                  "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"], "edgeSharedSecret": SECRET,
+                  "timeoutMs": 10000},
+        "lease": {"enabled": True, "heartbeatMs": 2000, "reacquireDelayMs": 3000},
+        "channel": {"pollWaitMs": 2000, "heartbeatMs": 2000},
+        "printers": [{"deviceCode": "printer-bar", "driver": "sim-file", "path": printer_path}],
+        "rooms": [{"id": str(r), "roomType": "KTV_MEDIUM"} for r in rooms],
+        "pricing": {"defaultPerHour": 6000},
+        "ops": {"ticketPrinter": "printer-bar", "catalogRefreshMs": 1500},
+        "dataDir": work,
+        "listen": f"127.0.0.1:{GW_PORT}",
+    }
+    cfg_path = os.path.join(work, "gateway.json")
+    with open(cfg_path, "w") as f:
+        json.dump(cfg, f)
+    log = open(os.path.join(work, "gateway.log"), "w")
+    proc = subprocess.Popen([binary, "-config", cfg_path], stdout=log, stderr=subprocess.STDOUT)
+    print(f"   网关 pid={proc.pid}，目录 {work}")
+    try:
+        run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, seats_a, seats_b, beer_sku, fruit_sku,
+            gw_dev, work, printer_path)
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        log.close()
+        print(f"   （网关日志：{os.path.join(work, 'gateway.log')}）")
+    print(f"\n全部通过：{len(PASSED)} 项")
+
+
+def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, seats_a, seats_b, beer_sku, fruit_sku,
+        gw_dev, work, printer_path):
+    def lget(path):
+        with urllib.request.urlopen(GW + path, timeout=30) as r:
+            return json.loads(r.read())
+
+    def lpost(path, body=None):
+        req = urllib.request.Request(GW + path, data=json.dumps(body or {}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+
+    def gw(method, path, body=None, token=None, expect=0):
+        """网关上与云端同路径的接口（CommonResult）"""
+        h = {"tenant-id": str(tenant), "store-id": str(store)}
+        if token:
+            h["Authorization"] = "Bearer " + token
+        code, data, msg = http(method, GW + path, h, body)
+        if expect is not None and code != expect:
+            raise AssertionError(f"网关 {method} {path} 期望 code={expect}，实际 code={code} msg={msg}")
+        return data if expect is not None else (code, data, msg)
+
+    def order_detail(oid):
+        return api("GET", f"/clock/order/get?id={oid}")
+
+    print("== 2. 网关在线持租约：直连写入被拒、经网关转发成功、顾客 4G 照常")
+    wait_until("网关启动并取得租约", lambda: lget("/status")["lease"]["haveLease"], timeout=30)
+    wait_until("网关拉到目录（服务项目、技师队列、菜单）", lambda: len(lget("/local/ops/sync")) and len(
+        gw("GET", "/admin-api/clock/item/list", token=boss)) == 1, timeout=20)
+    a = lpost("/pos/open", {"roomId": room_a, "guestCount": 2})
+    check("经网关开台 A（在线）", a["mode"] == "ONLINE" and a.get("cloudId"), str(a))
+    code = api("POST", "/clock/order/dispatch", {"sessionId": a["cloudId"], "seatId": seats_a[0], "itemId": foot["id"],
+                                                 "idempotencyKey": key()}, expect=None)[0]
+    check("网关持租约：员工直连云端派钟被拒（钟房写接口进租约守卫）", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+    code = api("POST", "/service/order/place", {"sessionId": a["cloudId"], "lines": [{"skuId": beer_sku, "quantity": 1}],
+                                                "idempotencyKey": key()}, expect=None)[0]
+    check("网关持租约：员工直连云端点单被拒", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+    code = api("POST", "/clock/tech/work-status", {"workStatus": "RESTING"}, token=TOK["001"], expect=None)[0]
+    check("网关持租约：技师端直连云端报钟 / 排钟被拒", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+
+    oa = gw("POST", "/admin-api/clock/order/dispatch", {"sessionId": a["cloudId"], "seatId": seats_a[0],
+                                                        "itemId": foot["id"], "idempotencyKey": "clk-a-" + key()}, token=boss)
+    check("经网关派钟（在线转发，轮钟按云端队列派给 001）", str(oa["technicianId"]) == str(T["001"])
+          and oa["dispatchType"] == "ROTATION" and oa["status"] == "DISPATCHED", str(oa))
+    st = gw("POST", f"/admin-api/clock/tech/report-start?orderId={oa['id']}", token=TOK["001"])
+    check("技师 001 经网关报钟上钟（在线，网关记住技师令牌）", st["status"] == "IN_SERVICE")
+    my2 = gw("GET", "/admin-api/clock/tech/my", token=TOK["002"])
+    check("技师 002 经网关看我的钟（在线，网关记住技师令牌）", str(my2["technicianId"]) == str(T["002"]))
+    # 顾客 4G：扫包房码 → room-token → 云端点单（网关心跳新鲜，放行）
+    scene = api("POST", "/app/scene/room", {"roomId": room_a})["scene"]
+    guest = call("POST", "/app-api/customer/room/enter", None, tenant, body={"scene": scene})
+    gt = {"room-token": guest["roomToken"]}
+    go = call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": fruit_sku, "quantity": 1}],
+                                                                   "idempotencyKey": "g1"}, extra=gt)
+    check("网关在线（心跳新鲜）：顾客 4G 扫码点单照常成功", go["totalAmount"] == 6800)
+    lget("/local/ops/sync")
+    con = sqlite3.connect(f"file:{os.path.join(work, 'gateway.db')}?mode=ro", uri=True)
+    n = con.execute("SELECT COUNT(*) FROM items WHERE session_ref=? AND name LIKE '果盘%'", (a["sessionRef"],)).fetchone()[0]
+    check("网关把顾客在云端的点单镜像到本地账单（离线结账应收完整）", n == 1, str(n))
+    con.close()
+
+    print("== 3. 断网：顾客 4G 被拒；网关本地派钟 / 上钟 / 加钟 / 确认 / 下钟 / 点单 / 呼叫 / 结账")
+    lpost("/debug/network", {"up": False})
+    time.sleep(6.5)  # 超过顾客写入新鲜窗口（5 秒），但在租约有效期（15 秒）内
+    code = call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": beer_sku, "quantity": 1}],
+                                                                     "idempotencyKey": "g2"}, extra=gt, expect=None)[0]
+    check("网关断网（心跳不新鲜）：顾客 4G 扫码点单被拒（门店离线营业中，请到前台）", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+    code = call("POST", "/service/guest/call", None, tenant, body={"callType": "WATER"}, extra=gt, expect=None)[0]
+    check("网关断网：顾客 4G 呼叫被拒", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+    code = api("POST", f"/clock/order/finish?orderId={oa['id']}", expect=None)[0]
+    check("租约有效期内：云端直连下钟被拒（防止两边各写一份）", code == STORE_LEASE_HELD_BY_GATEWAY, str(code))
+
+    b = lpost("/pos/open", {"roomId": room_b, "guestCount": 2})
+    check("离线开台 B", b["mode"] == "OFFLINE")
+    ob = gw("POST", "/admin-api/clock/order/dispatch", {"sessionRef": b["sessionRef"], "seatId": seats_b[0],
+                                                        "itemId": foot["id"]}, token=boss)
+    check("离线轮钟：网关按本地队列派给空闲的 002", ob["mode"] == "OFFLINE" and ob["technicianId"] == T["002"]
+          and ob["dispatchType"] == "ROTATION", str(ob))
+    code = gw("POST", f"/admin-api/clock/tech/report-start?orderId={ob['ref']}", token=TOK["001"], expect=None)[0]
+    check("离线：技师 001 不能报 002 的钟", code == 403, str(code))
+    sb = gw("POST", f"/admin-api/clock/tech/report-start?orderId={ob['ref']}", token=TOK["002"])
+    check("离线：技师 002 报钟上钟（本地计时，到点时间 = 上钟 + 60 分钟）",
+          sb["status"] == "IN_SERVICE" and sb["plannedEndAtUtc"] - sb["startedAtUtc"] == 3600_000)
+    ext = gw("POST", "/admin-api/clock/tech/request-extension", {"orderId": ob["ref"], "units": 1,
+                                                                 "idempotencyKey": "ext-b-" + key()}, token=TOK["002"])
+    check("离线发起加钟：网关本地生成一次性确认码与店内确认页", ext["mode"] == "OFFLINE" and not ext["applied"]
+          and len(ext["token"]) == 32 and "/local/clock/confirm?token=" in ext["confirmUrl"], str(ext))
+    page = urllib.request.urlopen(ext["confirmUrl"], timeout=10).read().decode()
+    check("店内确认页可打开（顾客手机连店内 Wi-Fi）", "确认加钟" in page)
+    code = gw("POST", "/admin-api/clock/customer/extension/confirm", {"token": "x" * 32}, expect=None)[0]
+    check("错误确认码被拒", code == 404, str(code))
+    cf = gw("POST", "/admin-api/clock/customer/extension/confirm", {"token": ext["token"]})
+    check("顾客在店内网关确认加钟（离线），到点时间顺延", cf["status"] == "CONFIRMED" and cf["units"] == 1
+          and cf["plannedEndAtUtc"] - sb["startedAtUtc"] == 7200_000, str(cf))
+    fa = gw("POST", f"/admin-api/clock/tech/report-finish?orderId={oa['id']}", token=TOK["001"])
+    check("离线：技师 001 下钟（在线派的钟），本地按 1 个钟计费", fa["mode"] == "OFFLINE" and fa["billAmount"] == 19800, str(fa))
+    so = gw("POST", "/admin-api/service/order/place", {"sessionRef": b["sessionRef"], "remark": "冰的",
+                                                       "lines": [{"skuId": beer_sku, "quantity": 2}]}, token=boss)
+    check("离线员工点单：按网关缓存菜单报价", so["mode"] == "OFFLINE" and so["order"]["totalAmount"] == 3000, str(so))
+    with open(printer_path, "rb") as f:
+        printed = f.read().decode("utf-8", "ignore")
+    check("离线出品单在店内打印（ESC/POS）", "出品单 BAR" in printed and "啤酒" in printed and "冰的" in printed)
+    gso = lpost("/local/guest/order", {"roomId": room_b, "lines": [{"skuId": fruit_sku, "quantity": 1}], "idempotencyKey": "gb-" + key()})
+    check("离线店内扫码点单（顾客连店内 Wi-Fi）", gso["code"] == 0 and gso["data"]["order"]["channel"] == "GUEST", str(gso))
+    call_b = gw("POST", "/admin-api/service/call/create", {"sessionRef": b["sessionRef"], "callType": "WATER"}, token=boss)
+    again = gw("POST", "/admin-api/service/call/create", {"sessionRef": b["sessionRef"], "callType": "WATER"}, token=boss)
+    check("离线呼叫：连按返回同一条", call_b["ref"] == again["ref"] and call_b["status"] == "PENDING")
+    done = gw("POST", f"/admin-api/service/call/done?id={call_b['ref']}", token=boss)
+    check("离线呼叫完成", done["status"] == "DONE")
+    fb = gw("POST", f"/admin-api/clock/tech/report-finish?orderId={ob['ref']}", token=TOK["002"])
+    check("离线：技师 002 下钟，按 1 + 1 加钟 = 2 个钟计费", fb["billAmount"] == 39600, str(fb))
+    my = gw("GET", "/admin-api/clock/tech/my", token=TOK["002"])
+    check("离线我的钟：下钟后回到队列", my["mode"] == "OFFLINE" and my["workStatus"] == "IDLE" and not my.get("currentClock"))
+    pay_b = lpost("/pos/settle-cash", {"sessionRef": b["sessionRef"]})
+    pay_a = lpost("/pos/settle-cash", {"sessionRef": a["sessionRef"]})
+    check("离线现金结账 B：应收含房费、2 个钟、点单（员工 + 店内扫码）",
+          pay_b["settleMode"] == "OFFLINE" and pay_b["status"] == "CLOSED"
+          and pay_b["amountDue"] >= 39600 + 3000 + 6800, str(pay_b))
+    check("离线现金结账 A：应收含在线点单镜像与离线下钟", pay_a["status"] == "CLOSED" and pay_a["amountDue"] >= 19800 + 6800, str(pay_a))
+    st = lget("/status")
+    # B：开台、派钟、上钟、加钟、确认、点单、扫码点单、呼叫、呼叫完成、下钟、结账、收款；A：下钟、结账、收款
+    check("离线命令在本地排队（15 条），哈希链完整", st["pending"] == 15 and st["hashChainOk"], str(st["pending"]))
+
+    print("== 4. 恢复：按序重放，云端与网关一致")
+    lpost("/debug/network", {"up": True})
+    wait_until("离线命令全部重放", lambda: lget("/status")["pending"] == 0, timeout=60)
+    st = lget("/status")
+    sync = st["lastSync"]
+    check("重放结果全部 OK、无拒绝、无应收 / 金额不一致", sync["rejected"] == 0 and sync["notProcessed"] == 0
+          and sync["amountMismatch"] == 0 and sync["ok"] == 15, json.dumps(sync, ensure_ascii=False)[:600])
+    check("网关哈希链完整", st["hashChainOk"] and st["hashChainLength"] >= 15 + 3, str(st["hashChainLength"]))
+
+    con = sqlite3.connect(f"file:{os.path.join(work, 'gateway.db')}?mode=ro", uri=True)
+    local_b = con.execute("SELECT cloud_id, technician_id, dispatch_type, extension_units, started_at_ms, finished_at_ms, bill_amount "
+                          "FROM clock_orders WHERE ref=?", (ob["ref"],)).fetchone()
+    check("网关回填离线钟单的云端编号", local_b[0] is not None)
+    cb = order_detail(local_b[0])
+    o = cb["order"]
+    check("云端钟单 B：技师、派钟类型、加钟、计费与网关一致",
+          str(o["technicianId"]) == str(T["002"]) and o["dispatchType"] == "ROTATION" and o["status"] == "FINISHED"
+          and o["extensionUnits"] == 1 and o["billAmount"] == 39600 and o["billedUnits"] == 2, str(o))
+    check("云端钟单 B：上钟 / 下钟时间 = 网关记录的离线时间（±1 秒）",
+          abs(o["startedAtUtc"] - local_b[4]) <= 1000 and abs(o["finishedAtUtc"] - local_b[5]) <= 1000,
+          f"{o['startedAtUtc']} vs {local_b[4]}, {o['finishedAtUtc']} vs {local_b[5]}")
+    exts = cb["extensions"]
+    check("云端加钟：已确认、渠道 GATEWAY（顾客凭网关确认码）", len(exts) == 1 and exts[0]["status"] == "CONFIRMED"
+          and exts[0]["confirmChannel"] == "GATEWAY", str(exts))
+    check("云端提成 B：按规则（JUNIOR 20%，轮钟）= 7920", cb["commission"].get("commissionAmount") == 7920, str(cb["commission"]))
+    ca = order_detail(oa["id"])
+    check("云端钟单 A（在线派、离线下钟）：已下钟、1 个钟、提成 SENIOR 30% = 5940",
+          ca["order"]["status"] == "FINISHED" and ca["order"]["billAmount"] == 19800
+          and ca["commission"].get("commissionAmount") == 5940, str(ca["order"]["status"]))
+    session_b = int(con.execute("SELECT cloud_id FROM sessions WHERE ref=?", (b["sessionRef"],)).fetchone()[0])
+    local_due_b = con.execute("SELECT amount_due FROM sessions WHERE ref=?", (b["sessionRef"],)).fetchone()[0]
+    local_items_b = sorted(r[0] for r in con.execute("SELECT amount FROM items WHERE session_ref=?", (b["sessionRef"],)))
+    con.close()
+    sb_cloud = api("GET", f"/trade/session/get?id={session_b}")
+    bill = sb_cloud["bill"]
+    check("云端账单 B：应收与网关一致、已结清", bill["amountDue"] == local_due_b and bill["status"] == "PAID",
+          f"{bill['amountDue']} vs {local_due_b} {bill['status']}")
+    cloud_items = sorted(i["amount"] for i in sb_cloud["items"])
+    check("云端账单 B 明细与网关本地逐行一致（房费、钟费、点单）", cloud_items == local_items_b, f"{cloud_items} vs {local_items_b}")
+    check("云端账单 B 钟费 / 点单明细来源 = GATEWAY_OFFLINE",
+          all(i["origin"] == "GATEWAY_OFFLINE" for i in sb_cloud["items"]), str([i["origin"] for i in sb_cloud["items"]]))
+    orders = api("GET", f"/service/order/list-by-session?sessionId={session_b}")
+    check("云端点单 B：员工代下单 + 店内扫码各一张（渠道 STAFF / GUEST）",
+          sorted(x["order"]["channel"] for x in orders) == ["GUEST", "STAFF"], str([x["order"]["channel"] for x in orders]))
+    tickets = [t for t in api("GET", "/service/ticket/list?includeDone=true")
+               if any(str(t["orderId"]) == str(x["order"]["id"]) for x in orders)]
+    check("重放的出品单不重打：已标记由网关打印", tickets and all(t["status"] == "PRINTED" and t["printerRef"] == "gateway-offline"
+                                                     for t in tickets), str(tickets)[:300])
+    biz = o["businessDate"]
+    if isinstance(biz, list):
+        biz = "%04d-%02d-%02d" % tuple(biz)
+    calls = [c for c in api("GET", f"/service/call/list?businessDate={biz}") if str(c["sessionId"]) == str(session_b)]
+    check("云端呼叫 B：已完成", len(calls) == 1 and calls[0]["status"] == "DONE", str(calls))
+    rep = api("GET", f"/edge/offline-report?businessDate={biz}")
+    types = sorted({c["commandType"] for c in rep["commands"]})
+    check("离线日报含钟房 / 点单命令且全部 OK", {"CLOCK_DISPATCH", "CLOCK_START", "CLOCK_EXTEND", "CLOCK_CONFIRM",
+                                              "CLOCK_FINISH", "SVC_ORDER", "SVC_CALL", "SVC_CALL_DONE"} <= set(types)
+          and rep["rejectedCount"] == 0 and rep["amountMismatchCount"] == 0, str(types))
+    board = {str(x["technicianId"]): x for x in api("GET", "/clock/board")}
+    check("云端排钟：两名技师都回到空闲队列", board[str(T["001"])]["workStatus"] == "IDLE"
+          and board[str(T["002"])]["workStatus"] == "IDLE")
+
+    print("== 5. 幂等：同一批离线命令再上传，全部按幂等键去重（不重复写钟单 / 账单 / 提成）")
+    con = sqlite3.connect(f"file:{os.path.join(work, 'gateway.db')}?mode=ro", uri=True)
+    cmds = [json.loads(r[0]) for r in con.execute("SELECT payload FROM command_log WHERE offline=1 ORDER BY seq")]
+    con.close()
+    lease = wait_until("网关重新持有租约", lambda: (lambda l: l if l["holder"] == "GATEWAY" else None)(api("GET", "/edge/lease/get")),
+                       timeout=30)
+    path = "/edge/sync/upload"
+    resp = api("POST", path, {"batchId": "dup-" + key(), "commands": cmds},
+               extra=sign_headers(store, lease["gatewayId"], lease["token"], "POST", path), expect=None)
+    if resp[0] != 0:  # 网关恰好续约 / 交还导致令牌变化：再取一次
+        lease = api("GET", "/edge/lease/get")
+        resp = api("POST", path, {"batchId": "dup-" + key(), "commands": cmds},
+                   extra=sign_headers(store, lease["gatewayId"], lease["token"], "POST", path), expect=None)
+    results = resp[1]["results"]
+    check("重复上传 15 条全部 duplicate、结果与首次一致", len(results) == 15 and all(r["duplicate"] and r["status"] == "OK" for r in results),
+          str(resp)[:300])
+    cb2 = order_detail(local_b[0])
+    check("重复上传后云端钟单 / 提成不变", cb2["order"]["billAmount"] == 39600 and cb2["commission"]["commissionAmount"] == 7920)
+    check("重复上传后云端账单明细不变", sorted(i["amount"] for i in api("GET", f"/trade/session/get?id={session_b}")["items"]) == cloud_items)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as e:
+        print(f"\n{e}")
+        print(f"已通过 {len(PASSED)} 项")
+        sys.exit(1)

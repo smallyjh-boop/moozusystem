@@ -39,8 +39,22 @@ export interface RequestOptions {
   api?: 'admin' | 'app'
 }
 
+/**
+ * 接口基址：默认构建时的 VITE_API_BASE；门店装了网关时，技师端 / 手表可在本地存储 moozu.apiBase 设为店内网关地址
+ * （如 http://192.168.1.2:8090），断网时技师上钟 / 下钟 / 加钟照常（网关提供与云端同路径的接口，见 gateway/README.md）。
+ */
+function configuredBase(): string {
+  try {
+    const v = uni.getStorageSync('moozu.apiBase')
+    if (typeof v === 'string' && v) return v.replace(/\/+$/, '')
+  } catch {
+    // 取不到本地存储时用构建配置
+  }
+  return import.meta.env.VITE_API_BASE || ''
+}
+
 export function apiBase(api: 'admin' | 'app' = 'admin'): string {
-  return (import.meta.env.VITE_API_BASE || '') + (api === 'app' ? '/app-api' : '/admin-api')
+  return configuredBase() + (api === 'app' ? '/app-api' : '/admin-api')
 }
 
 function buildQuery(query?: RequestOptions['query']): string {
