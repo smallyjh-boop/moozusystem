@@ -33,8 +33,17 @@ public class DeviceProperties {
     /** 长轮询最长等待（毫秒） */
     private long longPollMaxMs = 25_000;
 
-    /** 长轮询内部检查间隔（毫秒；同节点有下发时会被立即唤醒） */
+    /** 长轮询内部检查间隔（毫秒；有下发时经本实例 / Redis 发布订阅立即唤醒，这里是兜底） */
     private long longPollCheckMs = 1_000;
+
+    /**
+     * 长轮询事件队列存放：redis（默认，多实例共享，设备连到任一实例都能取到）/ memory（进程内，仅单实例或测试）。
+     * 没有 Redis 时自动退化为 memory。
+     */
+    private String pollingStore = "redis";
+
+    /** Redis 事件队列的过期时间（毫秒；事件是 QoS 0，过期即丢，业务层重发） */
+    private long eventTtlMs = 3_600_000;
 
     /** 对账：不一致且距上次下发超过这么久才重发（毫秒） */
     private long resendAfterMs = 5_000;

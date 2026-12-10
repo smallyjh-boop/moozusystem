@@ -32,6 +32,9 @@
 | 2026-12-10 | `infra` `FileServiceImpl`、新增 `FileTenantPathUtils`、`FileMapper#selectPage(reqVO, tenantId)`、`FileService` 加 publicAccess 重载、上传 VO / 预签名接口加 `publicAccess` | 上传路径加 `tenant-<租户>/`（公开为 `public/tenant-<租户>/`）；无租户上下文时目录不能占用保留首段；文件记录查 / 删按当前租户过滤；前端直传登记的路径必须属于当前租户 | infra_file 不分租户（表无 tenant_id，待主线补列） |
 | 2026-12-10 | `infra` `FileController#getFileContent` | 公开文件匿名可读；其余必须登录且路径属于登录用户的租户（未登录 401，其它 404）；先校验路径防目录穿越 | 原来 @PermitAll 且不分租户 |
 | 2026-12-10 | `system` `TenantController`、`yudao-module-system/pom.xml` | simple-list 去掉 @PermitAll / @TenantIgnore，改 `system:tenant:query`；get-id-by-name 加按 IP 限流（10 次/分钟），pom 加 protection 依赖 | 登录前可枚举租户 |
+| 2026-12-10 | `yudao-server/pom.xml` | 加 `spring-boot-starter-actuator`、`micrometer-registry-prometheus` | 部署套件（D2）：健康检查与 Prometheus 指标（生产只在内网管理端口） |
+| 2026-12-10 | `yudao-server/src/main/resources/logback-spring.xml` | 文件日志保留天数 / 单文件大小可配（`moozu.log.*`，默认仍 30 天 / 10MB），加 `totalSizeCap`（默认 10GB） | 生产日志滚动 |
+| 2026-12-10 | 新增 `yudao-server/src/main/resources/application-prod.yaml` | 生产配置模板（见 docs/DEPLOY.md） | 部署套件 |
 
 ## 合入上游记录
 （暂无）

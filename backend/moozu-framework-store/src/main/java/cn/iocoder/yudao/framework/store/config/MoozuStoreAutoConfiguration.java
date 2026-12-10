@@ -51,6 +51,15 @@ public class MoozuStoreAutoConfiguration {
         return new cn.iocoder.yudao.framework.store.core.rls.TenantRlsDataSourcePostProcessor();
     }
 
+    /**
+     * 定时任务多实例互斥锁（Redis；没有 StringRedisTemplate 时退化为进程内锁）
+     */
+    @Bean(destroyMethod = "shutdown")
+    public cn.iocoder.yudao.framework.store.core.lock.MoozuJobLock moozuJobLock(
+            org.springframework.beans.factory.ObjectProvider<org.springframework.data.redis.core.StringRedisTemplate> redis) {
+        return new cn.iocoder.yudao.framework.store.core.lock.MoozuJobLock(redis.getIfAvailable());
+    }
+
     @Bean
     public StoreIgnoreAspect storeIgnoreAspect() {
         return new StoreIgnoreAspect();

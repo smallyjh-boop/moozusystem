@@ -117,6 +117,8 @@ make linux-amd64 linux-arm64  # CGO_ENABLED=0 交叉编译到 bin/
 # 部署：见 deploy/moozu-gateway.service 顶部注释；配置见 deploy/gateway.example.json（含设备密钥，0640）
 ```
 
+上线步骤（云端注册网关、配置文件、systemd、防火墙、连云端多实例）见 `docs/DEPLOY.md` 第 3 节。云端多实例部署时 `cloud.baseUrl` 指向公网接口域名即可：设备下发事件在 Redis，网关连到任一实例都能收到。
+
 端到端（后端 48089 实例 + 本网关二进制）：`backend/scripts/e2e/device_e2e.py` 第 5 部分（网关取租约 → 经网关开台 → 云端期望通电 → 模拟继电器执行上报 → 打印事件 → 断网 → 云端判定离线 → 离线加单结账、本地断电 → 恢复 → 重放 + 补报 → 云端会话关闭、通电区间以离线时间关闭、影子收敛、哈希链完整）。
 
 ## 与原型的区别

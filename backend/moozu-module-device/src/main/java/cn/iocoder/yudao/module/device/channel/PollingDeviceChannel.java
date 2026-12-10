@@ -2,13 +2,11 @@ package cn.iocoder.yudao.module.device.channel;
 
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * HTTP 长轮询通道（默认；没有 MQTT 的环境、测试、以及 NATS 模式下的降级通道）。
@@ -16,12 +14,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  *     <li>期望状态不在这里缓存：设备每次轮询都从影子表取"版本比设备已知的新"或"需要对账重发"的期望状态，
  *     这里只负责唤醒正在等待的长轮询</li>
- *     <li>事件放进按设备的内存队列（有界，满了丢最旧的），轮询时取走 —— 语义等同 QoS 0：
- *     进程重启或多节点时可能丢，由业务层带同一消息 ID 重发</li>
+ *     <li>事件放进按设备的有界队列（{@link DeviceEventStore}，满了丢最旧的），轮询时原子取走 —— 语义等同 QoS 0，
+ *     由业务层带同一消息 ID 重发。多实例部署用 {@link RedisDeviceEventStore}（默认，moozu.device.polling-store=redis），
+ *     设备连到任一实例都能取到；单元测试 / 单实例可用进程内队列</li>
+ *     <li>唤醒：本实例立即唤醒；配了 {@link RedisDeviceWakeBus} 时经 Redis 发布订阅唤醒其他实例上的长轮询，
+ *     发布订阅丢失由 {@code moozu.device.long-poll-check-ms} 定时检查兜底</li>
  *     <li>挂在网关下的设备（继电器、打印机）：唤醒和事件都同时通知上级网关，由网关代取</li>
  * </ul>
- * 多节点部署：唤醒只在本节点生效，其他节点上的长轮询靠定时检查（{@code moozu.device.long-poll-check-ms}）发现；
- * 事件队列需改为 Redis 列表或直接切 NATS。
  */
 @Slf4j
 public class PollingDeviceChannel implements DeviceChannel {
@@ -29,7 +28,26 @@ public class PollingDeviceChannel implements DeviceChannel {
     static final int MAX_QUEUED_EVENTS = 200;
 
     private final Map<Long, Signal> signals = new ConcurrentHashMap<>();
-    private final Map<Long, Deque<DeviceEventMessage>> events = new ConcurrentHashMap<>();
+    private final DeviceEventStore events;
+    private volatile Consumer<Long> remoteWake;
+
+    /** 进程内事件队列（单实例 / 测试） */
+    public PollingDeviceChannel() {
+        this(new InMemoryDeviceEventStore());
+    }
+
+    public PollingDeviceChannel(DeviceEventStore events) {
+        this.events = events;
+    }
+
+    /** 跨实例唤醒发布器（{@link RedisDeviceWakeBus} 设置；null = 只唤醒本实例） */
+    public void setRemoteWake(Consumer<Long> remoteWake) {
+        this.remoteWake = remoteWake;
+    }
+
+    public DeviceEventStore eventStore() {
+        return events;
+    }
 
     @Override
     public String name() {
@@ -44,14 +62,14 @@ public class PollingDeviceChannel implements DeviceChannel {
 
     @Override
     public void sendEvent(DeviceTarget target, DeviceEventMessage event) {
-        Deque<DeviceEventMessage> q = events.computeIfAbsent(target.deviceId(), k -> new ArrayDeque<>());
-        synchronized (q) {
-            q.removeIf(e -> e.msgId().equals(event.msgId())); // 同一消息 ID 重发：只保留最新一份
-            q.addLast(event);
-            while (q.size() > MAX_QUEUED_EVENTS) {
-                DeviceEventMessage dropped = q.removeFirst();
-                log.warn("[device] 设备 {} 事件队列已满，丢弃最旧事件 {}", target.deviceCode(), dropped.msgId());
+        try {
+            int dropped = events.offer(target.deviceId(), event, MAX_QUEUED_EVENTS);
+            if (dropped > 0) {
+                log.warn("[device] 设备 {} 事件队列已满，丢弃最旧事件 {} 条", target.deviceCode(), dropped);
             }
+        } catch (RuntimeException e) {
+            // 与 DeviceChannel 约定一致：下发失败不影响业务（事件 QoS 0，业务层重发）
+            log.warn("[device] 设备 {} 事件 {} 入队失败：{}", target.deviceCode(), event.msgId(), e.getMessage());
         }
         wake(target.deviceId());
         wake(target.parentDeviceId());
@@ -59,26 +77,17 @@ public class PollingDeviceChannel implements DeviceChannel {
 
     @Override
     public void onRevoked(DeviceTarget target) {
-        events.remove(target.deviceId());
+        try {
+            events.clear(target.deviceId());
+        } catch (RuntimeException e) {
+            log.warn("[device] 清理设备 {} 事件队列失败：{}", target.deviceCode(), e.getMessage());
+        }
         wake(target.deviceId());
     }
 
     /** 取走这些设备排队的事件（按设备分组） */
     public Map<Long, List<DeviceEventMessage>> drainEvents(Collection<Long> deviceIds) {
-        Map<Long, List<DeviceEventMessage>> out = new java.util.LinkedHashMap<>();
-        for (Long id : deviceIds) {
-            Deque<DeviceEventMessage> q = events.get(id);
-            if (q == null) {
-                continue;
-            }
-            synchronized (q) {
-                if (!q.isEmpty()) {
-                    out.put(id, new ArrayList<>(q));
-                    q.clear();
-                }
-            }
-        }
-        return out;
+        return events.drain(deviceIds);
     }
 
     /** 当前唤醒代数（先读代数、再查库、最后 await，避免丢唤醒） */
@@ -92,6 +101,18 @@ public class PollingDeviceChannel implements DeviceChannel {
     }
 
     void wake(Long deviceId) {
+        if (deviceId == null) {
+            return;
+        }
+        signal(deviceId).bump();
+        Consumer<Long> remote = remoteWake;
+        if (remote != null) {
+            remote.accept(deviceId);
+        }
+    }
+
+    /** 只唤醒本实例上的长轮询（收到其他实例的唤醒消息时） */
+    public void wakeLocal(Long deviceId) {
         if (deviceId != null) {
             signal(deviceId).bump();
         }

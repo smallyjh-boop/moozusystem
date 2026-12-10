@@ -85,6 +85,9 @@
 - [x] E3：门店网关离线扩展到钟房与点单｜后端：租约守卫前缀扩到钟房营业与点单 / 呼叫写接口（配置项），顾客直连写入经交易扩展点 `StoreLeaseWriteGuard`（网关心跳新鲜放行、断网拒绝）；离线重放新增 9 种命令（派钟 / 上钟 / 加钟发起与确认 / 下钟 / 排钟 / 点单 / 呼叫 / 呼叫完成，`EdgeStoreOpsReplayer`，按网关业务时间与幂等键，派钟按网关选定技师与派钟类型，点单不重打出品单）；网关 `gateway/`：本地 SQLite 钟单 / 加钟 / 点单 / 呼叫 / 技师队列 / 目录缓存，与云端同路径的最小接口子集（在线用调用方令牌转发、断网本地处理），本地计时到点提醒，离线出品单本地打印，加钟本地确认码 + 店内确认页，在线时镜像云端未结会话明细，重放后回填云端编号｜验收：`go test ./...`（含离线钟房与点单重放）、edge / clock / service 测试、`backend/scripts/e2e/offline_clock_service_e2e.py`、原 `offline_drill_e2e.py`
   - 剩余：真实设备上验证店内确认页（https 混合内容、店内证书）；技师端小程序加"网关地址"设置界面（现在只认本地存储 moozu.apiBase）；离线退钟（需离线授权码）；离线提成预估在网关显示；到点提醒推送到手表（现在是事件 + 打印）；顾客断网窗口内 4G 点单的自动对账
 
+- [x] D2：多实例就绪 + 部署套件｜定时任务统一 Redis 分布式锁 `MoozuJobLock`（`moozu-framework-store`，SET NX PX + 续期 + 持有者校验释放 + lockAtLeast）：防飞单日终（全局 + 单店单营业日）、设备对账（门店锁 + 全量修正全局锁）、营销日任务（按品牌）、平台计费；设备长轮询事件队列改 Redis（`RedisDeviceEventStore` Lua 原子入队 / 取走）+ 跨实例唤醒（`RedisDeviceWakeBus` 发布订阅）；`deploy/`（后端 / Web Dockerfile 非 root、Nginx 模板、docker-compose 两实例 + demo PG/Redis + 备份容器、`.env.example`、`db/init-roles.sql`、`backup.sh` / `restore.sh`）、`application-prod.yaml`（密钥只读环境变量、debug / mock 全关、Quartz 集群、管理端口 48081 只暴露 health / info / prometheus）、actuator + Prometheus、日志滚动；`docs/DEPLOY.md`（上线清单 + 外部资料清单）｜验收：`MoozuJobLockTest` 10 项（两实例并发，Redis + 进程内）、`RedisPollingDeviceChannelTest` 3 项；两实例（48089 / 48093，moozu_d2，Redis 13）audit_report 59、marketing 74、device 72（设备 / 网关连另一实例）+ `multi_instance_check.py` 6 项；prod 配置启动；docker 构建 + compose 全栈健康；备份恢复演练
+  - 剩余：镜像内从源码构建未在本机验证（沙箱容器无外网）；调试时钟仍是进程内（仅调试）；平台运营 `/platform/ops/billing/run` 手动出账未加锁（依赖出账幂等）
+
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

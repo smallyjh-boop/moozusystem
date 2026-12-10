@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.device.service;
 
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.framework.store.core.lock.MoozuJobLock;
 import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.service.TenantFrameworkService;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
@@ -15,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -27,6 +29,8 @@ import java.util.List;
  *     设备离线的记为积压，上线后由长轮询 / 重连后的对账收敛</li>
  * </ol>
  * 只处理"待对账门店"集合里的门店（{@link DeviceReconcileQueue}），全部收敛才移出；另按 power-sweep-interval-ms 把所有门店加入一次。
+ * 多实例：每个门店对账加门店锁 {@code device:reconcile:租户:门店}（拿不到即由其他实例处理，跳过）；
+ * 全量修正加全局锁 {@code device:power-sweep}，保留一个 power-sweep 周期，所有实例合计每周期只标记一次。
  */
 @Slf4j
 @Service
@@ -50,6 +54,10 @@ public class DeviceReconcileService {
     private StoreMapper storeMapper;
     @Resource
     private TenantFrameworkService tenantFrameworkService;
+    @Resource
+    private MoozuJobLock moozuJobLock;
+
+    private static final Duration STORE_LOCK_AT_MOST = Duration.ofMinutes(2);
 
     private volatile long lastSweepMs = System.currentTimeMillis();
 
@@ -57,8 +65,18 @@ public class DeviceReconcileService {
     public record ReconcileResult(Long storeId, int driftRepaired, int outOfSync, int resent, int offlineBacklog) {
     }
 
-    /** 对当前门店对账 */
+    /** 对当前门店对账（手动触发；与定时对账共用门店锁，串行） */
     public ReconcileResult reconcileStore() {
+        String lock = storeLock(cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId(),
+                StoreContextHolder.getRequiredStoreId());
+        return moozuJobLock.callExclusive(lock, Duration.ofSeconds(30), STORE_LOCK_AT_MOST, this::doReconcileStore);
+    }
+
+    static String storeLock(Long tenantId, Long storeId) {
+        return "device:reconcile:" + tenantId + ":" + storeId;
+    }
+
+    private ReconcileResult doReconcileStore() {
         Long storeId = StoreContextHolder.getRequiredStoreId();
         int repaired = roomPowerService.repairDrift();
         List<DeviceShadowDO> outOfSync = shadowService.listOutOfSync();
@@ -108,16 +126,19 @@ public class DeviceReconcileService {
         try {
             if (System.currentTimeMillis() - lastSweepMs >= deviceProperties.getPowerSweepIntervalMs()) {
                 lastSweepMs = System.currentTimeMillis();
-                markAllStores();
+                moozuJobLock.tryRun("device:power-sweep", Duration.ofMinutes(10),
+                        Duration.ofMillis(deviceProperties.getPowerSweepIntervalMs() * 9 / 10), this::markAllStores);
             }
             for (String member : reconcileQueue.members()) {
                 DeviceReconcileQueue.StoreRef ref = DeviceReconcileQueue.parse(member);
                 try {
-                    ReconcileResult r = TenantUtils.execute(ref.tenantId(),
-                            () -> StoreUtils.execute(ref.storeId(), this::reconcileStore));
-                    if (r.outOfSync() == 0) {
-                        reconcileQueue.remove(member);
-                    }
+                    moozuJobLock.tryRun(storeLock(ref.tenantId(), ref.storeId()), STORE_LOCK_AT_MOST, Duration.ZERO, () -> {
+                        ReconcileResult r = TenantUtils.execute(ref.tenantId(),
+                                () -> StoreUtils.execute(ref.storeId(), this::doReconcileStore));
+                        if (r.outOfSync() == 0) {
+                            reconcileQueue.remove(member);
+                        }
+                    });
                 } catch (RuntimeException e) {
                     log.warn("[device] 门店 {} 对账失败：{}", member, e.getMessage());
                 }

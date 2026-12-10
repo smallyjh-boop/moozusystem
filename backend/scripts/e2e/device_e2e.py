@@ -17,6 +17,8 @@
 前提：后端已用 backend/scripts/e2e/start_device_server.sh 启动（48089、库 moozu_r、Redis 13、离线阈值 6 秒、对账 2 秒、
      调试时钟开启、moozu.device.master-key 与 moozu.edge.shared-secret 用 application-local 的开发值）。
 用法：BASE_URL=http://localhost:48089 python3 -I backend/scripts/e2e/device_e2e.py
+多实例验证（D2）：DEVICE_BASE_URL=设备 / 网关连的另一个实例（管理接口仍走 BASE_URL），
+     CLOCK_EXTRA_BASE_URLS=逗号分隔的其他实例（调试时钟是进程内状态，需每个实例都拨）
 """
 import datetime
 import hashlib
@@ -38,6 +40,9 @@ import uuid
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:48089")
 BASE = BASE_URL + "/admin-api"
+DEVICE_BASE_URL = os.environ.get("DEVICE_BASE_URL", BASE_URL)
+DEVICE_BASE = DEVICE_BASE_URL + "/admin-api"
+CLOCK_BASES = [BASE] + [u.strip() + "/admin-api" for u in os.environ.get("CLOCK_EXTRA_BASE_URLS", "").split(",") if u.strip()]
 EDGE_SECRET = os.environ.get("MOOZU_EDGE_SECRET", "dev-only-edge-secret")
 SUFFIX = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
 PASSED = []
@@ -52,7 +57,7 @@ MENUS = {900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 900020,
          900143, 900144, 900200, 900201, 900202} | set(range(900800, 900809))
 
 
-def raw(method, path, token=None, tenant=None, store=None, body=None, headers=None, data=None):
+def raw(method, path, token=None, tenant=None, store=None, body=None, headers=None, data=None, base=None):
     h = {"Content-Type": "application/json"}
     if token:
         h["Authorization"] = "Bearer " + token
@@ -64,14 +69,14 @@ def raw(method, path, token=None, tenant=None, store=None, body=None, headers=No
         h.update(headers)
     if data is None and body is not None:
         data = json.dumps(body).encode()
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
+    req = urllib.request.Request((base or BASE) + path, data=data, method=method, headers=h)
     with urllib.request.urlopen(req, timeout=60) as resp:
         result = json.loads(resp.read())
     return result.get("code"), result.get("data"), result.get("msg")
 
 
-def call(method, path, token=None, tenant=None, store=None, body=None, expect_code=0):
-    code, data, msg = raw(method, path, token, tenant, store, body)
+def call(method, path, token=None, tenant=None, store=None, body=None, expect_code=0, base=None):
+    code, data, msg = raw(method, path, token, tenant, store, body, base=base)
     if code != expect_code:
         raise AssertionError(f"{method} {path} 期望 code={expect_code}，实际 code={code} msg={msg}")
     return data
@@ -132,7 +137,7 @@ class Device:
         sign = device_sign(secret or self.secret, self.code, self.store, ts, nonce, "POST", uri, data)
         if tamper:
             data = data.replace(b"}", b',"x":1}') if data != b"{}" else b'{"x":1}'
-        return raw("POST", "/device/channel/" + path, tenant=self.tenant, data=data, headers={
+        return raw("POST", "/device/channel/" + path, tenant=self.tenant, data=data, base=DEVICE_BASE, headers={
             "X-Device-Store": str(self.store), "X-Device-Id": self.code, "X-Device-Ts": str(ts),
             "X-Device-Nonce": nonce, "X-Device-Sign": sign})
 
@@ -194,7 +199,8 @@ def main():
         return call(method, path, boss, tenant, store_id, body, expect_code)
 
     def clock_reset():
-        call("POST", "/trade/debug/clock/reset", platform, 1)
+        for b in CLOCK_BASES:
+            call("POST", "/trade/debug/clock/reset", platform, 1, base=b)
 
     def view(dev_id):
         return api("GET", f"/device/get?id={dev_id}")
@@ -346,7 +352,8 @@ def main():
         if target <= now:
             target += datetime.timedelta(days=1)
         minutes = int((target - now).total_seconds() // 60) + 1
-        call("POST", f"/trade/debug/clock/advance?minutes={minutes}", platform, 1)
+        for b in CLOCK_BASES:
+            call("POST", f"/trade/debug/clock/advance?minutes={minutes}", platform, 1, base=b)
 
     try:
         clock_to_local(20)
@@ -407,7 +414,7 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=gdir, env=env, check=True)
     local_port = 48189
     cfg = {
-        "cloud": {"baseUrl": BASE_URL, "tenantId": str(tenant), "storeId": str(store), "token": boss,
+        "cloud": {"baseUrl": DEVICE_BASE_URL, "tenantId": str(tenant), "storeId": str(store), "token": boss,
                   "deviceCode": gw["deviceCode"], "deviceSecret": gw["secret"], "edgeSharedSecret": EDGE_SECRET,
                   "timeoutMs": 10000},
         "lease": {"enabled": True, "heartbeatMs": 3000, "reacquireDelayMs": 4000},
