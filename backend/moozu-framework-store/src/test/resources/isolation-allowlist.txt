@@ -1,0 +1,76 @@
+# 租户 / 门店隔离白名单（MapperSqlIsolationScanTest 读取）
+#
+# 每行：类#方法 理由
+#   - 类级注解写 类#*，字段初始化 / 静态块写 类#<init>，嵌套类用点连接
+#   - 收录：@TenantIgnore、@StoreIgnore、@InterceptorIgnore、TenantUtils.executeIgnore、StoreUtils.executeIgnore、
+#     TenantContextHolder/StoreContextHolder.setIgnore(true)、手写 SQL 缺隔离条件、动态拼接 SQL
+#   - 芋道原有的写"上游原有"；我们新增的必须写清楚为什么需要跨租户 / 跨门店、调用方如何自行过滤
+#   - 租户表（有 tenant_id）的实体标 @TenantIgnore 时，理由里必须出现"租户表"三个字，表示已确认这张表不做租户过滤
+#   - 代码删掉后要同步删掉这里的条目（否则测试失败）
+
+# ===================== 机制实现本身 =====================
+cn.iocoder.yudao.framework.tenant.core.util.TenantUtils#executeIgnore 上游原有：executeIgnore 的实现本身
+cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnoreAspect#around 上游原有：@TenantIgnore 切面实现本身
+cn.iocoder.yudao.framework.tenant.core.security.TenantSecurityWebFilter#doFilterInternal 上游原有：ignore-urls（含 @TenantIgnore 的接口）未带租户头时整个请求忽略租户；风险点，见 T2 汇报
+cn.iocoder.yudao.framework.store.core.util.StoreUtils#executeIgnore 机制实现：StoreUtils.executeIgnore 本身
+cn.iocoder.yudao.framework.store.core.aop.StoreIgnoreAspect#around 机制实现：@StoreIgnore 切面本身
+
+# ===================== 芋道 system 模块（上游原有） =====================
+cn.iocoder.yudao.module.system.controller.admin.captcha.CaptchaController#get 上游原有：登录前的验证码，没有租户上下文
+cn.iocoder.yudao.module.system.controller.admin.captcha.CaptchaController#check 上游原有：登录前的验证码校验
+cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveAliyunSmsStatus 上游原有：短信平台回调，不带租户头
+cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveTencentSmsStatus 上游原有：短信平台回调，不带租户头
+cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveHuaweiSmsStatus 上游原有：短信平台回调，不带租户头
+cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveQiniuSmsStatus 上游原有：短信平台回调，不带租户头
+cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getTenantIdByName 上游原有：登录前按租户名查租户编号（可枚举租户名，风险点）
+cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getSimpleTenantList 上游原有：登录前的租户下拉列表（会暴露全部租户名，风险点，生产应关闭）
+cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getTenantByWebsite 上游原有：按域名识别租户
+cn.iocoder.yudao.module.system.controller.app.tenant.AppTenantController#getTenantByWebsite 上游原有：按域名识别租户（用户端）
+cn.iocoder.yudao.module.system.dal.dataobject.dict.DictDataDO#* 上游原有：字典为平台级数据
+cn.iocoder.yudao.module.system.dal.dataobject.dict.DictTypeDO#* 上游原有：字典为平台级数据
+cn.iocoder.yudao.module.system.dal.dataobject.mail.MailAccountDO#* 上游原有：邮箱账号为平台级配置
+cn.iocoder.yudao.module.system.dal.dataobject.mail.MailLogDO#* 上游原有：邮件日志平台级（表无 tenant_id）
+cn.iocoder.yudao.module.system.dal.dataobject.mail.MailTemplateDO#* 上游原有：邮件模板平台级
+cn.iocoder.yudao.module.system.dal.dataobject.notify.NotifyTemplateDO#* 上游原有：站内信模板平台级
+cn.iocoder.yudao.module.system.dal.dataobject.oauth2.OAuth2ClientDO#* 上游原有：OAuth2 客户端平台级
+cn.iocoder.yudao.module.system.dal.dataobject.permission.MenuDO#* 上游原有：菜单平台级（租户通过套餐授权）
+cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsChannelDO#* 上游原有：短信渠道平台级
+cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsCodeDO#* 上游原有：租户表 system_sms_code 有 tenant_id 列但实体 @TenantIgnore，验证码按手机号全局查（风险点：同一手机号跨租户共用验证码）
+cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsLogDO#* 上游原有：短信日志平台级（表无 tenant_id）
+cn.iocoder.yudao.module.system.dal.dataobject.sms.SmsTemplateDO#* 上游原有：短信模板平台级
+cn.iocoder.yudao.module.system.dal.dataobject.tenant.TenantDO#* 上游原有：租户表本身是平台级
+cn.iocoder.yudao.module.system.dal.dataobject.tenant.TenantPackageDO#* 上游原有：租户套餐平台级
+cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2AccessTokenMapper#selectByAccessToken 上游原有：按令牌查登录用户时还不知道租户（令牌本身是随机长串）
+cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2AccessTokenMapper#deleteByExpiresTimeLt 上游原有：${} 动态 SQL 批量删过期令牌（表名、列名为常量，经 MyBatis 拦截器）
+cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2RefreshTokenMapper#selectByRefreshToken 上游原有：刷新令牌时还不知道租户
+cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2RefreshTokenMapper#deleteByExpiresTimeLt 上游原有：${} 动态 SQL 批量删过期刷新令牌（常量参数）
+cn.iocoder.yudao.module.system.job.token.TokenCleanJob#execute 上游原有：平台级定时任务，清理全部租户的过期令牌
+
+# ===================== 芋道 infra 模块（上游原有） =====================
+cn.iocoder.yudao.module.infra.controller.admin.file.FileController#getFileContent 上游原有：文件下载（@PermitAll，按 configId + 路径访问，风险点：文件不按租户隔离）
+cn.iocoder.yudao.module.infra.dal.dataobject.codegen.CodegenColumnDO#* 上游原有：代码生成平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.codegen.CodegenTableDO#* 上游原有：代码生成平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.config.ConfigDO#* 上游原有：参数配置平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.db.DataSourceConfigDO#* 上游原有：数据源配置平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.file.FileConfigDO#* 上游原有：文件存储配置平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.file.FileContentDO#* 上游原有：数据库存储的文件内容，不分租户（风险点，见 FileDO）
+cn.iocoder.yudao.module.infra.dal.dataobject.file.FileDO#* 上游原有：文件记录不分租户（风险点：对象存储路径未按租户隔离，正式上线前要改）
+cn.iocoder.yudao.module.infra.dal.dataobject.job.JobDO#* 上游原有：定时任务定义平台级
+cn.iocoder.yudao.module.infra.dal.dataobject.job.JobLogDO#* 上游原有：定时任务日志平台级
+cn.iocoder.yudao.module.infra.dal.mysql.job.JobLogMapper#deleteByCreateTimeLt 上游原有：${} 动态 SQL 批量清理任务日志（常量参数）
+cn.iocoder.yudao.module.infra.dal.mysql.logger.ApiAccessLogMapper#deleteByCreateTimeLt 上游原有：${} 动态 SQL 批量清理访问日志（常量参数）
+cn.iocoder.yudao.module.infra.dal.mysql.logger.ApiErrorLogMapper#deleteByCreateTimeLt 上游原有：${} 动态 SQL 批量清理错误日志（常量参数）
+cn.iocoder.yudao.module.infra.job.job.JobLogCleanJob#execute 上游原有：平台级定时任务，清理任务日志
+cn.iocoder.yudao.module.infra.job.logger.AccessLogCleanJob#execute 上游原有：平台级定时任务，清理全部租户的访问日志
+cn.iocoder.yudao.module.infra.job.logger.ErrorLogCleanJob#execute 上游原有：平台级定时任务，清理全部租户的错误日志
+cn.iocoder.yudao.module.infra.service.logger.ApiAccessLogServiceImpl#createApiAccessLog 上游原有：没有租户上下文的请求（登录前等）也要记访问日志
+cn.iocoder.yudao.module.infra.service.logger.ApiErrorLogServiceImpl#createApiErrorLog 上游原有：没有租户上下文的请求也要记错误日志
+
+# ===================== 芋道 framework（上游原有） =====================
+cn.iocoder.yudao.framework.mybatis.core.util.MyBatisUtils#addOrder 上游原有：排序字段拼进 last("ORDER BY ...")，字段来自 SortingField（调用方须白名单校验字段名，风险点）
+
+# ===================== moozu（我们自己的） =====================
+cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountDO#* 平台级全局账号表（无 tenant_id），跨品牌统一身份；手机号只存密文和盲索引
+cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountWechatDO#* 平台级全局账号的微信身份表（无 tenant_id）
+cn.iocoder.yudao.module.store.dal.dataobject.AccountLinkDO#* 平台级全局账号与品牌身份的关联表（列名 link_tenant_id，无 tenant_id）；按品牌查询时必须显式带 link_tenant_id
+cn.iocoder.yudao.module.store.service.staff.StoreAccessCheckerImpl#getAccessibleStoreIds 品牌级跨店查"我在哪些门店任职"，仍受租户隔离；结果按有效员工过滤
