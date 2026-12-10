@@ -35,7 +35,7 @@ import static cn.iocoder.yudao.module.audit.enums.AuditErrorCodes.AUTH_REQUIRED;
  *     <li>冲销金额超过 audit.auth.voidFreeLimit → VOID_ITEM</li>
  *     <li>越权类（误开台超时取消、超时退钟、改价）：业务方已判定需要授权</li>
  * </ul>
- * 授权方式：操作人本人有 audit:auth:grant（越权类为业务方的越权权限）→ SELF；
+ * 授权方式：操作人本人有 audit:auth:grant（越权类为业务方的越权权限）且 audit.auth.selfGrantAllowed=true（默认）→ SELF；
  * 请求头 X-Moozu-Auth-Code（经理授权码）→ CODE；请求头 X-Moozu-Auth-Grant（远程审批单号）→ REMOTE。
  * 网关离线重放（TradeOrigin = GATEWAY_OFFLINE）或没有登录用户（系统内部调用）不拦截，记 UNVERIFIED 进防飞单日报。
  */
@@ -105,7 +105,8 @@ public class AuditSensitiveOperationGuard implements SensitiveOperationGuard {
             sensitiveOpLogWriter.allowed(ctx, SensitiveOpLogDO.METHOD_UNVERIFIED, null, null);
             return;
         }
-        if (permissionCommonApi.hasAnyPermissions(user, AuditAuthService.PERMISSION_GRANT)) {
+        boolean selfAllowed = selfGrantAllowed();
+        if (selfAllowed && permissionCommonApi.hasAnyPermissions(user, AuditAuthService.PERMISSION_GRANT)) {
             sensitiveOpLogWriter.allowed(ctx, SensitiveOpLogDO.METHOD_SELF, user, null);
             return;
         }
@@ -115,14 +116,20 @@ public class AuditSensitiveOperationGuard implements SensitiveOperationGuard {
             sensitiveOpLogWriter.denied(ctx, SensitiveOpLogDO.METHOD_NONE, null, e.getCode(), e.getMessage());
             throw e;
         }
-        consume(ctx, credential, c.op(), c.amount(), c.refType(), c.refId(), user);
+        consume(ctx, credential, c.op(), c.amount(), c.refType(), c.refId(), user, !selfAllowed);
+    }
+
+    /** 配置 audit.auth.selfGrantAllowed：有授权权限的人自己操作是否算本人授权（默认 true） */
+    private boolean selfGrantAllowed() {
+        return moozuConfigService.getBool(AuditConfigKeys.SELF_GRANT_ALLOWED);
     }
 
     @Override
     public Long authorizeOverride(OverrideRequest r) {
         OpContext ctx = new OpContext(r.opType().name(), r.amount(), r.sessionId(), r.billId(), r.refType(), r.refId(),
                 null, null, r.operatorUserId(), r.reason());
-        if (r.operatorHasPermission()) {
+        boolean selfAllowed = selfGrantAllowed();
+        if (r.operatorHasPermission() && selfAllowed) {
             sensitiveOpLogWriter.allowed(ctx, SensitiveOpLogDO.METHOD_SELF, r.operatorUserId(), null);
             return r.operatorUserId();
         }
@@ -137,7 +144,7 @@ public class AuditSensitiveOperationGuard implements SensitiveOperationGuard {
             sensitiveOpLogWriter.denied(ctx, SensitiveOpLogDO.METHOD_NONE, null, null, "无越权权限且未提供授权");
             return null;
         }
-        return consume(ctx, credential, r.opType(), r.amount(), r.refType(), r.refId(), r.operatorUserId());
+        return consume(ctx, credential, r.opType(), r.amount(), r.refType(), r.refId(), r.operatorUserId(), !selfAllowed);
     }
 
     @Override
@@ -146,9 +153,11 @@ public class AuditSensitiveOperationGuard implements SensitiveOperationGuard {
     }
 
     private Long consume(OpContext ctx, AuditAuthService.Credential credential, OpType op, long amount, String refType,
-                         Long refId, Long user) {
+                         Long refId, Long user, boolean forbidSelfIssued) {
         try {
-            AuditAuthService.Consumed used = auditAuthService.consume(credential, op, amount, refType, refId, user);
+            AuditAuthService.Consumed used = forbidSelfIssued
+                    ? auditAuthService.consume(credential, op, amount, refType, refId, user, true)
+                    : auditAuthService.consume(credential, op, amount, refType, refId, user);
             sensitiveOpLogWriter.allowed(ctx, AuthGrantTypes.method(used.grantType()), used.authorizerUserId(), used.grantId());
             return used.authorizerUserId();
         } catch (ServiceException e) {

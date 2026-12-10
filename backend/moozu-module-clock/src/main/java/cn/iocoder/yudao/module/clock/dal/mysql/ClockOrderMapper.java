@@ -41,6 +41,12 @@ public interface ClockOrderMapper extends BaseMapperX<ClockOrderDO> {
                 .in(ClockOrderDO::getStatus, ClockOrderDO.ACTIVE).orderByDesc(ClockOrderDO::getDispatchedAtUtc));
     }
 
+    /** 某客位上进行中（已派 / 上钟中）的钟数 */
+    default long selectActiveCountBySeat(Long seatId) {
+        return selectCount(new LambdaQueryWrapperX<ClockOrderDO>().eq(ClockOrderDO::getSeatId, seatId)
+                .in(ClockOrderDO::getStatus, ClockOrderDO.ACTIVE));
+    }
+
     /** 某营业日内未取消的钟（LEAST_CLOCKS_TODAY 排队策略用） */
     default List<ClockOrderDO> selectNotCancelledByBusinessDate(LocalDate businessDate) {
         return selectList(new LambdaQueryWrapperX<ClockOrderDO>().eq(ClockOrderDO::getBusinessDate, businessDate)

@@ -44,6 +44,8 @@ export interface ExtensionPreview {
   status: string
   expiresAtUtc?: number
   plannedEndAtUtc?: number
+  /** 门店时区（IANA 名）：加钟后的预计结束时间按门店时区显示，不按顾客手机时区 */
+  timezone?: string
 }
 
 export interface SceneResult {

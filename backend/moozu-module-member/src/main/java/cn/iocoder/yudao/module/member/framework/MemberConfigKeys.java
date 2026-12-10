@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.member.enums.MemberScope;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinition.ConfigLevel;
 import cn.iocoder.yudao.module.store.service.config.ConfigDefinitionProvider;
+import cn.iocoder.yudao.module.store.service.config.RuleCategories;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -20,7 +21,9 @@ public class MemberConfigKeys implements ConfigDefinitionProvider {
     public List<ConfigDefinition> configDefinitions() {
         return List.of(ConfigDefinition.ofEnum(SCOPE, MemberScope.BRAND, Set.of(ConfigLevel.BRAND),
                 "会员（moozu-module-member）",
-                "会员通用范围：BRAND 全品牌通用；HOME_STORE 储值与会员权益仅限开卡门店（其他门店按散客计价、不能用储值）"));
+                "会员通用范围：BRAND 全品牌通用；HOME_STORE 储值与会员权益仅限开卡门店（其他门店按散客计价、不能用储值）")
+                .withMeta(RuleCategories.MEMBER, "会员通用范围", "46")
+                .withOptions("BRAND", "全品牌通用", "HOME_STORE", "只在开卡门店"));
     }
 
 }

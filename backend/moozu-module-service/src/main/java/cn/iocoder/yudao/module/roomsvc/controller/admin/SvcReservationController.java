@@ -66,8 +66,8 @@ public class SvcReservationController {
     public static class CancelReq {
         @NotNull private Long reservationId;
         @Size(max = 200) private String reason;
-        /** 已收定金是否退还（false = 没收） */
-        private boolean refundDeposit = true;
+        /** 已收定金是否退还（false = 没收）；不填按门店配置 service.reservation.freeCancelMinutes（默认一律退） */
+        private Boolean refundDeposit;
     }
 
     @Data
@@ -104,7 +104,7 @@ public class SvcReservationController {
     @Operation(summary = "取消预订（定金退还或没收）")
     @PreAuthorize("@ss.hasPermission('service:reservation:operate')")
     public CommonResult<ReservationService.ReservationView> cancel(@Valid @RequestBody CancelReq req) {
-        return success(reservationService.cancel(req.getReservationId(), req.getReason(), req.isRefundDeposit()));
+        return success(reservationService.cancel(req.getReservationId(), req.getReason(), req.getRefundDeposit()));
     }
 
     @PostMapping("/deposit/collect")

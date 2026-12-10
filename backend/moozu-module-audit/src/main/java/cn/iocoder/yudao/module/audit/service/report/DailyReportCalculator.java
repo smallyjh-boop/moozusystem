@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.audit.dal.dataobject.AnomalyEventDO;
 import cn.iocoder.yudao.module.audit.dal.dataobject.SensitiveOpLogDO;
 import cn.iocoder.yudao.module.audit.dal.dataobject.StoreDailyDimDO;
 import cn.iocoder.yudao.module.audit.dal.dataobject.StoreDailyReportDO;
+import cn.iocoder.yudao.module.audit.framework.AuditConfigKeys;
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockCommissionDO;
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockOrderDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
@@ -20,6 +21,7 @@ import java.util.*;
  * 营业日报计算（纯函数，输入是已按门店 + 营业日取出的源数据）。口径：
  * <ul>
  *     <li>营收 = 营业日内已结清（PAID）账单的应收；收款方式 = 这些账单的成功收款</li>
+ *     <li>退款 = 已结账账单的原路退款（负数收款行），按 report.daily.refundMode 归属营业日；净营业额 = 营收 − 退款（NONE 不冲减）</li>
  *     <li>品类 = 明细类型（并入的会话的明细计入目标账单）；冲销行计入被冲销明细的品类（净额）</li>
  *     <li>包房 = 账单按主会话最后所在包房归属；利用率 = 营业日窗口内占用分钟 / 窗口分钟（按包房、按门店）</li>
  *     <li>技师 = 已下钟的钟单（钟数、写账金额、实际分钟）+ 提成存档</li>
@@ -66,6 +68,10 @@ public final class DailyReportCalculator {
         private List<AnomalyEventDO> anomalies = List.of();
         private List<SensitiveOpLogDO> sensitiveOps = List.of();
         private int cancelOverrideCount;
+        /** 退款口径（配置 report.daily.refundMode），默认退款当天冲减 */
+        private AuditConfigKeys.RefundRevenueMode refundMode = AuditConfigKeys.RefundRevenueMode.REFUND_DAY;
+        /** 按口径归属到本营业日的退款（负数收款行，原路退款冲正）；NONE 时为本营业日发生的退款 */
+        private List<BillPaymentDO> refunds = List.of();
     }
 
     public record Output(StoreDailyReportDO report, List<StoreDailyDimDO> dims) {
@@ -90,6 +96,12 @@ public final class DailyReportCalculator {
         r.setUnpaidBillCount((int) in.getBills().stream()
                 .filter(b -> "OPEN".equals(b.getStatus()) || "SETTLING".equals(b.getStatus())).count());
         r.setAvgBill(paid.isEmpty() ? 0 : revenue / paid.size());
+        // 已结账退款（第 32 条）：账单不动，按配置口径冲减净营业额
+        long refunds = in.getRefunds().stream().filter(p -> "SUCCESS".equals(p.getStatus()) && p.getAmount() < 0)
+                .mapToLong(p -> -p.getAmount()).sum();
+        r.setRefundAmount(refunds);
+        r.setRefundMode(in.getRefundMode().name());
+        r.setNetRevenue(in.getRefundMode() == AuditConfigKeys.RefundRevenueMode.NONE ? revenue : revenue - refunds);
 
         // ---------- 收款方式 ----------
         for (BillPaymentDO p : in.getPayments()) {

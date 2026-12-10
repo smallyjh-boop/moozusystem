@@ -1,6 +1,10 @@
 package cn.iocoder.yudao.module.clock.service;
 
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockOrderDO;
+import cn.iocoder.yudao.module.clock.dal.dataobject.RotationDO;
+import cn.iocoder.yudao.module.clock.framework.ClockConfigKeys.EarlyChargeMode;
+import cn.iocoder.yudao.module.clock.framework.ClockConfigKeys.RefundQueuePosition;
+import cn.iocoder.yudao.module.clock.framework.ClockConfigKeys.RestReturnPosition;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -71,6 +75,70 @@ class ClockRulesTest {
         // 今日钟数：b 3 个，d 1 个，a、c 没有记录（0 个）
         assertEquals(List.of(3L, 1L, 4L, 2L), RotationStrategy.LEAST_CLOCKS_TODAY.order(idle, Map.of(2L, 3, 4L, 1)).stream()
                 .map(RotationStrategy.Candidate::technicianId).toList());
+    }
+
+
+    // ==================== 规则确认单：配置化的钟房规则（默认值 + 改配置后的行为） ====================
+
+    @Test
+    void earlyFinishChargeDefaultFullAndHalfClockWhenConfigured() {
+        // 默认 FULL：提前下钟仍收整钟
+        ClockRules.Billing full = ClockRules.billing(19800, 1, 60, 20, true, EarlyChargeMode.FULL);
+        assertEquals(19800, full.amount());
+        assertEquals(1, full.units());
+        assertFalse(full.reduced());
+        // HALF_CLOCK：60 分钟的钟做了 20 分钟 → 不足半钟按半钟 → 收半钟
+        ClockRules.Billing half = ClockRules.billing(19800, 1, 60, 20, true, EarlyChargeMode.HALF_CLOCK);
+        assertEquals(9900, half.amount());
+        assertEquals(1, half.halfSlots());
+        assertTrue(half.reduced());
+        // 做了 31 分钟 → 两个半钟 = 整钟，不减收
+        assertFalse(ClockRules.billing(19800, 1, 60, 31, true, EarlyChargeMode.HALF_CLOCK).reduced());
+        // 加钟后（2 个钟）做了 70 分钟 → 3 个半钟；奇数价格向下取整
+        ClockRules.Billing ext = ClockRules.billing(9999, 2, 60, 70, true, EarlyChargeMode.HALF_CLOCK);
+        assertEquals(3, ext.halfSlots());
+        assertEquals(2, ext.units());
+        assertEquals(9999L * 3 / 2, ext.amount());
+        // 做了 0 分钟也至少收半钟；不是提前下钟时不减收
+        assertEquals(9900, ClockRules.billing(19800, 1, 60, 0, true, EarlyChargeMode.HALF_CLOCK).amount());
+        assertEquals(19800, ClockRules.billing(19800, 1, 60, 20, false, EarlyChargeMode.HALF_CLOCK).amount());
+    }
+
+    @Test
+    void seatConcurrencyByConfig() {
+        assertFalse(ClockRules.seatBlocked(true, 1), "默认允许一个客位多个钟（四手）");
+        assertTrue(ClockRules.seatBlocked(false, 1));
+        assertFalse(ClockRules.seatBlocked(false, 0));
+    }
+
+    @Test
+    void refundQueuePositionByConfig() {
+        ClockOrderDO o = new ClockOrderDO();
+        o.setDispatchType(ClockOrderDO.ROTATION);
+        o.setPrevQueueAtUtc(T0);
+        LocalDateTime now = T0.plusHours(1);
+        // 默认：未上钟回原位、上钟后排队尾
+        assertEquals(T0, ClockRules.queueAtAfterRefund(o, false, false, RefundQueuePosition.RESTORE_IF_NOT_STARTED, now));
+        assertEquals(now, ClockRules.queueAtAfterRefund(o, true, false, RefundQueuePosition.RESTORE_IF_NOT_STARTED, now));
+        assertEquals(now, ClockRules.queueAtAfterRefund(o, true, false, null, now), "未配置按默认");
+        // 一律回原位 / 一律排队尾
+        assertEquals(T0, ClockRules.queueAtAfterRefund(o, true, false, RefundQueuePosition.ALWAYS_RESTORE, now));
+        assertEquals(now, ClockRules.queueAtAfterRefund(o, false, false, RefundQueuePosition.ALWAYS_TAIL, now));
+    }
+
+    @Test
+    void restReturnPositionByConfig() {
+        RotationDO r = new RotationDO();
+        r.setQueueAtUtc(T0);
+        LocalDateTime now = T0.plusHours(2);
+        // 去休息：保留原排队时间
+        assertEquals(T0, RotationService.queueAtOnStatusChange(r, RotationDO.IDLE, RotationDO.RESTING, RestReturnPosition.TAIL, now));
+        // 默认 TAIL：休息回来排队尾
+        assertEquals(now, RotationService.queueAtOnStatusChange(r, RotationDO.RESTING, RotationDO.IDLE, RestReturnPosition.TAIL, now));
+        // KEEP：回到休息前的位置
+        assertEquals(T0, RotationService.queueAtOnStatusChange(r, RotationDO.RESTING, RotationDO.IDLE, RestReturnPosition.KEEP, now));
+        // 下班后再签到总是队尾
+        assertEquals(now, RotationService.queueAtOnStatusChange(r, RotationDO.OFF, RotationDO.IDLE, RestReturnPosition.KEEP, now));
     }
 
 }

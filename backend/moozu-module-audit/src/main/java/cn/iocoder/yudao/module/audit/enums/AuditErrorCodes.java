@@ -24,6 +24,7 @@ public interface AuditErrorCodes {
     ErrorCode AUTH_SELF_APPROVE = new ErrorCode(1_113_000_013, "不能审批自己的申请");
     ErrorCode AUTH_TTL_INVALID = new ErrorCode(1_113_000_014, "授权有效期须在 1 到 {} 分钟之间");
     ErrorCode AUTH_CODE_CONFLICT = new ErrorCode(1_113_000_015, "授权码生成冲突，请重试");
+    ErrorCode AUTH_SELF_CODE = new ErrorCode(1_113_000_016, "本店设置为必须由另一个人授权，不能使用自己生成的授权码");
 
     // ========== 异常事件 1-113-001-xxx ==========
     ErrorCode ANOMALY_NOT_EXISTS = new ErrorCode(1_113_001_000, "异常事件不存在");

@@ -49,6 +49,14 @@ public class MoozuConfigService {
         private Long max;
         private String owner;
         private String description;
+        /** 规则确认单分类 */
+        private String category;
+        /** 中文名 */
+        private String name;
+        /** 对应 PRODUCT-DECISIONS.md 条目编号 */
+        private String decisionRef;
+        /** 取值的中文含义 */
+        private java.util.Map<String, String> optionLabels;
         /** 品牌层设置的值（未设置为 null） */
         private String brandValue;
         /** 当前门店的覆盖值（未设置或请求未带门店时为 null） */
@@ -102,6 +110,10 @@ public class MoozuConfigService {
             item.setMax(def.max());
             item.setOwner(def.owner());
             item.setDescription(def.description());
+            item.setCategory(def.category());
+            item.setName(def.name());
+            item.setDecisionRef(def.decisionRef());
+            item.setOptionLabels(def.optionLabels());
             item.setBrandValue(brand);
             item.setStoreValue(store);
             item.setEffectiveValue(r.value());

@@ -183,6 +183,15 @@ public class AuditAuthService {
      * @throws cn.iocoder.yudao.framework.common.exception.ServiceException 凭证无效
      */
     public Consumed consume(Credential credential, OpType op, long amount, String refType, Long refId, Long userId) {
+        return consume(credential, op, amount, refType, refId, userId, false);
+    }
+
+    /**
+     * @param forbidSelfIssued true 时拒绝操作人自己生成的授权码（配置 audit.auth.selfGrantAllowed=false：必须另一个人授权）；
+     *                         远程审批本来就不能审批自己的申请
+     */
+    public Consumed consume(Credential credential, OpType op, long amount, String refType, Long refId, Long userId,
+                            boolean forbidSelfIssued) {
         LocalDateTime now = auditClock.nowUtc();
         Long tenantId = TenantContextHolder.getRequiredTenantId();
         if (StrUtil.isNotBlank(credential.code())) {
@@ -197,6 +206,9 @@ public class AuditAuthService {
             }
             if (AuthGrantDO.USED.equals(grant.getStatus())) {
                 throw exception(AUTH_CODE_USED);
+            }
+            if (forbidSelfIssued && Objects.equals(grant.getIssuerUserId(), userId)) {
+                throw exception(AUTH_SELF_CODE);
             }
             validate(grant, op, amount, refType, refId, now);
             if (authGrantMapper.consume(grant.getId(), AuthGrantDO.ACTIVE, now, userId, op.name(), amount, refType, refId) != 1) {

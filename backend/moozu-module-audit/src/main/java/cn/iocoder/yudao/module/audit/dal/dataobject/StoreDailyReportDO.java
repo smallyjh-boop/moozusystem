@@ -46,6 +46,12 @@ public class StoreDailyReportDO extends StoreBaseDO {
     private Integer authCount;
     private Integer authDeniedCount;
     private Integer cancelOverrideCount;
+    /** 计入本营业日的已结账退款（按 report.daily.refundMode 归属；NONE 时为当天发生的退款，只单列） */
+    private Long refundAmount;
+    /** 净营业额 = 营收 − 冲减的退款（NONE 时等于营收） */
+    private Long netRevenue;
+    /** 生成时的退款口径：REFUND_DAY / ORIGINAL_DAY / NONE */
+    private String refundMode;
     private LocalDateTime dayStartUtc;
     private LocalDateTime dayEndUtc;
     private Integer generation;

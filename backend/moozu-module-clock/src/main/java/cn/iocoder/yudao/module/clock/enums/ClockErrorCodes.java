@@ -42,6 +42,7 @@ public interface ClockErrorCodes {
     ErrorCode NOT_MY_ORDER = new ErrorCode(1_103_002_009, "这不是你的钟");
     ErrorCode COMMISSION_FAILED = new ErrorCode(1_103_002_010, "提成计算失败（{}）：{}");
     ErrorCode IDEMPOTENCY_CONFLICT = new ErrorCode(1_103_002_011, "幂等键已被另一操作使用");
+    ErrorCode SEAT_HAS_ACTIVE_ORDER = new ErrorCode(1_103_002_012, "该客位已有进行中的钟（门店设置为一个客位同时只能一个钟）");
 
     // ========== 加钟 1-103-003-xxx ==========
     ErrorCode EXTENSION_NOT_EXISTS = new ErrorCode(1_103_003_000, "加钟请求不存在或确认码无效");

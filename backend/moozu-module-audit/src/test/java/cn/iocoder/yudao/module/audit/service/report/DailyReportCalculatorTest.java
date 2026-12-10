@@ -265,4 +265,28 @@ class DailyReportCalculatorTest {
         assertEquals("1250", AuthCodes.money(1250, "JPY"));
     }
 
+
+    // ==================== 第 32 条：已结账退款冲减营业额（配置 report.daily.refundMode） ====================
+
+    @Test
+    void refundDeductedByDefaultAndConfigurable() {
+        DailyReportCalculator.Input in = input();
+        long revenue = DailyReportCalculator.calculate(in).report().getRevenue();
+        in.setRefunds(List.of(pay(101, "WECHAT", -1200), pay(102, "CASH", -300)));
+        // 默认 REFUND_DAY：冲减
+        StoreDailyReportDO r = DailyReportCalculator.calculate(in).report();
+        assertEquals("REFUND_DAY", r.getRefundMode());
+        assertEquals(1500, r.getRefundAmount());
+        assertEquals(revenue - 1500, r.getNetRevenue());
+        assertEquals(revenue, r.getRevenue(), "营收（应收）口径不变，账单不动");
+        // ORIGINAL_DAY：同样冲减（取数不同，由服务按原营业日取）
+        in.setRefundMode(cn.iocoder.yudao.module.audit.framework.AuditConfigKeys.RefundRevenueMode.ORIGINAL_DAY);
+        assertEquals(revenue - 1500, DailyReportCalculator.calculate(in).report().getNetRevenue());
+        // NONE：不冲减，只单列
+        in.setRefundMode(cn.iocoder.yudao.module.audit.framework.AuditConfigKeys.RefundRevenueMode.NONE);
+        StoreDailyReportDO none = DailyReportCalculator.calculate(in).report();
+        assertEquals(1500, none.getRefundAmount());
+        assertEquals(revenue, none.getNetRevenue());
+    }
+
 }

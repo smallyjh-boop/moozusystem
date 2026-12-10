@@ -244,3 +244,50 @@ CREATE TABLE IF NOT EXISTS "moozu_floor_map_locator" (
     PRIMARY KEY ("id"),
     UNIQUE ("tenant_id", "store_id", "code", "deleted")
 );
+
+-- 与 Flyway postgresql/V3.8.0__moozu_rule_confirm.sql 保持一致（规则确认单，租户级）
+CREATE TABLE IF NOT EXISTS "moozu_rule_confirm" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "confirm_level" varchar(8) NOT NULL,
+    "scope_store_id" bigint DEFAULT NULL,
+    "scope_store_name" varchar(128) DEFAULT NULL,
+    "confirmer_user_id" bigint DEFAULT NULL,
+    "confirmer_name" varchar(64) DEFAULT NULL,
+    "confirmed_at_utc" timestamp NOT NULL,
+    "rule_count" int NOT NULL DEFAULT 0,
+    "customized_count" int NOT NULL DEFAULT 0,
+    "sheet_digest" varchar(64) NOT NULL,
+    "remark" varchar(255) DEFAULT NULL,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_rule_confirm_item" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "confirm_id" bigint NOT NULL,
+    "sort" int NOT NULL DEFAULT 0,
+    "category" varchar(32) NOT NULL,
+    "config_key" varchar(128) NOT NULL,
+    "rule_name" varchar(128) NOT NULL,
+    "decision_ref" varchar(32) DEFAULT NULL,
+    "value_type" varchar(8) NOT NULL,
+    "description" varchar(1024) DEFAULT NULL,
+    "default_value" varchar(512) DEFAULT NULL,
+    "brand_value" varchar(512) DEFAULT NULL,
+    "store_value" varchar(512) DEFAULT NULL,
+    "effective_value" varchar(512) DEFAULT NULL,
+    "effective_display" varchar(640) DEFAULT NULL,
+    "source" varchar(8) NOT NULL,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);

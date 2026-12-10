@@ -39,6 +39,7 @@ class AuditSensitiveOperationGuardTest {
     private PermissionCommonApi permissionApi;
     private BillItemMapper itemMapper;
     private MockHttpServletRequest request;
+    private MoozuConfigService config;
 
     @BeforeEach
     void setUp() {
@@ -47,10 +48,11 @@ class AuditSensitiveOperationGuardTest {
         writer = mock(SensitiveOpLogWriter.class);
         permissionApi = mock(PermissionCommonApi.class);
         itemMapper = mock(BillItemMapper.class);
-        MoozuConfigService config = mock(MoozuConfigService.class);
+        config = mock(MoozuConfigService.class);
         when(config.getLong(AuditConfigKeys.DISCOUNT_FREE_LIMIT)).thenReturn(5000L);
         when(config.getLong(AuditConfigKeys.VOID_FREE_LIMIT)).thenReturn(5000L);
         when(config.getBool(AuditConfigKeys.GIFT_REQUIRES_AUTH)).thenReturn(true);
+        when(config.getBool(AuditConfigKeys.SELF_GRANT_ALLOWED)).thenReturn(true); // 平台默认
         ReflectionTestUtils.setField(guard, "auditAuthService", authService);
         ReflectionTestUtils.setField(guard, "sensitiveOpLogWriter", writer);
         ReflectionTestUtils.setField(guard, "moozuConfigService", config);
@@ -145,6 +147,41 @@ class AuditSensitiveOperationGuardTest {
         TradeOrigin.set(TradeOrigin.GATEWAY_OFFLINE);
         assertEquals(6L, guard.authorizeOverride(clerk), "离线重放不拦截，记 UNVERIFIED");
         verify(writer).allowed(any(), eq(SensitiveOpLogDO.METHOD_UNVERIFIED), isNull(), isNull());
+    }
+
+
+    // ==================== 第 27 条：有权限的人自己操作（配置 audit.auth.selfGrantAllowed） ====================
+
+    @Test
+    void selfGrantByDefaultForPermissionHolder() {
+        when(permissionApi.hasAnyPermissions(6L, AuditAuthService.PERMISSION_GRANT)).thenReturn(true);
+        BillItemDO beer = new BillItemDO();
+        beer.setAmount(20000L);
+        when(itemMapper.selectListByBillIds(List.of(2L))).thenReturn(List.of(beer));
+        guard.beforeItemChange(add("ADJUST", -8000));
+        verify(writer).allowed(argThat(ctx -> ctx.opType().equals("DISCOUNT")), eq(SensitiveOpLogDO.METHOD_SELF), eq(6L), isNull());
+    }
+
+    @Test
+    void selfGrantDisabledRequiresAnotherPerson() {
+        when(config.getBool(AuditConfigKeys.SELF_GRANT_ALLOWED)).thenReturn(false);
+        when(permissionApi.hasAnyPermissions(6L, AuditAuthService.PERMISSION_GRANT)).thenReturn(true);
+        BillItemDO beer = new BillItemDO();
+        beer.setAmount(20000L);
+        when(itemMapper.selectListByBillIds(List.of(2L))).thenReturn(List.of(beer));
+        // 有权限也要授权码
+        assertEquals(AUTH_REQUIRED.getCode(),
+                assertThrows(ServiceException.class, () -> guard.beforeItemChange(add("ADJUST", -8000))).getCode());
+        // 带授权码时：要求不是本人生成的码
+        request.addHeader(AuditSensitiveOperationGuard.HEADER_CODE, "12345678");
+        when(authService.consume(any(), eq(OpType.DISCOUNT), eq(8000L), any(), any(), eq(6L), eq(true)))
+                .thenReturn(new AuditAuthService.Consumed(70L, "CODE", 500L));
+        guard.beforeItemChange(add("ADJUST", -8000));
+        verify(writer).allowed(any(), eq(SensitiveOpLogDO.METHOD_CODE), eq(500L), eq(70L));
+        // 越权类：有越权权限但不允许本人授权、又没有凭证 → 交给业务方报需要授权
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        OverrideRequest self = new OverrideRequest(OpType.CLOCK_REFUND, 1L, 2L, "CLOCK_ORDER", 1L, 100, 5L, true, "顾客不满意");
+        assertNull(guard.authorizeOverride(self));
     }
 
 }
