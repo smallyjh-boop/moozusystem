@@ -32,7 +32,7 @@
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
 ## 规范（详见架构方案第 3、6、9、12 节）
-- 业务代码放我们自己的 `yudao-module-*` 模块；改芋道核心代码要记入 `backend/UPSTREAM.md` 补丁清单
+- 业务代码放我们自己的 `moozu-module-*` 模块；改芋道核心代码要记入 `backend/UPSTREAM.md` 补丁清单
 - 门店级实体继承 `StoreBaseDO`（store_id 由上下文自动填充，禁止手写）；门店级接口类加 `@StoreRequired`；跨店查询只能用 `StoreUtils.executeIgnore` / `@StoreIgnore` 并按可访问门店过滤
 - 门店级表必须带 `tenant_id` + `store_id`；主键用雪花（`IdType.ASSIGN_ID`）；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
 - 金额：最小货币单位 long + 币种，绝不用浮点；时间存 UTC，门店带时区；营业日写入时算好存列
