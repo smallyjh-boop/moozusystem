@@ -25,7 +25,22 @@ public class EdgeProperties {
     /** 网关签名时间戳允许的偏差（毫秒）；网关用"云端锚点 + 单调时钟"估算时间 */
     private long signatureSkewMs = 300_000;
 
-    /** 受租约守卫的接口前缀（这些前缀下的 POST 都是门店写命令） */
-    private List<String> guardedPathPrefixes = new ArrayList<>(List.of("/admin-api/trade/"));
+    /**
+     * 受租约守卫的接口前缀（这些前缀下的 POST 都是门店写命令）：交易、钟房营业（派钟 / 上钟 / 下钟 / 加钟 / 退钟 / 排钟、
+     * 技师端报钟）、包房服务点单与呼叫。门店租约在网关时，这些写入只能经网关（在线转发或离线重放）。
+     * 目录配置（服务项目、技师档案、菜单）不在其中：断网时网关只读缓存。
+     */
+    private List<String> guardedPathPrefixes = new ArrayList<>(List.of(
+            "/admin-api/trade/",
+            "/admin-api/clock/order/", "/admin-api/clock/extension/", "/admin-api/clock/rotation/",
+            "/admin-api/clock/tech/", "/admin-api/clock/customer/",
+            "/admin-api/service/order/", "/admin-api/service/call/"));
+
+    /**
+     * 顾客直连写入（扫码点单 / 呼叫 / 扫码确认加钟，不带 store-id、由令牌定门店）的守卫：网关持有租约且最近一次心跳
+     * 距今超过该值（毫秒）即视为网关已断网、门店离线营业中，拒绝写入。应大于网关心跳间隔。
+     * 网关在线时顾客照常 4G 直连云端（网关定期从云端拉取未结会话的明细做镜像）；0 = 网关持有租约期间一律拒绝。
+     */
+    private long customerWriteFreshMs = 15_000;
 
 }

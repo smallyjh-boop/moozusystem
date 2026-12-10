@@ -2,6 +2,7 @@
 # 为 T6 离线演练单独启动一个后端实例（不影响 48080 上的开发实例）：
 #   端口 48082、PostgreSQL 库 moozu_t6（主从、平台数据源和 Flyway 都指向它）、Redis 库 6、租约有效期 15 秒。
 # 用法：backend/scripts/e2e/start_offline_drill_server.sh [jar 路径]；停止：kill $(cat "$PID_FILE")
+# 可选环境变量：DRILL_PORT / DRILL_DB / DRILL_REDIS_DB / DRILL_LEASE_TTL_MS / DRILL_CUSTOMER_FRESH_MS（顾客直连写入的网关心跳新鲜窗口）
 # jar 默认复制一份改名再启动，避免别人 pkill -f yudao-server.jar 时误杀。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -32,6 +33,7 @@ nohup "${DRILL_JAVA:-/usr/lib/jvm/java-25-openjdk-amd64/bin/java}" -Duser.timezo
   --spring.flyway.url="jdbc:postgresql://127.0.0.1:5432/$DB" \
   --spring.data.redis.database="${DRILL_REDIS_DB:-6}" \
   --moozu.edge.lease-ttl-ms="${DRILL_LEASE_TTL_MS:-15000}" \
+  --moozu.edge.customer-write-fresh-ms="${DRILL_CUSTOMER_FRESH_MS:-15000}" \
   > "$WORK/server.log" 2>&1 &
 echo $! > "$PID_FILE"
 for _ in $(seq 1 90); do

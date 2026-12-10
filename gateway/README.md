@@ -25,7 +25,7 @@
 | `internal/store` | SQLite 建表（收银、命令日志、继电器状态、上报缓冲、已处理事件、已知版本、上行缓冲） |
 | `internal/cmdlog` | 命令日志追加 / 校验 / 读取 |
 | `internal/lease` | 租约状态机 |
-| `internal/pos` | 收银：开台、加单、现金结账；离线白名单；重放与交还；开台本地合闸、结清本地分闸 |
+| `internal/pos` | 收银：开台、加单、现金结账；离线白名单；重放与交还；开台本地合闸、结清本地分闸。钟房（`clockops.go`）与包房服务点单 / 呼叫（`svcops.go`）、目录缓存与云端镜像（`ops.go`） |
 | `internal/relay`、`internal/printer` | 驱动接口与模拟实现 |
 | `internal/devicechan` | 设备通道客户端（见下） |
 | `internal/app` | 组装 + 本地接口 |
@@ -48,13 +48,48 @@
 | `POST /pos/add-item` `{"sessionRef","itemType","name","quantity","unitPrice"}` | 加单（PRODUCT / SERVICE） |
 | `POST /pos/settle-cash` `{"sessionRef"}` | 现金结账 |
 | `POST /debug/network` `{"up": false}` | 演练：断网 / 恢复 |
+| `/admin-api/clock/...`、`/admin-api/service/...` | 钟房与点单：与云端同路径的最小子集，见下节 |
+| `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST |
+| `GET /local/clock/confirm?token=` | 离线加钟顾客确认页（店内 Wi-Fi） |
+| `GET /local/clock/orders`、`GET /local/ops/sync` | 运维：本地钟单；立即拉目录 / 镜像云端未结会话 |
+
+## 钟房与点单离线（E3）
+
+门店租约守卫（edge `moozu.edge.guarded-path-prefixes`）覆盖交易、钟房营业（`/admin-api/clock/order|extension|rotation|tech|customer/`）、
+包房服务点单与呼叫（`/admin-api/service/order|call/`）的 POST：**网关持有租约期间这些写入只能经网关**（在线转发或离线重放），
+员工 / 技师直连云端返回 `1_102_000_000`。顾客直连（扫码点单 / 呼叫、扫码确认加钟，不带 store-id）走交易扩展点 `StoreLeaseWriteGuard`：
+网关心跳新鲜（`moozu.edge.customer-write-fresh-ms`，默认 15 秒）时照常放行，网关断网后拒绝（"门店离线营业中，请到前台"）。
+
+**网关上与云端同路径的接口**（返回芋道 `CommonResult`；带调用方自己的 `Authorization`，在线时网关用它转发云端 + 网关签名 + 租约令牌）：
+
+| 接口 | 在线 | 断网 |
+|---|---|---|
+| `POST /admin-api/clock/order/dispatch` | 转发（`idempotencyKey` = 网关钟单编号） | 点钟按指定技师；轮钟按网关本地队列（空闲、会做该项目、排队最早）；同一客位有未下钟的钟拒绝 |
+| `POST /admin-api/clock/order/start\|finish?orderId=`、技师端 `/clock/tech/report-start\|report-finish` | 转发 | 本地计时（到点 = 上钟 + 时长 ×（1 + 已确认加钟））；下钟按项目价 ×（1 + 加钟）记本地账单，技师回队尾 |
+| `POST /admin-api/clock/extension/request`、`/clock/tech/request-extension` | 转发（网关记住令牌摘要） | 网关生成一次性确认码（只存摘要）+ 店内确认页地址 `confirmUrl` |
+| `POST /admin-api/clock/customer/extension/confirm` `{"token"}` | 转发 | 顾客凭确认码在店内确认（有效期 `ops.extensionConfirmTtlMinutes`，与云端配置一致） |
+| `POST /admin-api/clock/rotation/work-status`、`/clock/tech/work-status` | 转发 | 本地排钟（上钟中不能改）|
+| `GET /admin-api/clock/board`、`/clock/tech/my`、`/clock/item/list`、`/clock/technician/list` | 转发 | 本地看板 / 我的钟 / 目录缓存 |
+| `POST /admin-api/service/order/place` | 转发 | 按缓存菜单报价（门店价、售罄），记本地账单，按档口本地打印出品单（`ops.stationPrinters` / `ops.ticketPrinter`） |
+| `POST /admin-api/service/call/create`、`/service/call/done?id=` | 转发 | 本地登记 / 完成（同会话同类型连按返回同一条） |
+| `GET /admin-api/service/store-menu` | 转发 | 缓存菜单 |
+
+- **技师身份（断网）**：网关在线转发技师端请求时记住"登录令牌摘要 → 技师"；断网时只认见过的令牌，且只能报自己的钟。没见过的令牌请前台操作。
+- **加钟顾客确认（断网）**：确认码与云端令牌同格式，技师端照常出二维码，内容是网关确认页；顾客手机连店内 Wi-Fi 扫码确认。连不上店内 Wi-Fi 的顾客无法确认，加钟不生效、不计费（与云端"未确认不计费"一致）。恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认，渠道 `GATEWAY`。
+- **到点提醒**：网关每秒检查本地进行中的钟，到点记事件并在 `ops.clockPrinter` 打印到点单（只提醒一次，加钟后重新计）。
+- **目录缓存与镜像**：在线且没有待重放命令时每 `ops.catalogRefreshMs` 拉取服务项目、技师与技能、排钟看板、门店菜单；并把云端未结会话上不是经网关写入的明细（顾客 4G 扫码点单等）、顾客在云端已确认的加钟镜像到本地，断网结账应收才完整。
+- **命令与重放**：新命令类型 `CLOCK_DISPATCH / CLOCK_START / CLOCK_EXTEND / CLOCK_CONFIRM / CLOCK_FINISH / CLOCK_WORK / SVC_ORDER / SVC_CALL / SVC_CALL_DONE` 与收银命令写同一命令日志（同一哈希链、同一序号），恢复后一起按序上传；云端 `EdgeStoreOpsReplayer` 按网关记录的业务时间、幂等键重放（派钟按网关选定的技师与派钟类型，影响提成；点单不再打印、出品单标记 `gateway-offline`），下钟 / 点单金额与网关不一致标记 `amountMismatch` 进离线日报。重放成功后网关回填云端编号，本地明细键改为云端账单的键。
+- **前端切换到网关**：技师端 / 手表 / 收银台把接口基址指向网关（`http://<网关>:8090`），路径不变；小程序技师端可在本地存储 `moozu.apiBase` 设置基址（见 `frontend/miniapp/src/api/request.ts`）。注意 https 页面不能直接请求店内 http 网关（混合内容）：手表外壳 App / 店内平板用 http 页面或给网关配店内证书。
+- **不支持离线**：退钟（需授权）、撤回加钟、转房并房、存取酒、预订、挂账；不是经本网关开台的会话断网时不能派钟 / 点单。
+
+端到端：`backend/scripts/e2e/offline_clock_service_e2e.py`（见脚本头部，后端 48096 / 库 moozu_e3 / Redis 10）。
 
 ## 构建、测试、部署
 
 ```bash
 cd gateway
 export GOTOOLCHAIN=local
-go test ./...                 # 单元测试（签名向量、哈希链、继电器、打印、设备通道、离线收银与重放、配置）
+go test ./...                 # 单元测试（签名向量、哈希链、继电器、打印、设备通道、离线收银与重放、离线钟房与点单、配置）
 make linux-amd64 linux-arm64  # CGO_ENABLED=0 交叉编译到 bin/
 # 部署：见 deploy/moozu-gateway.service 顶部注释；配置见 deploy/gateway.example.json（含设备密钥，0640）
 ```

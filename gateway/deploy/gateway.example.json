@@ -21,6 +21,11 @@
     { "id": "1900000000000000101", "roomType": "KTV_MEDIUM" }
   ],
   "pricing": { "defaultPerHour": 6000, "perHour": { "KTV_MEDIUM": 6000 } },
+  "ops": {
+    "extensionConfirmTtlMinutes": 10, "requireCustomerConfirm": true,
+    "ticketPrinter": "printer-front", "stationPrinters": { "BAR": "printer-front" }, "clockPrinter": "",
+    "confirmUrl": "http://192.168.1.2:8090/local/clock/confirm?token=", "catalogRefreshMs": 30000, "maxQuantity": 99
+  },
   "dataDir": "/var/lib/moozu-gateway",
   "listen": "0.0.0.0:8090",
   "firmwareVersion": "1.0.0"

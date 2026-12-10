@@ -58,4 +58,59 @@ class EdgeRulesTest {
         assertNotEquals(at, clock.now());
     }
 
+    @Test
+    void offlineWhitelistClockAndService() {
+        EdgeSyncService.Command dispatch = cmd("CLOCK_DISPATCH");
+        dispatch.setIdempotencyKey("c1");
+        dispatch.setClockRef("c1");
+        dispatch.setTechnicianId(1L);
+        dispatch.setSeatId(2L);
+        dispatch.setItemId(3L);
+        dispatch.setDispatchType("ROTATION");
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(dispatch));
+        dispatch.setDispatchType("VIP");
+        assertInvalid(dispatch);
+        dispatch.setDispatchType("REQUESTED");
+        dispatch.setClockRef("other");
+        assertInvalid(dispatch); // 派钟幂等键必须 = clockRef（在线 / 离线派的钟都按它定位）
+
+        EdgeSyncService.Command ext = cmd("CLOCK_EXTEND");
+        ext.setIdempotencyKey("e1");
+        ext.setExtensionRef("e1");
+        ext.setUnits(1);
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(ext));
+        ext.setUnits(11);
+        assertInvalid(ext);
+        assertInvalid(cmd("CLOCK_CONFIRM")); // 缺 extensionRef
+
+        EdgeSyncService.Command order = cmd("SVC_ORDER");
+        order.setIdempotencyKey("o1");
+        assertInvalid(order); // 缺 lines
+        EdgeSyncService.Line line = new EdgeSyncService.Line();
+        line.setSkuId(9L);
+        order.setLines(java.util.List.of(line));
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(order));
+        order.setChannel("WECHAT");
+        assertInvalid(order);
+        order.setChannel("GUEST");
+        order.setIdempotencyKey("g:1:x");
+        assertInvalid(order); // g: 前缀留给云端顾客端
+
+        EdgeSyncService.Command work = cmd("CLOCK_WORK");
+        work.setTechnicianId(1L);
+        work.setWorkStatus("BUSY");
+        assertInvalid(work);
+        work.setWorkStatus("OFF");
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(work));
+
+        // 退钟、撤回加钟等不在离线白名单
+        assertNotAllowed(cmd("CLOCK_CANCEL"));
+        assertNotAllowed(cmd("SVC_WINE_TAKE"));
+    }
+
+    private static void assertInvalid(EdgeSyncService.Command c) {
+        ServiceException e = assertThrows(ServiceException.class, () -> EdgeSyncService.checkWhitelist(c));
+        assertEquals(EdgeErrorCodes.COMMAND_INVALID.getCode(), e.getCode());
+    }
+
 }

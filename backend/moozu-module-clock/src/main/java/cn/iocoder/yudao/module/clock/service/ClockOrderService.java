@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
 import cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard;
+import cn.iocoder.yudao.module.trade.service.guard.StoreLeaseWriteGuard;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import jakarta.annotation.Resource;
@@ -97,6 +98,9 @@ public class ClockOrderService {
     /** 扩展点：经理授权（防飞单模块实现） */
     @Resource
     private org.springframework.beans.factory.ObjectProvider<SensitiveOperationGuard> clockSensitiveOperationGuards;
+    /** 扩展点：门店租约守卫（门店网关模块实现；顾客扫码确认加钟是不带 store-id 的直连写入） */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<StoreLeaseWriteGuard> clockLeaseWriteGuards;
 
     // ==================== 派钟 ====================
 
@@ -107,6 +111,23 @@ public class ClockOrderService {
      */
     public ClockOrderDO dispatch(Long sessionId, Long seatId, Long itemId, Long technicianId, String idempotencyKey,
                                  Long operator) {
+        return doDispatch(sessionId, seatId, itemId, technicianId, technicianId == null, idempotencyKey, operator);
+    }
+
+    /**
+     * 店内网关离线期间的派钟，恢复后重放（门店网关模块调用，业务时间由调用方固定为网关记录的发生时间）。
+     * 技师已由网关在店内选定（轮钟按网关本地队列、点钟按顾客指定），这里按该技师派，派钟类型照网关记录（影响提成与回队位置）。
+     */
+    public ClockOrderDO dispatchReplayed(Long sessionId, Long seatId, Long itemId, Long technicianId, boolean rotation,
+                                         String idempotencyKey) {
+        if (technicianId == null) {
+            throw new IllegalArgumentException("重放派钟必须带技师");
+        }
+        return doDispatch(sessionId, seatId, itemId, technicianId, rotation, idempotencyKey, null);
+    }
+
+    private ClockOrderDO doDispatch(Long sessionId, Long seatId, Long itemId, Long technicianId, boolean rotationType,
+                                    String idempotencyKey, Long operator) {
         ClockOrderDO existing = orderMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
             return existing;
@@ -172,7 +193,7 @@ public class ClockOrderService {
                 order.setItemPrice(item.getPrice());
                 order.setCurrency(item.getCurrency());
                 order.setDurationMinutes(item.getDurationMinutes());
-                order.setDispatchType(requested ? ClockOrderDO.REQUESTED : ClockOrderDO.ROTATION);
+                order.setDispatchType(rotationType ? ClockOrderDO.ROTATION : ClockOrderDO.REQUESTED);
                 order.setStatus(ClockOrderDO.DISPATCHED);
                 order.setExtensionUnits(0);
                 order.setBusinessDate(ctx.businessDate());
@@ -370,7 +391,25 @@ public class ClockOrderService {
         if (ext == null) {
             throw exception(EXTENSION_NOT_EXISTS);
         }
-        return StoreUtils.execute(ext.getStoreId(), () -> confirmInStore(ext.getId(), ClockExtensionDO.CHANNEL_QR, null));
+        return StoreUtils.execute(ext.getStoreId(), () -> {
+            StoreLeaseWriteGuard guard = clockLeaseWriteGuards != null ? clockLeaseWriteGuards.getIfAvailable() : null;
+            if (guard != null) {
+                guard.checkCustomerWrite(); // 店内网关离线营业中：加钟要在店内（网关）确认
+            }
+            return confirmInStore(ext.getId(), ClockExtensionDO.CHANNEL_QR, null);
+        });
+    }
+
+    /**
+     * 店内网关离线期间顾客已确认的加钟，恢复后重放（门店网关模块调用，业务时间固定为网关记录的确认时间）。
+     * 顾客凭网关本地生成的一次性确认码在店内确认，云端只按加钟请求的幂等键找到这次加钟并确认（渠道 GATEWAY）。
+     */
+    public ConfirmResult confirmReplayed(String extensionIdempotencyKey) {
+        ClockExtensionDO ext = extensionMapper.selectByIdempotencyKey(extensionIdempotencyKey);
+        if (ext == null) {
+            throw exception(EXTENSION_NOT_EXISTS);
+        }
+        return confirmInStore(ext.getId(), ClockExtensionDO.CHANNEL_GATEWAY, null);
     }
 
     private ConfirmResult confirmInStore(Long extensionId, String channel, Long operator) {
@@ -404,7 +443,9 @@ public class ClockOrderService {
                         ClockRules.plannedEnd(order.getStartedAtUtc(), order.getDurationMinutes(), order.getExtensionUnits()));
             }
             auditWriter.write(order, ext.getId(), ClockAuditDO.EXTENSION_CONFIRMED, now, operator,
-                    (ClockExtensionDO.CHANNEL_AUTO.equals(channel) ? "免确认直接生效" : "顾客扫码确认") + "：加钟 "
+                    (ClockExtensionDO.CHANNEL_AUTO.equals(channel) ? "免确认直接生效"
+                            : ClockExtensionDO.CHANNEL_GATEWAY.equals(channel) ? "顾客凭店内网关确认码确认（离线重放）"
+                            : "顾客扫码确认") + "：加钟 "
                             + ext.getUnits() + " 个，累计已确认 " + order.getExtensionUnits() + " 个");
             return true;
         }));

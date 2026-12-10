@@ -271,6 +271,12 @@
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- 门店网关离线扩展到钟房与点单（E3）：
+  - 本地跑：`DRILL_PORT=48096 DRILL_DB=moozu_e3 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 backend/scripts/e2e/start_offline_drill_server.sh <jar>`，`BASE_URL=http://127.0.0.1:48096 python3 -I backend/scripts/e2e/offline_clock_service_e2e.py`（自动 go build 正式网关，网关本地端口 48196）
+  - 装了网关的门店（网关一直持有租约）：员工 / 技师端的钟房与点单写入必须经网关（前端把接口基址指向网关，小程序本地存储 `moozu.apiBase`）；顾客 4G 扫码点单 / 呼叫 / 确认加钟在网关心跳新鲜（`moozu.edge.customer-write-fresh-ms`，默认 15 秒）时照常直连云端，网关每 `ops.catalogRefreshMs` 把云端未结会话的明细镜像到本地
+  - 已知窗口：网关断网到云端发现（≤ 新鲜窗口）之间顾客 4G 写入的点单，网关离线结账不知道 → 重放结账标记"应收不一致"进离线日报；租约过期（TTL）后云端恢复接受直连写入（与交易相同的既有设计），离线单据 lease_valid=0
+  - 离线加钟顾客确认：网关本地确认码 + 店内确认页（顾客连店内 Wi-Fi）；连不上的顾客无法确认 → 不计费。退钟、撤回加钟、存取酒、预订、挂账、转房并房离线不支持
+  - 网关的命令日志 `command_type` 列是 varchar(16)：新命令类型名不能超过 16 个字符（CLOCK_CONFIRM、SVC_CALL_DONE 等）
 - 规则确认单（R1）：
   - 新增"门店 / 品牌可能想不一样"的规则：在模块的 `*ConfigKeys` 登记并 `.withMeta(分类, 中文名, 条目编号)`，确认单自动出现；不加 withMeta 的会落到"其他"分类、名字显示为键
   - （已解决）`frontend/admin/.env` 被根 `.gitignore` 忽略：主线已把公共开关（租户登录、关闭接口加密，不含密钥）补进已跟踪的 `.env.<mode>`；冒烟脚本登录时显式填写租户 / 账号 / 密码
@@ -342,7 +348,7 @@
   - H2 建表 `moozu-module-member/src/test/resources/sql/create_tables.sql` 要跟 V2.7.0 同步维护
   - 会员模块类名统一 `BrandMember*` 前缀，避开芋道 member 模块的 bean 名（MemberUserService、MemberLevelService、MemberTagService 等）
 - 钟房：调试时钟前拨后再复位（时钟倒退）可能让新钟与旧钟时段"重叠"而被排他约束拒绝，演练库删库重建即可；clock_e2e.py 开头会把调试时钟拨到下一个 06:05（营业日切换后）
-- 钟房：`/admin-api/clock/` 还没进门店租约守卫（edge 的 guarded-path-prefixes 只有 /admin-api/trade/），网关持有租约时云端仍可下钟写账，离线方案定了再纳入
+- 钟房：营业写接口（`/admin-api/clock/order|extension|rotation|tech|customer/` 的 POST）已进门店租约守卫（E3）：网关持有租约时员工 / 技师直连云端返回 1_102_000_000，必须经网关；目录配置（项目、技师档案）不守卫
 - 钟房：转房不迁移进行中的钟（钟单 room_id/seat_id 停在原包房，下钟仍写同一会话账单）；看板显示的是派钟时的包房
 - 钟房待产品确认：①未上钟退钟恢复原排队位置、上钟后退钟排队尾；②休息回来排队尾；③提前下钟仍收整钟（只写审计）；④超时不收费（没有顾客确认就不收）；⑤加钟按整钟加、同一钟同时只能有一个待确认加钟；⑥上钟 10 分钟内退钟免授权不计费；⑦提成计提基数 = 写账金额（含加钟），点钟奖励每钟一次；⑧业绩与提成按派钟时的营业日、按门店统计（借调技师提成归属店未区分）；⑨一个客位允许同时多个钟（四手按摩），未限制
 
@@ -367,7 +373,7 @@
 - 包房服务（L）：
   - 本地跑：`DRILL_PORT=48084 DRILL_DB=moozu_l DRILL_REDIS_DB=8 start_offline_drill_server.sh`，`BASE_URL=http://127.0.0.1:48084 SERVICE_E2E_DB=moozu_l python3 -I backend/scripts/e2e/service_e2e.py`
   - `moozu_bill_payment.method` 是 varchar(16)：扩展收款方式编码不能超过 16 个字符（所以定金抵扣叫 RSV_DEPOSIT）
-  - `/admin-api/service/` 不在门店租约守卫范围（守卫只管 `/admin-api/trade/` 的 POST），点单 / 挂账 / 定金抵扣经 BillService 写账，网关持有租约时云端仍可写；离线方案定了再纳入（同钟房）
+  - 门店租约守卫（E3）：`/admin-api/service/order/`、`/admin-api/service/call/` 的 POST 已纳入（员工点单 / 呼叫须经网关）；顾客扫码点单 / 呼叫 / 撤回经 `StoreLeaseWriteGuard`（网关心跳新鲜放行、断网拒绝）；存取酒、预订、挂账、定金抵扣仍不在守卫范围（离线不支持）
   - 预订超时释放、呼叫超时、存酒过期都是惰性收敛（房态轮询、列表查询、建预订时执行条件更新），没有定时任务；没人打开房态 / 列表时状态会滞后，但任何读到它的地方都会先收敛
   - 顾客端幂等键服务端加 `g:会话编号:` 前缀（别的包房撞不到也猜不到）；员工端不能用 `g:` 前缀
   - 预订"预订将至"只对指定了包房的预订生效（只订房型的不知道是哪间）
@@ -409,6 +415,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- E3 网关离线扩展到钟房与点单：`moozu-module-trade`（新扩展点 `service/guard/StoreLeaseWriteGuard`）、`moozu-module-edge`（pom 依赖钟房 / 包房服务、`EdgeProperties` 守卫前缀与 customerWriteFreshMs、`EdgeCustomerWriteGuard`、`StoreLeaseService.isGatewayOffline`、`EdgeSyncService` 命令字段、新 `EdgeStoreOpsReplayer`、`EdgeRulesTest`）、`moozu-module-clock`（`ClockOrderService.dispatchReplayed / confirmReplayed`、扫码确认过租约守卫、`ClockExtensionDO.CHANNEL_GATEWAY`、测试）、`moozu-module-service`（`SvcOrderService.placeReplayed`、`SvcGuestFacade` 过租约守卫）、`gateway/`（store v2 表、cmdlog 字段、cloud.CallAs、pos/ops.go / clockops.go / svcops.go / ops_test.go、app/ops.go、config ops、README、deploy 示例）、`frontend/miniapp/src/api/request.ts`（接口基址可设为网关）、`backend/scripts/e2e/offline_clock_service_e2e.py`、`start_offline_drill_server.sh`（DRILL_CUSTOMER_FRESH_MS）、CLAUDE.md、PLAN.md、HANDOVER.md；无 Flyway、无新菜单
 - C4 播放盒外壳：`playerbox-shell/`（新目录）、CLAUDE.md、PLAN.md、HANDOVER.md
 - C1 收尾：`moozu-module-store`（新 `api/room/RoomUsageChecker`；`RoomServiceImpl`、`FloorMapService`、`FloorMapDO`、`FloorMapMapper`、`ErrorCodeConstants` 1_100_009_000；测试 `ApiGapsB1StoreTest`、H2 建表）；`moozu-module-trade`（新 `api/RoomSessionQueryApi`、`service/session/RoomSessionQueryApiImpl`、`TradeRoomUsageChecker`；`RoomSessionService.insertSegment`）；`moozu-module-clock`（新 `ClockRoomUsageChecker`）；`moozu-module-service`（`ReservationSessionListener`、`ReservationService.noShowStats`、`ReservationMapper`、`SvcReservationController /no-show-stats`、测试、H2 脚本）；Flyway `V3.9.3__moozu_drop_deprecated.sql`；`isolation-allowlist.txt`、`schema-conventions.txt`；e2e `api_gaps_b1` / `floor_map` / `service` / `app`；`frontend/admin`（`api/moozu/service.ts`、`views/service/reservation/index.vue`）；`frontend/miniapp/src/pages-customer/service.vue`；CLAUDE.md、PLAN.md
 - B1 补后端接口：`moozu-module-store`（新 `api/room/RoomSeatUsageChecker`；`RoomController`、`StoreController`、`LegalEntityController`；`RoomService(Impl)`、`StoreService(Impl)`；Mapper：`StoreFloorMapper`、`RoomMapper`、`RoomSeatMapper`、`StoreMapper`、`LegalEntityMapper`；VO：`FloorSaveReqVO`、`SeatSaveReqVO`、`RoomBatchCreateReqVO`、`LegalEntityStatusReqVO`、`StoreBrandRespVO`；`ErrorCodeConstants` 1_100_008_xxx；测试 `ApiGapsB1StoreTest`）；`moozu-module-clock`（`ClockSeatUsageChecker`、`ClockOrderService.dispatch` 锁客位行、`ClockBoardService.orderPage`、`ClockOrderMapper.selectPage`、`ClockController /order/page`、`controller/admin/vo/ClockOrderPage*`、`ClockErrorCodes`、隔离测试）；`moozu-module-member`（`MemberPageReqVO.nickname`、`BrandMemberMapper.selectPage`、`BrandMemberService.escapeLike`、隔离测试）；`moozu-module-marketing`（`MktCouponMapper.selectPage`、`MktCouponService.page`、`MarketingController /coupon/page`、`controller/admin/vo/MktCouponPage*`、错误码、隔离测试）；Flyway `V3.9.0__moozu_api_gaps_b1.sql`；`isolation-allowlist.txt`（1 条）；`.github/workflows/backend-ci.yml`（隔离测试加 `ApiGapsB1StoreTest`、e2e 加 `api_gaps_b1_e2e.py`）；`scripts/e2e/api_gaps_b1_e2e.py`；`frontend/admin`（`src/api/moozu/{storeBase,clock,member,marketing}.ts`、`src/views/store/{room,store,legalEntity}`、`src/views/clock/board`、`src/views/member/member`、`src/views/member/components/MemberPicker.vue`、新 `src/views/marketing/couponRecord/`、`smoke/admin-a1-smoke.cjs`）；CLAUDE.md、PLAN.md

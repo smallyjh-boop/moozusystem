@@ -44,7 +44,8 @@ import static cn.iocoder.yudao.module.edge.enums.EdgeErrorCodes.*;
  *   <li>整批先做 fencing 校验（网关、令牌、未过期），每条命令执行前再校验一次；中途失去租约则后续命令标为 NOT_PROCESSED</li>
  *   <li>幂等：命令日志按幂等键唯一，已处理的命令直接返回首次结果（duplicate = true）；交易服务自身也按幂等键去重，
  *       覆盖"业务已写入、日志未写入"时崩溃的情况</li>
- *   <li>离线白名单：开台、加单（酒水 / 服务）、结账、现金收款；储值、券、冲销、转房并房等一律拒绝</li>
+ *   <li>离线白名单：开台、加单（酒水 / 服务）、结账、现金收款；钟房与包房服务见 {@link EdgeStoreOpsReplayer}；
+ *       储值、券、冲销、转房并房、退钟等一律拒绝</li>
  *   <li>业务时间：用网关估算的发生时间重放（{@link TradeClock#callAt}），营业日、房费与网关本地一致</li>
  *   <li>写入来源：离线命令标记 GATEWAY_OFFLINE，进防飞单日报</li>
  * </ul>
@@ -86,14 +87,18 @@ public class EdgeSyncService {
     private StoreMapper storeMapper;
     @Resource
     private TradeClock clock;
+    @Resource
+    private EdgeStoreOpsReplayer storeOpsReplayer;
 
     @Data
     public static class Command {
         @NotNull @Positive private Long seq;
         @NotBlank private String type;
         @NotBlank @Size(max = 64) private String idempotencyKey;
-        /** 网关本地会话编号（UUIDv7）= 开台命令的幂等键 */
-        @NotBlank @Size(max = 64) private String sessionRef;
+        /** 网关本地会话编号（UUIDv7）= 开台命令的幂等键；排钟（上下班）等与会话无关的命令为空 */
+        @Size(max = 64) private String sessionRef;
+        /** 云端会话编号：会话不是经本网关开台的（网关只知道云端编号）时用，sessionRef 为空才看 */
+        private Long sessionId;
         private boolean offline = true;
         /** 网关单调时钟读数（毫秒） */
         private Long monoMs;
@@ -112,6 +117,40 @@ public class EdgeSyncService {
         // PAY
         private String method;
         private Long amount;
+        // ---------- 钟房（见 EdgeStoreOpsReplayer） ----------
+        /** 网关本地钟单编号 = 派钟幂等键；在线派的钟也用它定位云端钟单 */
+        @Size(max = 64) private String clockRef;
+        /** 云端钟单编号（钟单不是经本网关派的时用；clockRef 为空才看） */
+        private Long orderId;
+        private Long seatId;
+        private Long itemId;
+        private Long technicianId;
+        /** ROTATION 轮钟（网关按本地队列选的技师）/ REQUESTED 点钟 */
+        private String dispatchType;
+        private Integer units;
+        /** 加钟请求编号 = 加钟请求幂等键（确认命令用它定位） */
+        @Size(max = 64) private String extensionRef;
+        /** 排钟：IDLE 上班 / RESTING 休息 / OFF 下班 */
+        private String workStatus;
+        /** 下钟 / 点单：网关本地算出的金额，用于核对 */
+        private Long expectedAmount;
+        // ---------- 包房服务 ----------
+        @Size(max = 50) private List<@Valid Line> lines;
+        @Size(max = 255) private String remark;
+        /** 点单 / 呼叫渠道：STAFF 员工 / GUEST 顾客在店内扫码（经网关） */
+        private String channel;
+        private String callType;
+        @Size(max = 200) private String note;
+        /** 网关本地呼叫编号 = 呼叫命令幂等键 */
+        @Size(max = 64) private String callRef;
+        /** 云端呼叫编号（呼叫不是经本网关离线登记的时用） */
+        private Long callId;
+    }
+
+    @Data
+    public static class Line {
+        @NotNull private Long skuId;
+        @Min(1) private int quantity = 1;
     }
 
     @Data
@@ -278,13 +317,24 @@ public class EdgeSyncService {
                         cmd.getIdempotencyKey());
                 result.setCloudId(payment.getId());
             }
-            default -> throw exception(COMMAND_INVALID, "未知命令类型 " + cmd.getType());
+            default -> {
+                if (!storeOpsReplayer.execute(cmd, result)) {
+                    throw exception(COMMAND_INVALID, "未知命令类型 " + cmd.getType());
+                }
+            }
         }
     }
 
-    /** 离线白名单：开台、加单（酒水 / 服务）、结账、现金收款 */
+    /**
+     * 离线白名单：开台、加单（酒水 / 服务）、结账、现金收款；钟房派钟 / 上钟 / 加钟（发起、顾客确认）/ 下钟 / 排钟；
+     * 包房服务点单、呼叫、呼叫完成。退钟、储值、券、冲销、转房并房等一律拒绝。
+     */
     static void checkWhitelist(Command cmd) {
         String type = cmd.getType();
+        if (EdgeStoreOpsReplayer.TYPES.contains(type)) {
+            EdgeStoreOpsReplayer.checkWhitelist(cmd);
+            return;
+        }
         if (!Set.of(OPEN, ADD_ITEM, SETTLE, PAY).contains(type)) {
             throw exception(OFFLINE_COMMAND_NOT_ALLOWED, type);
         }
@@ -298,7 +348,7 @@ public class EdgeSyncService {
 
     /** 网关会话引用 = 开台幂等键：在线开台（转发）与离线开台（重放）都能解析 */
     private Long resolveSession(String sessionRef) {
-        RoomSessionDO session = sessionMapper.selectByIdempotencyKey(sessionRef);
+        RoomSessionDO session = sessionRef == null ? null : sessionMapper.selectByIdempotencyKey(sessionRef);
         if (session == null) {
             throw exception(SESSION_REF_NOT_FOUND, sessionRef);
         }

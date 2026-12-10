@@ -12,12 +12,23 @@
     <packaging>jar</packaging>
 
     <name>${project.artifactId}</name>
-    <description>门店网关与离线（moozu 自有）：门店租约（fencing token）、交易写入租约守卫、网关离线命令日志重放</description>
+    <description>门店网关与离线（moozu 自有）：门店租约（fencing token）、交易 / 钟房 / 包房服务写入租约守卫、网关离线命令日志重放</description>
 
     <dependencies>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>moozu-module-trade</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <!-- 离线命令重放：钟房（派钟 / 上钟 / 加钟 / 下钟）、包房服务（点单 / 呼叫）；它们都不依赖本模块 -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-clock</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-service</artifactId>
             <version>${revision}</version>
         </dependency>
         <dependency>

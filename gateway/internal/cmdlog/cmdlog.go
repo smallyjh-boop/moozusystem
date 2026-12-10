@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 
 	"moozu/gateway/internal/store"
 )
@@ -39,6 +40,45 @@ type Command struct {
 	ExpectedAmountDue *int64 `json:"expectedAmountDue,omitempty"`
 	Method            string `json:"method,omitempty"`
 	Amount            *int64 `json:"amount,omitempty"`
+	// 钟房 / 包房服务（后端 EdgeStoreOpsReplayer）
+	SessionID      int64  `json:"sessionId,omitempty"`
+	ClockRef       string `json:"clockRef,omitempty"`
+	OrderID        int64  `json:"orderId,omitempty"`
+	SeatID         int64  `json:"seatId,omitempty"`
+	ItemID         int64  `json:"itemId,omitempty"`
+	TechnicianID   int64  `json:"technicianId,omitempty"`
+	DispatchType   string `json:"dispatchType,omitempty"`
+	Units          int    `json:"units,omitempty"`
+	ExtensionRef   string `json:"extensionRef,omitempty"`
+	WorkStatus     string `json:"workStatus,omitempty"`
+	ExpectedAmount *int64 `json:"expectedAmount,omitempty"`
+	Lines          []Line `json:"lines,omitempty"`
+	Remark         string `json:"remark,omitempty"`
+	Channel        string `json:"channel,omitempty"`
+	CallType       string `json:"callType,omitempty"`
+	Note           string `json:"note,omitempty"`
+	CallRef        string `json:"callRef,omitempty"`
+	CallID         int64  `json:"callId,omitempty"`
+}
+
+// Line 点单行
+type Line struct {
+	SkuID    ID  `json:"skuId"`
+	Quantity int `json:"quantity"`
+}
+
+// ID 雪花编号：读入时数字或字符串都接受（前端 / 云端把大 Long 序列化为字符串），写出为数字
+type ID int64
+
+func (f *ID) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(b), `"`)
+	if s == "null" || s == "" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	*f = ID(v)
+	return err
 }
 
 // Append 写一条命令（在调用方事务内）；分配序号、计算哈希。leaseValid=false 表示写入时网关已判断租约过期
@@ -121,6 +161,19 @@ func Load(db *sql.DB, where string, limit int) ([]Command, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// Get 按幂等键读一条命令
+func Get(db *sql.DB, idemKey string) (*Command, error) {
+	var p string
+	if err := db.QueryRow(`SELECT payload FROM command_log WHERE idem_key=?`, idemKey).Scan(&p); err != nil {
+		return nil, err
+	}
+	var c Command
+	if err := json.Unmarshal([]byte(p), &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 // Mark 更新命令状态与云端结果

@@ -42,6 +42,9 @@ import static cn.iocoder.yudao.module.roomsvc.enums.SvcErrorCodes.*;
 @Service
 public class SvcOrderService {
 
+    /** 网关离线重放的点单：出品单离线时已由店内网关本地打印，重放时不再打印，标记已打印（打印引用 = 本值） */
+    public static final String PRINTED_BY_GATEWAY = "gateway-offline";
+
     @Resource
     private SvcOrderMapper svcOrderMapper;
     @Resource
@@ -84,6 +87,20 @@ public class SvcOrderService {
      */
     public OrderView place(Long sessionId, List<LineInput> lines, String remark, String channel, Long guestTokenId,
                            Long operator, String idempotencyKey) {
+        return doPlace(sessionId, lines, remark, channel, guestTokenId, operator, idempotencyKey, null);
+    }
+
+    /**
+     * 店内网关离线期间的点单，恢复后重放（门店网关模块调用；业务时间由调用方固定为网关记录的发生时间）。
+     * 与 {@link #place} 同一路径（报价、写账、拆出品单、幂等），只是不再打印。
+     */
+    public OrderView placeReplayed(Long sessionId, List<LineInput> lines, String remark, String channel,
+                                   String idempotencyKey) {
+        return doPlace(sessionId, lines, remark, channel, null, null, idempotencyKey, PRINTED_BY_GATEWAY);
+    }
+
+    private OrderView doPlace(Long sessionId, List<LineInput> lines, String remark, String channel, Long guestTokenId,
+                              Long operator, String idempotencyKey, String printedRef) {
         SvcOrderDO existing = svcOrderMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
             return view(existing);
@@ -196,7 +213,12 @@ public class SvcOrderService {
             }
             throw exception(ORDER_IDEMPOTENCY_CONFLICT);
         }
-        print(tickets);
+        if (printedRef == null) {
+            print(tickets);
+        } else {
+            LocalDateTime printedAt = svcContext.nowUtc();
+            tickets.forEach(t -> svcTicketMapper.markPrinted(t.getId(), printedAt, printedRef));
+        }
         return view(order);
     }
 

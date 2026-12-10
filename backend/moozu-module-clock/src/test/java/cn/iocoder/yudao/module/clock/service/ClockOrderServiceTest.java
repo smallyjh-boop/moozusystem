@@ -179,4 +179,32 @@ class ClockOrderServiceTest {
         assertNotEquals(ClockOrderService.sha256(t1), ClockOrderService.sha256(t2));
     }
 
+    @Test
+    void replayedConfirmLocatesExtensionByIdempotencyKey() {
+        // 网关离线确认的加钟重放：按加钟请求幂等键定位；云端没有这次加钟 → 明确错误（命令标 REJECTED）
+        cn.iocoder.yudao.module.clock.dal.mysql.ClockExtensionMapper extensionMapper =
+                mock(cn.iocoder.yudao.module.clock.dal.mysql.ClockExtensionMapper.class);
+        ReflectionTestUtils.setField(service, "extensionMapper", extensionMapper);
+        assertEquals(EXTENSION_NOT_EXISTS.getCode(), code(() -> service.confirmReplayed("ext-gw-1")));
+        // 已确认（例如顾客在线时已在云端确认）→ 幂等返回，不重复加钟
+        cn.iocoder.yudao.module.clock.dal.dataobject.ClockExtensionDO ext = new cn.iocoder.yudao.module.clock.dal.dataobject.ClockExtensionDO();
+        ext.setId(77L);
+        ext.setOrderId(ORDER);
+        ext.setUnits(1);
+        ext.setMinutes(60);
+        ext.setAmount(19800L);
+        ext.setStatus(cn.iocoder.yudao.module.clock.dal.dataobject.ClockExtensionDO.CONFIRMED);
+        when(extensionMapper.selectByIdempotencyKey("ext-gw-2")).thenReturn(ext);
+        when(extensionMapper.selectById(77L)).thenReturn(ext);
+        ClockOrderService.ConfirmResult r = service.confirmReplayed("ext-gw-2");
+        assertEquals(77L, r.extensionId());
+        verify(orderMapper, never()).addExtensionUnits(anyLong(), anyInt());
+    }
+
+    @Test
+    void replayedDispatchRequiresTechnician() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.dispatchReplayed(SESSION, 1L, 5L, null, true, "clock-ref"));
+    }
+
 }

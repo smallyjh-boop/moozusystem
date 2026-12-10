@@ -24,7 +24,9 @@ func (f *ID) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-func (f ID) MarshalJSON() ([]byte, error) { return []byte(`"` + strconv.FormatInt(int64(f), 10) + `"`), nil }
+func (f ID) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + strconv.FormatInt(int64(f), 10) + `"`), nil
+}
 
 type Config struct {
 	Cloud    Cloud     `json:"cloud"`
@@ -34,6 +36,8 @@ type Config struct {
 	Printers []Printer `json:"printers"`
 	Rooms    []Room    `json:"rooms"`
 	Pricing  Pricing   `json:"pricing"`
+	// Ops 钟房 / 包房服务离线营业
+	Ops Ops `json:"ops"`
 	// DataDir 本地 SQLite 与模拟设备输出目录
 	DataDir string `json:"dataDir"`
 	// Listen 收银台 / 运维本地接口监听地址（只监听店内网段）
@@ -90,6 +94,24 @@ type Room struct {
 	RoomType string `json:"roomType"`
 }
 
+type Ops struct {
+	// ExtensionConfirmTTLMinutes 离线加钟确认码有效期（与云端 clock.extension.confirmTtlMinutes 一致）
+	ExtensionConfirmTTLMinutes int `json:"extensionConfirmTtlMinutes"`
+	// RequireCustomerConfirm 加钟须顾客确认（与云端 clock.extension.requireCustomerConfirm 一致；默认 true）
+	RequireCustomerConfirm *bool `json:"requireCustomerConfirm"`
+	// TicketPrinter 出品单默认打印机设备编号；StationPrinters 按档口指定
+	TicketPrinter   string            `json:"ticketPrinter"`
+	StationPrinters map[string]string `json:"stationPrinters"`
+	// ClockPrinter 到点提醒打印机（空 = 只记事件）
+	ClockPrinter string `json:"clockPrinter"`
+	// ConfirmURL 离线加钟确认页前缀（店内网段），默认 http://<listen>/local/clock/confirm?token=
+	ConfirmURL string `json:"confirmUrl"`
+	// CatalogRefreshMs 在线时拉取目录 / 镜像云端未结会话明细的间隔
+	CatalogRefreshMs int `json:"catalogRefreshMs"`
+	// MaxQuantity 点单每行最大数量
+	MaxQuantity int `json:"maxQuantity"`
+}
+
 type Pricing struct {
 	DefaultPerHour int64            `json:"defaultPerHour"`
 	PerHour        map[string]int64 `json:"perHour"`
@@ -133,6 +155,22 @@ func (c *Config) applyDefaults() {
 	}
 	if c.FirmwareVersion == "" {
 		c.FirmwareVersion = "1.0.0"
+	}
+	if c.Ops.ExtensionConfirmTTLMinutes <= 0 {
+		c.Ops.ExtensionConfirmTTLMinutes = 10
+	}
+	if c.Ops.RequireCustomerConfirm == nil {
+		t := true
+		c.Ops.RequireCustomerConfirm = &t
+	}
+	if c.Ops.CatalogRefreshMs <= 0 {
+		c.Ops.CatalogRefreshMs = 30_000
+	}
+	if c.Ops.MaxQuantity <= 0 {
+		c.Ops.MaxQuantity = 99
+	}
+	if c.Ops.ConfirmURL == "" {
+		c.Ops.ConfirmURL = "http://" + c.Listen + "/local/clock/confirm?token="
 	}
 	if c.Pricing.DefaultPerHour <= 0 {
 		c.Pricing.DefaultPerHour = 6000

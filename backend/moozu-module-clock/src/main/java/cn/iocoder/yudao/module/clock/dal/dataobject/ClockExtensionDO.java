@@ -22,6 +22,8 @@ public class ClockExtensionDO extends StoreBaseDO {
 
     public static final String CHANNEL_QR = "QR";
     public static final String CHANNEL_AUTO = "AUTO";
+    /** 店内网关离线期间凭网关本地确认码确认，恢复后重放 */
+    public static final String CHANNEL_GATEWAY = "GATEWAY";
 
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;

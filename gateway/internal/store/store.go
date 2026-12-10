@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -39,6 +39,29 @@ CREATE TABLE IF NOT EXISTS seen_events(msg_id TEXT PRIMARY KEY, device_code TEXT
 CREATE TABLE IF NOT EXISTS known_versions(device_code TEXT PRIMARY KEY, version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS uplink_outbox(msg_id TEXT PRIMARY KEY, device_code TEXT NOT NULL, type TEXT NOT NULL,
   payload TEXT NOT NULL);
+-- v2 钟房与包房服务（离线营业的依据；在线时为云端镜像）。ref = 网关本地编号（= 云端幂等键），cloud_id 重放 / 转发后回填
+CREATE TABLE IF NOT EXISTS clock_orders(ref TEXT PRIMARY KEY, cloud_id INTEGER, session_ref TEXT NOT NULL,
+  cloud_session_id INTEGER, room_id INTEGER, seat_id INTEGER NOT NULL, technician_id INTEGER NOT NULL,
+  item_id INTEGER NOT NULL, item_name TEXT NOT NULL, item_price INTEGER NOT NULL, duration_minutes INTEGER NOT NULL,
+  dispatch_type TEXT NOT NULL, status TEXT NOT NULL, extension_units INTEGER NOT NULL DEFAULT 0,
+  dispatched_at_ms INTEGER NOT NULL, started_at_ms INTEGER, planned_end_ms INTEGER, finished_at_ms INTEGER,
+  bill_amount INTEGER, reminded INTEGER NOT NULL DEFAULT 0, offline INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS clock_extensions(ref TEXT PRIMARY KEY, cloud_id INTEGER, order_ref TEXT NOT NULL,
+  units INTEGER NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, token_hash TEXT,
+  requested_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, resolved_at_ms INTEGER, channel TEXT,
+  offline INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS clock_extensions_token ON clock_extensions(token_hash);
+CREATE TABLE IF NOT EXISTS tech_rotation(technician_id INTEGER PRIMARY KEY, tech_no TEXT NOT NULL, name TEXT,
+  work_status TEXT NOT NULL, queue_at_ms INTEGER NOT NULL, current_order_ref TEXT, skills TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS tech_tokens(token_hash TEXT PRIMARY KEY, technician_id INTEGER NOT NULL, seen_at_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS svc_orders(key TEXT PRIMARY KEY, cloud_id INTEGER, session_ref TEXT NOT NULL,
+  cloud_session_id INTEGER, room_id INTEGER, channel TEXT NOT NULL, total INTEGER NOT NULL, lines TEXT NOT NULL,
+  remark TEXT, at_ms INTEGER NOT NULL, offline INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS svc_calls(ref TEXT PRIMARY KEY, cloud_id INTEGER, session_ref TEXT NOT NULL,
+  cloud_session_id INTEGER, room_id INTEGER, call_type TEXT NOT NULL, note TEXT, status TEXT NOT NULL,
+  at_ms INTEGER NOT NULL, done_at_ms INTEGER, offline INTEGER NOT NULL);
+-- 目录缓存（服务项目、技师、菜单）：在线时定期从云端拉取，断网时只读
+CREATE TABLE IF NOT EXISTS catalog(kind TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at_ms INTEGER NOT NULL);
 `
 
 // Open 打开（必要时创建）dataDir/gateway.db

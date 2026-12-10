@@ -103,12 +103,20 @@ func nonce() string {
 
 // Call 交易 / 租约接口：员工令牌 + 门店头；asGateway=true 时带网关签名和租约令牌（可为空）
 func (c *Client) Call(method, path string, asGateway bool, leaseToken string, body any) (json.RawMessage, time.Duration, error) {
+	return c.CallAs("", method, path, asGateway, leaseToken, body)
+}
+
+// CallAs 同 Call，但用调用方（员工 / 技师）自己的登录令牌转发（云端按本人鉴权、记操作人）；bearer 为空时用网关配置的令牌
+func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken string, body any) (json.RawMessage, time.Duration, error) {
 	data, err := marshal(body)
 	if err != nil {
 		return nil, 0, err
 	}
+	if bearer == "" {
+		bearer = c.Token
+	}
 	full := c.Base + "/admin-api" + path
-	h := map[string]string{"Authorization": "Bearer " + c.Token, "store-id": c.Store}
+	h := map[string]string{"Authorization": "Bearer " + bearer, "store-id": c.Store}
 	if asGateway {
 		u, _ := url.Parse(full)
 		ts := c.Clock.NowMs()
