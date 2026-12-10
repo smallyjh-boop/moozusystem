@@ -56,6 +56,10 @@ public interface BillMapper extends BaseMapperX<BillDO> {
             + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount = 0")
     int cancelSettle(@Param("id") Long id);
 
+    /** 误开台取消：只在 OPEN 时成功，与加单、结账互斥（同一行锁）；不计费，应收保持 0 */
+    @Update("UPDATE moozu_bill SET status = 'CANCELLED', amount_due = 0 WHERE id = #{id} AND status = 'OPEN' AND paid_amount = 0")
+    int markCancelled(@Param("id") Long id);
+
     @Update("UPDATE moozu_bill SET status = 'MERGED' WHERE id = #{id} AND status = 'OPEN'")
     int markMerged(@Param("id") Long id);
 

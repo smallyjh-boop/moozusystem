@@ -52,6 +52,8 @@ type RuleSet struct {
 	PriceTable  []PriceRow        `json:"priceTable"`
 	LevelTable  []LevelRow        `json:"levelTable"`
 	Expressions map[string]string `json:"expressions"`
+	// MinChargePolicy 转房低消策略：MAX（默认，取各段最大）/ LAST（按最后一段房型）
+	MinChargePolicy string `json:"minChargePolicy"`
 
 	effectiveFrom time.Time
 	cutoverMin    int
@@ -62,6 +64,12 @@ type RuleSet struct {
 	mu       sync.Mutex
 	compiled map[string]*compiled
 }
+
+// 转房低消策略。
+const (
+	MinChargeMax  = "MAX"
+	MinChargeLast = "LAST"
+)
 
 // RuleBook 规则库。
 type RuleBook struct {
@@ -107,6 +115,12 @@ func (rs *RuleSet) init() error {
 		return err
 	}
 	rs.effectiveFrom = t
+	if rs.MinChargePolicy == "" {
+		rs.MinChargePolicy = MinChargeMax
+	}
+	if rs.MinChargePolicy != MinChargeMax && rs.MinChargePolicy != MinChargeLast {
+		return fmt.Errorf("bad minChargePolicy %s", rs.MinChargePolicy)
+	}
 	if rs.BusinessDayCutover != "" {
 		if rs.cutoverMin, err = parseHHMM(rs.BusinessDayCutover); err != nil {
 			return err

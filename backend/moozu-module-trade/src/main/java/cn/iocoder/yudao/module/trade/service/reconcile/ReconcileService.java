@@ -13,6 +13,7 @@ import java.util.*;
  * 每日对账：
  * 1. 储值（品牌级）：每个账户的流水合计 = 当前余额（本金、赠送金分别核对）
  * 2. 账单（当前门店、指定营业日）：已结账单 应收 = 明细合计（含并入账单）、实收 = 成功支付合计 = 应收
+ * 3. 误开台取消的账单：不得有任何收款
  */
 @Service
 public class ReconcileService {
@@ -35,6 +36,7 @@ public class ReconcileService {
         private LocalDate businessDate;
         private int svAccountsChecked;
         private int paidBillsChecked;
+        private int cancelledBillsChecked;
         private long paidAmountTotal;
         private List<String> mismatches = new ArrayList<>();
 
@@ -69,6 +71,16 @@ public class ReconcileService {
 
     private void checkBills(Report report, LocalDate businessDate) {
         for (BillDO bill : billMapper.selectListByBusinessDate(businessDate)) {
+            if ("CANCELLED".equals(bill.getStatus())) {
+                long paid = paymentMapper.selectListByBillId(bill.getId()).stream()
+                        .filter(p -> "SUCCESS".equals(p.getStatus())).mapToLong(BillPaymentDO::getAmount).sum();
+                if (paid != 0 || bill.getPaidAmount() != 0) {
+                    report.getMismatches().add(String.format("已取消账单 %d 有收款：已收字段 %d，支付合计 %d",
+                            bill.getId(), bill.getPaidAmount(), paid));
+                }
+                report.setCancelledBillsChecked(report.getCancelledBillsChecked() + 1);
+                continue;
+            }
             if (!"PAID".equals(bill.getStatus())) {
                 continue;
             }

@@ -23,6 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /** 规则库：从 JSON 加载多个规则集（同一 ruleId 可有多个版本），按生效时间选版本。 */
 public final class RuleBook {
 
+    public static final String MIN_CHARGE_MAX = "MAX";
+    public static final String MIN_CHARGE_LAST = "LAST";
+
     public record TimeBand(String code, LocalTime start) {}
 
     public record PriceRow(String roomType, String dayType, String band, long pricePerHour, long minCharge) {
@@ -50,6 +53,8 @@ public final class RuleBook {
         public final List<PriceRow> priceTable;
         public final List<LevelRow> levelTable;
         public final Map<String, String> expressions;
+        /** 转房低消策略：MAX（默认，取各段命中行低消的最大值）/ LAST（按最后一段房型命中行的低消） */
+        public final String minChargePolicy;
         private final Map<String, CelSandbox.Compiled> compiled = new ConcurrentHashMap<>();
 
         RuleSet(JsonNode n) {
@@ -92,6 +97,10 @@ public final class RuleBook {
             Map<String, String> ex = new LinkedHashMap<>();
             n.path("expressions").properties().forEach(e -> ex.put(e.getKey(), e.getValue().asText()));
             expressions = Map.copyOf(ex);
+            minChargePolicy = n.hasNonNull("minChargePolicy") ? n.get("minChargePolicy").asText() : MIN_CHARGE_MAX;
+            if (!MIN_CHARGE_MAX.equals(minChargePolicy) && !MIN_CHARGE_LAST.equals(minChargePolicy)) {
+                throw new IllegalArgumentException(ruleId + " v" + version + ": bad minChargePolicy " + minChargePolicy);
+            }
         }
 
         long offsetFromCutover(LocalTime t) {

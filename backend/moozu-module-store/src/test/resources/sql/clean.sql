@@ -8,3 +8,5 @@ DELETE FROM "moozu_store_staff";
 DELETE FROM "moozu_global_account";
 DELETE FROM "moozu_global_account_wechat";
 DELETE FROM "moozu_account_link";
+DELETE FROM "moozu_config_brand";
+DELETE FROM "moozu_config_store";

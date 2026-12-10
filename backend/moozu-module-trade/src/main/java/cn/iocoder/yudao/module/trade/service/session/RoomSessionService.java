@@ -39,6 +39,8 @@ public class RoomSessionService {
     public static final String SETTLING = "SETTLING";
     public static final String CLOSED = "CLOSED";
     public static final String MERGED = "MERGED";
+    /** 误开台取消（见 SessionCancelService） */
+    public static final String CANCELLED = "CANCELLED";
 
     @Resource
     private RoomSessionMapper sessionMapper;

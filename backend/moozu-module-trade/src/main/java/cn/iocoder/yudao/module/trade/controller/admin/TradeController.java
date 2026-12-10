@@ -1,11 +1,13 @@
 package cn.iocoder.yudao.module.trade.controller.admin;
 
+import cn.iocoder.yudao.framework.common.biz.system.permission.PermissionCommonApi;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.cancel.SessionCancelService;
 import cn.iocoder.yudao.module.trade.service.reconcile.ReconcileService;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import cn.iocoder.yudao.module.trade.service.sv.StoredValueService;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
+import static cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId;
 
 /**
  * 营业接口（门店级，需 store-id 请求头）。所有写操作必须带 idempotencyKey（客户端生成，重试时复用）。
@@ -48,6 +51,10 @@ public class TradeController {
     private RoomSessionMapper sessionMapper;
     @Resource
     private RoomOccupancyMapper occupancyMapper;
+    @Resource
+    private SessionCancelService cancelService;
+    @Resource
+    private PermissionCommonApi permissionApi;
 
     @Data
     public static class OpenReq {
@@ -66,6 +73,14 @@ public class TradeController {
     public static class MergeReq {
         @NotNull private Long targetSessionId;
         @NotNull private Long sourceSessionId;
+    }
+
+    @Data
+    public static class CancelReq {
+        @NotNull private Long sessionId;
+        /** 原因：宽限期内无明细时可不填；授权取消必填 */
+        @Size(max = 255) private String reason;
+        @NotBlank @Size(max = 64) private String idempotencyKey;
     }
 
     @Data
@@ -122,6 +137,24 @@ public class TradeController {
     public CommonResult<Boolean> merge(@Valid @RequestBody MergeReq req) {
         sessionService.merge(req.getTargetSessionId(), req.getSourceSessionId());
         return success(true);
+    }
+
+    @PostMapping("/session/cancel")
+    @Operation(summary = "误开台取消：宽限期内且无明细直接取消；否则需店长授权（trade:session:cancel-override）并填原因。不计费，写防飞单审计")
+    @PreAuthorize("@ss.hasAnyPermissions('trade:session:operate', 'trade:session:cancel-override')")
+    public CommonResult<SessionCancelAuditDO> cancel(@Valid @RequestBody CancelReq req) {
+        Long userId = getLoginUserId();
+        boolean canOverride = permissionApi.hasAnyPermissions(userId, SessionCancelService.PERMISSION_OVERRIDE);
+        return success(cancelService.cancel(req.getSessionId(), req.getReason(), req.getIdempotencyKey(), userId,
+                canOverride));
+    }
+
+    @GetMapping("/session/cancel-audit/list")
+    @Operation(summary = "按营业日查询开台取消记录（防飞单审计）")
+    @PreAuthorize("@ss.hasPermission('trade:session:cancel-audit')")
+    public CommonResult<List<SessionCancelAuditDO>> cancelAudits(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
+        return success(cancelService.listByBusinessDate(businessDate));
     }
 
     @GetMapping("/session/get")

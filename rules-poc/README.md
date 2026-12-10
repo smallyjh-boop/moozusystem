@@ -2,30 +2,25 @@
 
 验证架构方案第 6.4、8、9 节的设想：**一份规则（决策表 + CEL 表达式）在云端 Java 和门店网关 Go 上算出完全相同的结果**，网关离线时也能计价。
 
-## 目录
+## 目录（2026-12 起）
 
-```
-rules-poc/
-├── rules/
-│   ├── rules.json             # 正式规则：中国店房费 v1/v2、美西店房费、技师提成 v1/v2
-│   └── rules-malicious.json   # 安全测试用的恶意/错误规则
-├── cases/cases.json           # 共享用例（45 条），Java、Go 读同一份
-├── java/                      # cel-java 0.15.0（dev.cel:cel，Maven Central 上的最新版）
-│   └── src/main/java/com/moozu/rules/{RuleBook,PricingEngine,CelSandbox,Money,RuleException}.java
-└── go/                        # cel-go v0.30.0（最新版）
-    └── rules/{rulebook,engine,sandbox,money,tz,errors}.go
-```
+- **正式 Java 实现**：`backend/moozu-framework-rules`（权威实现，云端用）。原 `rules-poc/java` 原型已废弃并删除源码，见 `java/README.md`。
+- **Go 实现**：`rules-poc/go`（门店网关用），算法与 Java 逐步对应。
+- **共享用例与规则（唯一权威副本）**：`backend/moozu-framework-rules/src/test/resources/rules-poc/`
+  - `rules/rules.json`：正式规则：中国店房费 v1/v2、`cn-ktv-room-last`（低消策略 LAST）、美西店房费、技师提成 v1/v2
+  - `rules/rules-malicious.json`：安全测试用的恶意/错误规则
+  - `cases/cases.json`：共享用例（49 条），Java、Go 读同一份
+  - 原 `rules-poc/rules`、`rules-poc/cases` 两份副本已删除，避免两份不一致。
 
 ## 怎么运行
 
 ```bash
-cd rules-poc/java && mvn -q test      # 48 个测试：45 条共享用例 + 3 条沙箱单测
-cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 条沙箱/时区单测
+cd backend && mvn -B -o -pl moozu-framework-rules -am test   # 49 条共享用例 + 沙箱 / 低消策略单测
+cd rules-poc/go && go test ./...                             # 默认读上面的后端用例目录
 ```
 
-- 本机 `mvn` 默认的 `JAVA_HOME` 是 JDK 21，所以 `pom.xml` 的字节码基线设为 `release 21`。用 JDK 25 也跑过，同样全部通过：`JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 mvn -q test`。正式工程统一用 JDK 25 后把 release 改成 25 即可。
-- Maven 和 Go 的依赖都通过代理下载成功，没有失败项。
-- 用例文件路径可以覆盖：Java 用 `-Drules.poc.root=...`，Go 用 `RULES_POC_ROOT=...`。
+- 用例目录可以覆盖：Java 用 `-Drules.poc.root=...`，Go 用 `RULES_POC_ROOT=...`。
+- 任何算法改动必须两边同步，并在共享用例里加用例；两边对同一份 `expected` 做整对象严格相等比较。
 
 ## 规则格式
 
@@ -57,6 +52,7 @@ cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 �
     {"roomType": "SMALL", "dayType": "*",       "band": "NIGHT", "pricePerHour": 8500,  "minCharge": 20000},
     ...
   ],
+  "minChargePolicy": "MAX",                        // 可选，转房低消策略：MAX（默认，各段最大）/ LAST（最后一段房型）
   "expressions": {                                 // 可选的 CEL 表达式，返回值必须是 int
     "freeMinutes": "totalMinutes >= 240 ? 60 : (totalMinutes >= 180 ? 30 : 0)",
     "discountBps": "isMember ? (memberLevel == 'GOLD' ? 8500 : 9000) : 10000"
@@ -95,7 +91,7 @@ cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 �
 4. **算赠送分钟**：执行 `freeMinutes` 表达式，从时间轴尾部（最后一段）往前扣减 `chargedMinutes`。
 5. **算每段金额**：`amount = round_half_up(pricePerHour × chargedMinutes / 60)`，用大数做中间运算。
 6. `subtotal = 房费 + 商品`，`折后 = round_half_up(subtotal × bps / 10000)`。
-7. **低消**：取所有时长大于 0 的段命中行的低消**最大值**。**低消不打折**：拿折后金额和低消比较，不足的补足，作为 `minChargeTopUp`。
+7. **低消**：按规则的 `minChargePolicy` 取低消：`MAX`（默认）取所有时长大于 0 的明细命中行的低消**最大值**；`LAST` 只看最后一个有时长的转房段（该段内跨时段时取其中最大值）。**低消不打折**：拿折后金额和低消比较，不足的补足，作为 `minChargeTopUp`。
 8. 输出完整的计价过程：每段的营业日、日期类型、时段、起止时间（UTC）、分钟数、单价、金额，便于存档和复算。
 
 所有金额都是 int64 加币种，不用浮点。超出 int64 时报 `OVERFLOW`，不会回绕。
@@ -114,6 +110,7 @@ cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 �
 | 会员折扣与低消（折后不足补低消 / 折后仍高于低消） | R11, R12 |
 | 转房分段（小→大、大→小且跨时段） | R13, R14 |
 | 0 时长 / 秒级截断 | R15, R16 |
+| 低消策略 LAST（转房按最后一段 / 最后一段无时长 / 最后一段跨时段）、MAX 对照 | R32–R35 |
 | 版本切换：旧单用旧版本 / 新单用新版本 / 指定版本复算 | R17, R18, R19, C05, C06 |
 | 舍入：非整除单价、恰好 .5 用 HALF_UP | R20, R21 |
 | 极端大金额（9e18，中间乘积超出 int64）/ 溢出报错 | R22, R23, R24, C08 |
@@ -139,7 +136,7 @@ cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 �
 
 ## 一致性结论
 
-- **45 条共享用例，Java 和 Go 的输出逐字段完全相同**。覆盖金额、分段明细、营业日、日期类型、版本号和错误码，包括夏令时、9e18 级金额、HALF_UP 边界、CEL 截断除法和 CEL 溢出。
+- **共享用例（原型阶段 45 条，现 49 条）Java 和 Go 的输出逐字段完全相同**。覆盖金额、分段明细、营业日、日期类型、版本号和错误码，包括夏令时、9e18 级金额、HALF_UP 边界、CEL 截断除法和 CEL 溢出。
 - 能做到一致有一个前提：**下面这些坑都要显式处理**。直接用两边的默认行为，至少会在夏令时、成本上限、空时区、JSON 数字比较这几处出现不一致。
 - 运行期成本上限的**语义两边本来就不同**。所以设计成"静态规则保证两边都触达不了运行期上限"：静态规则下迭代总数不超过列表字面量元素数（约 500），运行期上限只作兜底。各自的单测（绕过静态规则）证明兜底确实生效。
 
@@ -167,8 +164,9 @@ cd rules-poc/go   && go test ./...    # 共享用例 45 条（子测试）+ 4 �
 ## 原型中做出的业务约定（正式实现前需产品确认）
 
 - 时间截断到分钟：开始和结束都向下取整，秒数不计费。
-- 赠送时长从时间轴尾部扣减，也就是扣最后一段、通常最贵的晚场或深夜场。如果改成"扣最便宜的时段"，结果会不同。
-- 转房的低消取各段命中行的最大值；0 时长的段不触发低消（误开台立即关台时总额为 0）。
+- 赠送时长从时间轴尾部扣减，也就是扣最后一段、通常最贵的晚场或深夜场（已确认保持，不做配置）。
+- 转房的低消默认取各段命中行的最大值，品牌可在规则版本里设 `minChargePolicy: LAST` 改为按最后一段房型（已确认）。
+- 0 时长的段不触发低消；误开台不再依赖"0 时长不收低消"，改由会话取消接口 `POST /admin-api/trade/session/cancel` 处理（已确认）。
 - 会员折扣作用于"房费 + 商品"，低消和折后金额比较，补足部分不打折。
 - 整单一个规则版本，按开台时间选。
 

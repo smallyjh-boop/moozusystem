@@ -3,18 +3,18 @@ package cn.iocoder.yudao.module.trade.service.sv;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
+import cn.iocoder.yudao.module.store.service.config.MoozuConfigService;
 import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
 import cn.iocoder.yudao.module.trade.dal.dataobject.SvAccountDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.SvLedgerDO;
 import cn.iocoder.yudao.module.trade.dal.mysql.SvAccountMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.SvLedgerMapper;
+import cn.iocoder.yudao.module.trade.framework.TradeConfigKeys;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
 import jakarta.annotation.Resource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import java.math.BigInteger;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.*;
@@ -22,7 +22,8 @@ import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.*;
 /**
  * 储值账本：余额行条件原子更新 + 同一事务写流水（记变动后余额）+ 幂等键唯一索引。
  *
- * 消费拆分规则（待产品确认，后续做成品牌配置）：按当前本金/赠送金余额比例拆分，赠送金部分向下取整。
+ * 消费拆分规则：品牌配置 trade.sv.splitStrategy（默认 PROPORTIONAL 按余额比例，赠送金向下取整；
+ * 可选 PRINCIPAL_FIRST / BONUS_FIRST），见 {@link SvSplitStrategy}。
  */
 @Service
 public class StoredValueService {
@@ -40,6 +41,8 @@ public class StoredValueService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private TradeClock clock;
+    @Resource
+    private MoozuConfigService moozuConfigService;
 
     public SvAccountDO getAccount(Long memberId) {
         return accountMapper.selectByMember(memberId, currentStore().getCurrency());
@@ -73,7 +76,7 @@ public class StoredValueService {
     }
 
     /**
-     * 消费扣款：必须在调用方事务内执行。加锁读 → 按比例拆分 → 条件扣减（兜底）→ 写流水。
+     * 消费扣款：必须在调用方事务内执行。加锁读 → 按品牌配置的策略拆分 → 条件扣减（兜底）→ 写流水。
      */
     public SvLedgerDO consumeInTransaction(Long accountId, long amount, String idempotencyKey,
                                            String refType, Long refId) {
@@ -91,9 +94,10 @@ public class StoredValueService {
         if (total < amount) {
             throw exception(SV_BALANCE_NOT_ENOUGH);
         }
-        long bonusPart = BigInteger.valueOf(amount).multiply(BigInteger.valueOf(account.getBonusBalance()))
-                .divide(BigInteger.valueOf(total)).longValueExact();
-        long principalPart = amount - bonusPart;
+        SvSplitStrategy strategy = moozuConfigService.getEnum(TradeConfigKeys.SV_SPLIT_STRATEGY, SvSplitStrategy.class);
+        long[] parts = strategy.split(account.getPrincipalBalance(), account.getBonusBalance(), amount);
+        long principalPart = parts[0];
+        long bonusPart = parts[1];
         if (accountMapper.deduct(accountId, principalPart, bonusPart) != 1) {
             // 已持有行锁，正常不会发生；兜底防止扣成负数
             throw exception(SV_BALANCE_NOT_ENOUGH);

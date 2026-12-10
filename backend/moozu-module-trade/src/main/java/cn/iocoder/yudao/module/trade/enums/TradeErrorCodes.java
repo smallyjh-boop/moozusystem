@@ -12,6 +12,9 @@ public interface TradeErrorCodes {
     ErrorCode SESSION_NOT_EXISTS = new ErrorCode(1_101_000_002, "开台会话不存在");
     ErrorCode SESSION_NOT_OPEN = new ErrorCode(1_101_000_003, "会话不在消费中（已结账、结账中或已并房）");
     ErrorCode SESSION_MERGE_SELF = new ErrorCode(1_101_000_004, "不能并入自身");
+    ErrorCode SESSION_CANCEL_NEED_AUTH = new ErrorCode(1_101_000_005, "开台已超过 {} 分钟或账单已有明细，取消需店长授权");
+    ErrorCode SESSION_CANCEL_REASON_REQUIRED = new ErrorCode(1_101_000_006, "授权取消必须填写原因");
+    ErrorCode SESSION_CANCEL_HAS_MERGED = new ErrorCode(1_101_000_007, "已有其他会话并入，不能取消，请走结账");
     ErrorCode BILL_NOT_EXISTS = new ErrorCode(1_101_001_000, "账单不存在");
     ErrorCode BILL_NOT_OPEN = new ErrorCode(1_101_001_001, "账单已进入结账或已结清，不能再改动");
     ErrorCode BILL_NOT_SETTLING = new ErrorCode(1_101_001_002, "账单不在结账中");

@@ -22,6 +22,7 @@
 | 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-module-trade 模块 | 交易核心 |
 | 2026-12-10 | `pom.xml` | 加入 moozu-framework-rules 模块 | 规则引擎 |
 | 2026-12-10 | `application-local.yaml` | 加 `moozu.debug.clock-enabled: true` | 本地演练调试时钟 |
+| 2026-12-10 | `yudao-server/pom.xml` | 加 `org.postgresql:postgresql` 驱动依赖（starter-mybatis 里是 optional） | 切换 PostgreSQL |
 
 ## 合入上游记录
 （暂无）

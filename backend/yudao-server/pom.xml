@@ -61,6 +61,11 @@
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
+        <!-- PostgreSQL 驱动（starter-mybatis 里是 optional，服务端要显式引入） -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
 
         <!-- spring boot 配置所需依赖 -->
         <dependency>

@@ -58,6 +58,10 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
     @Resource
     private AccountLinkMapper accountLinkMapper;
     @Resource
+    private StoreConfigMapper storeConfigMapper;
+    @Resource
+    private BrandConfigMapper brandConfigMapper;
+    @Resource
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -116,6 +120,12 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
                     o.setUserId(System.nanoTime());
                     o.setStaffRole("WAITER");
                     o.setStatus(0);
+                    return o;
+                }),
+                new StoreLevel<>("moozu_config_store", storeConfigMapper, () -> {
+                    StoreConfigDO o = new StoreConfigDO();
+                    o.setConfigKey("k" + System.nanoTime());
+                    o.setConfigValue("v");
                     return o;
                 }));
 
@@ -187,6 +197,12 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
         staff.setStatus(0);
         staffMapper.insert(staff);
         put("moozu_store_staff", storeId, staff.getId());
+
+        StoreConfigDO config = new StoreConfigDO();
+        config.setConfigKey("trade.session.cancelGraceMinutes"); // 每家门店都覆盖同一个键
+        config.setConfigValue(String.valueOf(storeId % 50));
+        storeConfigMapper.insert(config);
+        put("moozu_config_store", storeId, config.getId());
     }
 
     private void put(String table, Long storeId, Long id) {
@@ -389,6 +405,33 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
         assertEquals(1, in(T1, own, () -> roomMapper.selectListByFloor(floorByStore.get(own))).size());
         assertTrue(in(T1, own, () -> roomMapper.selectListByFloor(floorByStore.get(s(T1, 2)))).isEmpty());
         assertTrue(in(T1, own, () -> roomMapper.selectListByFloor(floorByStore.get(s(T2, 1)))).isEmpty());
+    }
+
+    @Test
+    void configMapperCustomMethods() {
+        String key = "trade.session.cancelGraceMinutes";
+        long own = s(T1, 1);
+        StoreConfigDO mine = in(T1, own, () -> storeConfigMapper.selectByKey(key));
+        assertEquals(rows.get("moozu_config_store").get(own), mine.getId(), "每家门店都覆盖了同一个键，只能拿到本店的");
+        // 物理删除（手写 @Delete）只删本店本租户
+        assertEquals(1, in(T1, own, () -> storeConfigMapper.deleteByKey(key)));
+        assertNull(raw("moozu_config_store", rows.get("moozu_config_store").get(own)));
+        for (Long other : List.of(s(T1, 2), s(T2, 1), s(T2, 2))) {
+            assertNotNull(raw("moozu_config_store", rows.get("moozu_config_store").get(other)), "其他门店的覆盖不受影响");
+        }
+        // 品牌级：两个租户各设同一个键，互不可见、删除互不影响
+        for (long tenant : List.of(T1, T2)) {
+            TenantUtils.execute(tenant, () -> {
+                BrandConfigDO b = new BrandConfigDO();
+                b.setConfigKey(key);
+                b.setConfigValue(String.valueOf(tenant));
+                brandConfigMapper.insert(b);
+            });
+        }
+        assertEquals("1", TenantUtils.execute(T1, () -> brandConfigMapper.selectByKey(key)).getConfigValue());
+        assertEquals(1, TenantUtils.execute(T1, () -> brandConfigMapper.deleteByKey(key)));
+        assertNull(TenantUtils.execute(T1, () -> brandConfigMapper.selectByKey(key)));
+        assertEquals("2", TenantUtils.execute(T2, () -> brandConfigMapper.selectByKey(key)).getConfigValue());
     }
 
     @Test

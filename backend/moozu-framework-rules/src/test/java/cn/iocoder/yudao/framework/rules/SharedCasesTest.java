@@ -17,7 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 读取 rules-poc/cases/cases.json（与 Go 测试同一份文件）逐条断言。 */
+/** 读取 src/test/resources/rules-poc/cases/cases.json（共享用例唯一权威副本，Go 网关实现 rules-poc/go 读同一份）逐条断言。 */
 class SharedCasesTest {
 
     // USE_LONG_FOR_INTS：否则小整数读成 IntNode，与引擎输出的 LongNode 不相等（Jackson 的坑）
