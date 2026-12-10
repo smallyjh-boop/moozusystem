@@ -10,3 +10,5 @@ realtime-poc/results/**/raw/
 .flattened-pom.xml
 dump.rdb
 .claude/worktrees/
+__pycache__/
+*.pyc

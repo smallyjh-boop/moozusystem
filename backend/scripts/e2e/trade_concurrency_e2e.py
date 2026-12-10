@@ -165,6 +165,18 @@ def main():
     check("账单已结清、会话关闭", detail["bill"]["status"] == "PAID" and detail["session"]["status"] == "CLOSED")
     check("包房已释放（可再次开台）", api("POST", "/trade/session/open", {"roomId": R[1], "idempotencyKey": key()}) is not None)
 
+    print("== 6b. 同一幂等键并发付清：10 次重放都返回同一笔收款")
+    s6 = api("POST", "/trade/session/open", {"roomId": R[6], "idempotencyKey": key()})
+    api("POST", "/trade/bill/add-item", {"sessionId": s6, "itemType": "PRODUCT", "name": "果盘", "unitPrice": 5800,
+                                         "idempotencyKey": key()})
+    b6 = api("POST", f"/trade/bill/start-settle?sessionId={s6}")
+    pk6 = key()
+    replay6 = parallel(10, lambda i: api_raw("POST", "/trade/bill/pay", {
+        "billId": b6["id"], "method": "CASH", "amount": b6["amountDue"], "idempotencyKey": pk6}))
+    check("10 次并发重放全部成功", all(r[0] == 0 for r in replay6), str({(r[0], r[2]) for r in replay6}))
+    check("返回同一笔收款", len({r[1]["id"] for r in replay6}) == 1)
+    check("只收一次", api("GET", f"/trade/session/get?id={s6}")["bill"]["paidAmount"] == b6["amountDue"])
+
     print("== 7. 储值并发扣款：余额 17000（含重放充值验证），40 笔各 500 同时扣，只能成功 34 笔，余额归零不为负")
     member = random.randint(10_000_000, 99_999_999)
     api("POST", "/trade/sv/recharge", {"memberId": member, "principal": 10000, "bonus": 2000, "idempotencyKey": key()})

@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.trade.service.bill;
 
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.module.member.api.BrandMemberTradeApi;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
@@ -292,6 +293,14 @@ public class BillService {
                 return winner;
             }
             throw exception(IDEMPOTENCY_CONFLICT);
+        } catch (ServiceException e) {
+            // 同一幂等键并发重放：先到的那笔已收款并结清 → 后到的会撞到"超付/不在结账中"。
+            // 此时按幂等键重读，返回原来那笔收款，而不是报错（客户端重试必须得到同一结果）
+            BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
+            if (winner != null) {
+                return winner;
+            }
+            throw e;
         }
     }
 
