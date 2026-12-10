@@ -109,3 +109,9 @@
 ## 其他已登记、也在确认单上的配置
 
 `store.roomStatus.overtimeMinutes`（360）、`store.roomStatus.settleStaleMinutes`（15）、`audit.auth.codeTtlMinutes`（5）、`audit.auth.remoteTtlMinutes`（10）、`audit.recon.powerDiffMinutes`（10）、`audit.recon.songOutsideSessionMinutes`（5）、`report.ai.pushEnabled`（true）、`service.order.maxQuantityPerLine`（50）、`service.reservation.soonMinutes`（60）、`service.reservation.maxHours`（12）、`member.points.ruleId`、`member.points.expiryPolicy`、`member.points.expiryDays`、`app.member.autoRegister`（true）。
+
+## 补充决定（2026-12-10，用户确认"按建议"）
+| 规则 | 决定 | 配置 |
+|---|---|---|
+| 装了网关的门店，顾客用 4G 直连云端（扫码点单、呼叫、确认加钟） | 按网关心跳判断：心跳正常放行；超过新鲜窗口（默认 15 秒）视为门店断网，拒绝顾客直连（员工 / 技师在网关接管期间一律经网关） | `moozu.edge.customer-write-fresh-ms`（平台级） |
+| 次卡按编号登记的商品 / 服务项目 | 购卡时同时记下这些商品 / 项目的名称，网关离线加单（不带编号）也能扣次卡；代价是同名不同商品也可能被匹配 | 无（行为固定） |
