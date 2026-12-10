@@ -79,6 +79,8 @@ public class BillService {
     private org.springframework.beans.factory.ObjectProvider<SessionCloseGuard> closeGuards;
     @Resource
     private BrandMemberTradeApi memberApi;
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<ExternalPaymentMethod> externalMethods;
 
     // ==================== 明细 ====================
 
@@ -240,6 +242,24 @@ public class BillService {
         if (!PAY_CASH.equals(method) && !PAY_STORED_VALUE.equals(method)) {
             throw exception(PAY_METHOD_INVALID, method);
         }
+        return doPay(billId, method, amount, svAccountId, proxyPay, idempotencyKey, null, null);
+    }
+
+    /**
+     * 扩展收款方式（企业挂账、定金抵扣等，见 {@link ExternalPaymentMethod}）：与现金 / 储值同一套防超付、幂等、结清逻辑，
+     * 扩展方在同一事务内扣减自己的额度，失败则整体回滚。
+     */
+    public BillPaymentDO payExternal(Long billId, String method, long amount, Object payload, String idempotencyKey) {
+        ExternalPaymentMethod ext = externalMethods.orderedStream().filter(m -> m.method().equals(method))
+                .findFirst().orElse(null);
+        if (ext == null || PAY_CASH.equals(method) || PAY_STORED_VALUE.equals(method)) {
+            throw exception(PAY_METHOD_INVALID, method);
+        }
+        return doPay(billId, method, amount, null, false, idempotencyKey, ext, payload);
+    }
+
+    private BillPaymentDO doPay(Long billId, String method, long amount, Long svAccountId, boolean proxyPay,
+                                String idempotencyKey, ExternalPaymentMethod ext, Object payload) {
         if (amount <= 0) {
             throw exception(AMOUNT_INVALID);
         }
@@ -289,6 +309,9 @@ public class BillService {
                 payment.setSvMemberId(svMemberId);
                 payment.setProxyPay(proxy);
                 paymentMapper.insert(payment);
+                if (ext != null) {
+                    ext.onPay(billMapper.selectById(billId), payment, payload);
+                }
                 if (billMapper.markPaidIfFull(billId, nowUtc) == 1) {
                     closeSessions(bill.getSessionId(), nowUtc);
                     recordMemberVisit(billId, nowUtc);

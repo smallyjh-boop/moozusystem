@@ -42,6 +42,8 @@
 
 - [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
   - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；Android App 外壳；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
+- [x] L：包房服务 + 预订 + 企业挂账｜`backend/moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`）：扫码点单（包房二维码 = HMAC 签名令牌可轮换 → 顾客会话令牌 → 品牌菜单 + 门店上下架 / 售罄 / 门店价 → 经 `BillService.addItem` 写入当前账单 → 按档口出品单 + 打印扩展点）、员工代下单、呼叫服务（去重、接单 / 完成、超时标记）、存取酒（手机号 / 会员、条件扣减、过期 / 延期 / 处理、台账）、预订（排他约束 + 门店锁行容量检查、定金现金 / 模拟线上通道、到店转开台、定金抵扣、超时释放记爽约）、企业挂账（额度条件原子扣减、签单人、月结对账单、还款核销、逾期暂停）；交易模块加收款扩展点 `ExternalPaymentMethod` + `BillService.payExternal`；门店模块加房态叠加 SPI `RoomOverlayProvider`（CALL / CALL_TIMEOUT / RESERVATION_SOON）｜Flyway `postgresql/V3.2.0`（20 张表全部 RLS，菜单 901000–901054）｜验收：`backend/scripts/e2e/service_e2e.py` 63 项（48084 / moozu_l / Redis 8）、H2 交叉隔离 + 并发、隔离扫描 / 建表规范 / ArchUnit
+  - 剩余：顾客端页面（Q 任务，接口已就绪）；打印扩展点的真实实现（M / 设备通道 `printer.print`）；线上定金接 M 的支付通道（实现 `DepositPaymentGateway`，回调验签后调 `ReservationService.onDepositPaid`）；定金按金额部分抵扣 / 差额退款；点单退菜（目前走交易冲销，点单表不联动）；签单人验证码；预订 / 呼叫的定时收敛（目前惰性：房态轮询、列表查询时收敛）；`/admin-api/service/` 纳入门店租约守卫；跨门店爽约统计（目前按门店）
 
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补

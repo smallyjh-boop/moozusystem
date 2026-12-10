@@ -315,6 +315,7 @@ moozu:
     enable: true # PostgreSQL 行级安全：把租户上下文写入 app.tenant_id
   debug:
     clock-enabled: true # 仅本地开发：允许平台超管前拨交易时钟做演练；其他环境不得开启
+    mock-payment-enabled: true # 仅本地开发：加载模拟定金支付通道与模拟回调接口（/service/debug/mock-pay/callback）；其他环境不得开启
   identity:
     mobile-aes-key: cNHOf/caXuequmadgAEx4m7dGzK53XUTsqswgODdxN8= # 仅本地开发用
     blind-index-key: zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc= # 仅本地开发用
@@ -329,3 +330,6 @@ moozu:
   device:
     channel: polling # 下发通道：polling（HTTP 长轮询）/ nats（NATS 内置 MQTT，需 moozu.device.nats.mqtt-url）
     master-key: ${MOOZU_DEVICE_MASTER_KEY:dev-only-device-master-key} # 仅本地开发用：设备密钥由它派生；生产由密钥管理服务注入
+  service:
+    qr-secret: ${MOOZU_SERVICE_QR_SECRET:dev-only-service-qr-secret} # 仅本地开发用：包房二维码 HMAC 密钥（为空则二维码不可用；轮换密钥 = 所有包房码作废）
+    mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:dev-only-mock-pay-secret} # 仅本地开发用：模拟支付回调签名密钥

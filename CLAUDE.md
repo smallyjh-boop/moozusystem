@@ -19,7 +19,7 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`；行级安全测试需要真实 PG：设置 `MOOZU_PG_URL=jdbc:postgresql://127.0.0.1:5432/moozu MOOZU_PG_USER=moozu_app MOOZU_PG_PASSWORD=app123 MOOZU_PG_PLATFORM_USER=moozu_platform MOOZU_PG_PLATFORM_PASSWORD=platform123` 后跑 `TenantRlsConnectionsPgTest`
-- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`、`python3 -I backend/scripts/e2e/platform_e2e.py`、`python3 -I backend/scripts/e2e/device_e2e.py`（平台运营、设备通道分别用 `start_platform_server.sh` / `start_device_server.sh` 单独起实例，见 HANDOVER）；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`、`python3 -I backend/scripts/e2e/trade_concurrency_e2e.py`、`python3 -I backend/scripts/e2e/store_migration_e2e.py`、`python3 -I backend/scripts/e2e/rule_pricing_e2e.py`、`python3 -I backend/scripts/e2e/karaoke_e2e.py`（模拟播放盒 `karaoke_player_box.py`）、`python3 -I backend/scripts/e2e/config_cancel_e2e.py`、`python3 -I backend/scripts/e2e/member_e2e.py`、`python3 -I backend/scripts/e2e/service_e2e.py`（需 SERVICE_E2E_DB 指向库名，排他约束项用 psql）、`python3 -I backend/scripts/e2e/clock_e2e.py`、`python3 -I backend/scripts/e2e/floor_map_e2e.py`、`python3 -I backend/scripts/e2e/platform_e2e.py`、`python3 -I backend/scripts/e2e/device_e2e.py`（平台运营、设备通道分别用 `start_platform_server.sh` / `start_device_server.sh` 单独起实例，见 HANDOVER）；离线演练见 `gateway-poc/README.md`（`backend/scripts/e2e/offline_drill_e2e.py`，单独起 48082 实例）
 - 规则引擎：Java 正式实现在 `backend/moozu-framework-rules`（共享用例 `src/test/resources/rules-poc/` 为唯一权威）；Go 网关版 `cd rules-poc/go && go test ./...`（读同一份用例）
 
 ## 目录结构
@@ -31,6 +31,7 @@
   - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
   - `moozu-module-edge`：门店租约（fencing token）、交易写入租约守卫、网关离线命令重放、离线日报
   - `moozu-module-member`：品牌会员档案（经全局账号存手机号密文 + 盲索引，界面脱敏、明文查看审计）、等级表、标签、到店统计（结账同事务、按账单幂等）、会员通用范围 `member.scope`；交易依赖会员（`BrandMemberTradeApi`），会员不依赖交易
+  - `moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`）：包房服务（扫码点单：包房签名二维码 → 顾客会话令牌 → 写入当前账单 + 出品单；呼叫；存取酒）、预订（排他约束、定金、到店转开台、超时爽约）、企业挂账（额度条件扣减、月结、还款核销）；对交易只用扩展点（收款方式 `ExternalPaymentMethod`），对门店只用房态叠加 SPI `RoomOverlayProvider`
   - `moozu-module-karaoke`：统一点歌层：曲库/点歌机适配器 SPI（A 播放盒 / B 原厂 / C 跳转）、包房点歌源绑定、已点队列镜像（播放盒为准）、播放盒设备接口、点歌记录
   - `moozu-module-clock`：钟房与技师（服务项目、技师档案与技能、轮钟队列、钟单派钟/上钟/加钟顾客确认/下钟/退钟、提成存档、防飞单审计、看板与技师端）
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）

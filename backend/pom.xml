@@ -26,6 +26,7 @@
         <module>moozu-module-clock</module>
         <module>moozu-module-platform</module>
         <module>moozu-module-device</module>
+        <module>moozu-module-service</module>
     </modules>
 
     <name>${project.artifactId}</name>

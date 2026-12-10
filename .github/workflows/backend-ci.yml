@@ -41,16 +41,16 @@ jobs:
       #   MigrationConventionTest：Flyway V2+ 建表规范（schema-conventions.txt）
       #   IsolationContextFailClosedTest：缺租户 / 门店上下文即报错（非 Web 线程、定时任务、MQ 消费）
       #   StoreIsolationArchTest：ArchUnit 架构规则
-      #   CrossTenantStoreIsolationTest / ClockCrossTenantIsolationTest：H2 跨租户、跨门店交叉测试（门店模块 / 钟房模块）
+      #   CrossTenantStoreIsolationTest / ClockCrossTenantIsolationTest / SvcCrossTenantIsolationTest：H2 跨租户、跨门店交叉测试（门店 / 钟房 / 包房服务模块）
       # 新增 moozu-module-* 时，把它加进下面两条命令的 -pl 列表（ArchUnit 只扫描已编译的 moozu 模块）
       - name: 隔离规范测试
         run: >
-          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device -am test
-          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest'
+          mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-service -am test
+          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest,SvcCrossTenantIsolationTest'
           -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 门店模块及其依赖的全部测试
-        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device -am test
+        run: mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-service -am test
 
       - name: 上传测试报告
         if: failure()
@@ -105,10 +105,11 @@ jobs:
           for i in $(seq 1 90); do curl -s -o /dev/null http://127.0.0.1:48080/ && exit 0; sleep 2; done
           tail -100 ../server.log; exit 1
 
-      - name: 端到端验收（门店隔离、交易并发、门店迁移、规则计价、会员档案、统一点歌层、钟房）
+      - name: 端到端验收（门店隔离、交易并发、门店迁移、规则计价、会员档案、统一点歌层、钟房、包房服务）
         working-directory: backend
         env:
           CLOCK_E2E_DB: moozu # 钟房排他约束一项用 psql 直接写库（PGHOST/PGUSER 见 job env）
+          SERVICE_E2E_DB: moozu # 预订排他约束一项同上
         run: |
           python3 -I scripts/e2e/store_isolation_e2e.py
           python3 -I scripts/e2e/trade_concurrency_e2e.py
@@ -117,6 +118,7 @@ jobs:
           python3 -I scripts/e2e/member_e2e.py
           python3 -I scripts/e2e/karaoke_e2e.py
           python3 -I scripts/e2e/clock_e2e.py
+          python3 -I scripts/e2e/service_e2e.py
 
       - name: 行级安全测试（越权读写被拒、连接池复用不泄漏）
         working-directory: backend
