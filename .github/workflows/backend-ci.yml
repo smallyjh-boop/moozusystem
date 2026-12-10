@@ -1,0 +1,88 @@
+name: backend-ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 芋道测试资源里有中文文件名，必须 UTF-8
+  LC_ALL: C.UTF-8
+  LANG: C.UTF-8
+  MAVEN_OPTS: -Dfile.encoding=UTF-8
+
+jobs:
+  backend:
+    name: 后端（门店模块 + 隔离规范）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/**/pom.xml
+
+      # 隔离规范测试先跑，失败时尽早给出结论：
+      #   MapperSqlIsolationScanTest / IsolationScannerSelfTest：Mapper SQL 静态扫描 + 逃生口白名单（isolation-allowlist.txt）
+      #   MigrationConventionTest：Flyway V2+ 建表规范（schema-conventions.txt）
+      #   IsolationContextFailClosedTest：缺租户 / 门店上下文即报错（非 Web 线程、定时任务、MQ 消费）
+      #   StoreIsolationArchTest：ArchUnit 架构规则
+      #   CrossTenantStoreIsolationTest：H2 跨租户、跨门店交叉测试
+      # 新增 moozu-module-* 时，把它加进下面两条命令的 -pl 列表（ArchUnit 只扫描已编译的 moozu 模块）
+      - name: 隔离规范测试
+        run: >
+          mvn -B -ntp -pl moozu-framework-store,moozu-module-store -am test
+          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest'
+          -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: 门店模块及其依赖的全部测试
+        run: mvn -B -ntp -pl moozu-framework-store,moozu-module-store -am test
+
+      - name: 上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: backend/**/target/surefire-reports/
+          retention-days: 7
+
+  rules-poc:
+    name: 规则引擎原型（Java / Go 一致性）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: rules-poc/java/pom.xml
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: rules-poc/go/go.sum
+
+      - name: Java 规则测试
+        working-directory: rules-poc/java
+        run: mvn -B -ntp test
+
+      - name: Go 规则测试
+        working-directory: rules-poc/go
+        run: go test ./...

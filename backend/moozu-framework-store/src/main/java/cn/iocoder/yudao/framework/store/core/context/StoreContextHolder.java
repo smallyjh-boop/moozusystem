@@ -10,9 +10,25 @@ import com.alibaba.ttl.TransmittableThreadLocal;
  */
 public class StoreContextHolder {
 
-    private static final ThreadLocal<Long> STORE_ID = new TransmittableThreadLocal<>();
+    private static final ThreadLocal<Long> STORE_ID = nonInheritable();
 
-    private static final ThreadLocal<Boolean> IGNORE = new TransmittableThreadLocal<>();
+    private static final ThreadLocal<Boolean> IGNORE = nonInheritable();
+
+    /**
+     * 不随"创建线程"继承的 TTL：只通过 TtlRunnable / TtlExecutors（如 @Async）显式传递。
+     *
+     * TransmittableThreadLocal 默认继承自 InheritableThreadLocal：线程池的工作线程若在某个门店的请求里被创建，
+     * 会永久带着该门店（或 ignore=true）的上下文，之后执行别的任务时就会串店。关掉继承后，
+     * 没有显式传递上下文的新线程里访问门店级表会直接报错（缺上下文即报错）。
+     */
+    private static <T> ThreadLocal<T> nonInheritable() {
+        return new TransmittableThreadLocal<>() {
+            @Override
+            protected T childValue(T parentValue) {
+                return null;
+            }
+        };
+    }
 
     public static Long getStoreId() {
         return STORE_ID.get();

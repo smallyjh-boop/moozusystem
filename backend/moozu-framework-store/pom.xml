@@ -37,5 +37,11 @@
             <artifactId>yudao-spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 测试 MQ 消费路径的租户上下文（TenantRedisMessageInterceptor） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>yudao-spring-boot-starter-mq</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

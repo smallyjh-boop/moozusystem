@@ -1,0 +1,10 @@
+DELETE FROM "moozu_legal_entity";
+DELETE FROM "moozu_store";
+DELETE FROM "moozu_store_area";
+DELETE FROM "moozu_store_floor";
+DELETE FROM "moozu_room";
+DELETE FROM "moozu_room_seat";
+DELETE FROM "moozu_store_staff";
+DELETE FROM "moozu_global_account";
+DELETE FROM "moozu_global_account_wechat";
+DELETE FROM "moozu_account_link";

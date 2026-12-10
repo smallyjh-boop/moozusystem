@@ -12,6 +12,10 @@
     <packaging>jar</packaging>
 
     <name>${project.artifactId}</name>
+    <properties>
+        <archunit.version>1.5.1</archunit.version>
+    </properties>
+
     <description>门店层级（moozu 自有）：经营主体、门店、区域、楼层、包房、客位、门店员工、全局身份</description>
 
     <dependencies>
@@ -32,6 +36,13 @@
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>yudao-spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 架构规则测试（模块依赖、门店隔离约定） -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <version>${archunit.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

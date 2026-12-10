@@ -54,10 +54,18 @@ public class StoreDatabaseInterceptor implements TenantLineHandler {
 
     private boolean isStoreTable(String tableName) {
         String key = SqlParserUtils.removeWrapperSymbol(tableName).toLowerCase();
-        return storeTables.computeIfAbsent(key, k -> {
-            TableInfo tableInfo = TableInfoHelper.getTableInfo(k);
-            return tableInfo != null && StoreBaseDO.class.isAssignableFrom(tableInfo.getEntityType());
-        });
+        Boolean cached = storeTables.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        TableInfo tableInfo = TableInfoHelper.getTableInfo(key);
+        if (tableInfo == null) {
+            // 实体还没注册（Mapper 懒加载时可能出现）：不缓存"不是门店表"的结论，避免之后注册了也一直被当成非门店表
+            return false;
+        }
+        boolean storeTable = StoreBaseDO.class.isAssignableFrom(tableInfo.getEntityType());
+        storeTables.put(key, storeTable);
+        return storeTable;
     }
 
 }
