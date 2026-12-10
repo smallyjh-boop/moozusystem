@@ -27,6 +27,7 @@
         <module>moozu-module-platform</module>
         <module>moozu-module-device</module>
         <module>moozu-module-audit</module>
+        <module>moozu-module-pay</module>
     </modules>
 
     <name>${project.artifactId}</name>

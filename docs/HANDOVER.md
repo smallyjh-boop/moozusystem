@@ -89,6 +89,20 @@
     - AI 日报 `moozu_report_ai_daily`：`AiReportGenerator`（`TemplateAiReportGenerator` 规则模板：亮点 / 异常 / 建议，数字全部取汇总表；`LlmAiReportGenerator` 预留，`moozu.audit.ai-generator=llm` 启用，没有 `LlmClient` 实现时回退模板，不调用外部）；推送 `ReportPushChannel`（本模块最小接口，`MockReportPushChannel` 记内存 + 日志），对象为门店 STORE_MANAGER 员工；正文不变时重跑不重复推送；控制器 `@RequireFeature("ai-report")`
     - 测试：单元（`AuditSensitiveOperationGuardTest` 判定与授权方式、`DailyReportCalculatorTest` 报表口径 / 账实规则 / 模板 / 营业日窗口 / 摘要）、H2 `AuthCodeOneTimeConcurrencyTest`（16 线程同一授权码只成功 1 个、业务回滚不消耗、远程审批 8 线程只成功 1 个、过期 / 类型 / 金额 / 门店 / 单据不符、错码锁定）、H2 交叉隔离 `AuditCrossTenantIsolationTest`（6 张表 CRUD + 全部手写 SQL，含物理删除只删本店、多门店查询只在本租户，已加进 CI 隔离测试列表）；隔离扫描、建表规范、ArchUnit 通过；交易 / 钟房原有单元测试通过
     - 端到端 `audit_report_e2e.py` 59 项（PG 16、库 moozu_o、48087、`start_audit_server.sh` 日终扫描 3 秒）连跑两次通过；同一实例回归 config_cancel 42、trade_concurrency 33、clock 72、member 74、karaoke 51、rule_pricing 18、store_isolation 15 全部通过。注意：芋道租户列表缓存 1 分钟，新开品牌最多约 2 分钟后才进入日终扫描（端到端最多等 180 秒）；CI 的 48080 实例用默认 10 分钟间隔，加进 CI 时需单独起实例或调小间隔
+  - 子任务 M（2026-12-10）：收银补全 `moozu-module-pay`（Flyway `postgresql/V3.3.0__moozu_pay.sql`，11 张表全部开 RLS，菜单 901100–901170，错误码 1_111）
+    - 支付通道：统一接口 `channel/MoozuPayChannelClient`（下单主扫 NATIVE / 被扫 MICROPAY、回调验签、主动查询、关单、退款 / 退款查询、分账 / 分账回退、对账单）；模拟实现 `MockPayChannelClient`（微信、支付宝各一个实例）+ 内存模拟平台 `MockPayPlatform`，`moozu.pay.mock-channels-enabled=true` 才加载（代码默认关，application-local 开）
+    - 服务商模式：子商户配置 `moozu_pay_merchant`（品牌级，scope_store_id = 0 品牌默认 / > 0 门店专属，门店优先）；密钥 AES-256-GCM（`moozu.pay.secret-key`，附加认证数据 = 租户|通道|子商户号，挪用解不开），接口只返回末 4 位，改配置写审计；订单记下单时子商户号，回调 / 查询 / 退款都按它取凭据
+    - 支付单 `moozu_pay_order`：PAYING→SUCCESS 条件更新只成功一次 → apply_status PENDING → `BillService.payExternal`（幂等键 `payorder:<单号>`）→ APPLIED。回调重复 / 乱序 / 先查询后回调都只入账一次；标记成功后崩溃停在 PENDING，任何一次回调 / 查询 / 补单重试入账。账单已不能入账（取消结账、现金已结清）→ 原路全额自动退款（退款单号 `AR<单号>` 幂等）→ REJECTED + 审计 AUTO_REFUND。下单时待付 − 支付中金额校验防超收
+    - 回调 `POST /admin-api/pay/notify/{通道}/{租户}/{门店}`（@PermitAll + @TenantIgnore，进入后 TenantUtils.execute + StoreUtils.execute，已登记隔离白名单），每次写回调日志 `moozu_pay_notify_log`（只存原文摘要）
+    - 调试接口 `/pay/debug/mock/pay-success|groupon/issue|groupon/redeem-external|statement`：仅 `moozu.debug.pay-mock-enabled=true` 加载、仅平台超管（租户 1 + super_admin）；pay-success 可选不送达回调（模拟掉单），返回已签名回调原文供重放
+    - 团购：`MoozuGrouponClient`（券码校验、核销 requestId 幂等、撤销、日对账单）+ 模拟美团 / 抖音；核销 = 收款方式 GROUPON_MT / GROUPON_DY（幂等键 `groupon:<记录>`）；同一券码品牌内部分唯一索引（REDEEMING / REDEEMED）防并发重复核销；面值超过待付拒绝；账单无法入账立即撤销平台核销；撤销核销走退款流程（整张）
+    - 退款 `moozu_pay_refund`（只追加）+ 可退余额 `moozu_pay_refundable`（每笔收款一行，条件累加 refunded ≤ paid 防并发超退，失败释放）。结账中的账单 = REVERSAL（交易新增 `BillService.reversePayment`：已收减回 + 追加同方式负数收款行，对账"支付合计 = 已收"仍成立）；已结账 = POST_SETTLE（账单不动）。现金直接记；储值按原消费流水本金 / 赠送比例退回账本（交易新增 `StoredValueService.refundInTransaction`，流水 REFUND）；微信 / 支付宝先回退分账再原路退（处理中由补单查询收尾）；团购整张撤销。整单退款按收款从新到旧分摊。必填原因、写审计 `moozu_pay_audit`（品牌级，只追加）
+    - 交班 `moozu_pay_shift`：上班备用金（同一收银员同店只能一个当班，部分唯一索引）；汇总 = 时间窗内收款记录 creator = 收银员（`payExternal` 把经办人写进 creator，回调线程也能归属）+ 该收银员的成功退款，按方式（现金、储值、微信、支付宝、美团、抖音、挂账 CREDIT 扩展位，其余方式自动追加）；有差额必填说明 + 审计 CASH_DIFF；交班后店长修正 + 审计 CASH_ADJUST；营业日汇总 `/pay/shift/daily`（各班次、按方式合计、未交班收款、归属一致性、交易每日对账结果）
+    - 对账：交易新增扩展点 `ReconcileCheck`，`ReconcileService.daily` 末尾调用；收银实现检查支付单已支付必须已入账且一致、团购已核销已入账、退款累计 = 可退余额记录、储值退款有 REFUND 流水、REVERSAL 有负数收款行。通道 / 平台对账单差异 `/pay/reconcile/statement`（PLATFORM_ONLY / LOCAL_ONLY / AMOUNT_MISMATCH，含退款、自动退款、撤销核销）
+    - 打印：模板（品牌级 `moozu_pay_print_template`，`${变量}`、整行列表变量 `${items}/${payments}/${refunds}/${methods}`，未知变量拒绝，没有自定义用内置 SETTLE_BILL / RECEIPT / SHIFT），按 32 列半角宽度对齐（中日韩 2 列）；打印任务 `moozu_pay_print_job` 经 `DeviceUplinkService.sendEvent(printer.print)` 下发，监听 `DeviceUplinkEvent` 的 `printer.done` 完成；没有打印机只生成 PREVIEW；重打用同一消息 ID
+    - 交易模块改动全部是新增：`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal / reversePayment / getPayment / getBill`、`BillMapper.subtractPaid`、`BillPaymentMapper.selectListByPaidAtBetween / selectListByBusinessDate`、`StoredValueService.refundInTransaction / getLedgerByIdempotencyKey`、`ReconcileService` 调用扩展检查（2 行）；已有方法未改
+    - 测试：`MoozuPayUnitTest`（模板对齐、金额、储值退款拆分、密钥加密 AAD、模拟通道验签 / 幂等 / 分账后退款 / 团购撤销与对账单）、`MoozuPayConcurrencyTest`（H2 真实 Mapper：回调 + 重放 + 查询并发只入账一次、自动退款、被扫与额度、并发部分退款不超退、同幂等键只退一次、并发交班只一次、现金差额）、H2 `PayCrossStoreIsolationTest`（2 租户 × 2 门店，全部 Mapper 含手写 UPDATE；已加入 CI 隔离测试列表）；隔离扫描、建表规范、ArchUnit 通过
+    - 端到端 `backend/scripts/e2e/pay_e2e.py` 87 项（`start_pay_server.sh`：48085、库 moozu_m、Redis 9；`PAY_E2E_DB=moozu_m` 时多一项用 psql 核对库里是密文）连跑两次通过；同实例回归 trade_concurrency 33、store_isolation 15、config_cancel 42、member 74、rule_pricing 18、clock 72 全过
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -98,6 +112,15 @@
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- 收银（M）：
+  - 本地跑：`PAY_WORK_DIR=<目录> backend/scripts/e2e/start_pay_server.sh`（48085 / moozu_m / Redis 9），`BASE_URL=http://127.0.0.1:48085 python3 -I backend/scripts/e2e/pay_e2e.py`；需要 `moozu.pay.secret-key`（application-local 有开发值，环境变量 MOOZU_PAY_SECRET_KEY），为空则不能保存 / 使用商户密钥
+  - 模拟平台状态在内存：重启后之前的模拟订单 / 券码没了（查询返回 NOT_FOUND，本地单保持支付中）；多节点下调试接口与通道不在同一进程会对不上，只用于单机演练
+  - 芋道 `DefaultController` 仍把 `/admin-api/pay/**` 映射到"支付模块已禁用"，具体路径优先匹配所以不影响；未改芋道代码
+  - 补单目前靠收银台调用 `/pay/order/sync`、`/pay/order/sync-pending`（含退款、团购），还没有定时任务（芋道定时任务要登记；跨租户扫描需走平台数据源）
+  - 收款方式编码不超过 16 字符（moozu_bill_payment.method），挂账模块登记 `CREDIT` 时交班汇总自动带上
+  - 结账中有支付中的通道单时，取消结账不拦（交易模块没有这个守卫）；顾客随后付款会走"无法入账自动退款"
+  - `/admin-api/pay/` 不在门店租约守卫（edge 只守 `/admin-api/trade/`）；平台代登录守卫已拒绝 `/admin-api/pay/` 的写
+  - 资金类接口未标 `@FundOperation`（在平台模块，收银不依赖平台模块）；代登录守卫按路径已覆盖
 - 并行任务共用 `~/.m2`：别的工作树 `mvn install` 会覆盖本地仓库里的 moozu 模块 jar；构建自己的服务包用 `mvn package -pl yudao-server -am`（从本工作树源码构建依赖）
 - `@Resource StringRedisTemplate redisTemplate` 会按名称注入芋道的 `RedisTemplate` 而启动失败，字段名用 `stringRedisTemplate`；`@Resource` 字段名不要和别的模块 Bean 撞名（如 `reconcileService` 撞 trade 的 ReconcileService）
 - 建表脚本里列名不要以 `key` 开头（隔离扫描器 SchemaModel 会当成索引定义），设备表用 `secret_version`
@@ -173,6 +196,10 @@
 - 芋道自带"切换租户"（system:tenant:visit）可绕开代登录审批，品牌套餐不要给这个权限，平台侧应收紧（未改）
 
 ## 重要决定（以及原因）
+- 收银（M）：通道收款"标记成功"与"入账"分两步、都幂等，而不是放在一个事务里：`BillService.payExternal` 撞幂等键要重读，在外层事务里 PG 事务已中止无法重读；分两步后崩溃也只会停在 PENDING，由任何一次回调 / 查询重试
+- 收银（M）：退款不改原收款行。结账中退款用"负数收款行 + 已收减回"（交易对账公式不变，顾客可改用别的方式付）；已结账退款账单不动，退款单本身是冲销记录，可退额度靠 `moozu_pay_refundable` 条件累加。待产品确认：已结账退款是否要同时追加账单冲销明细 / 调整营业额口径
+- 收银（M）：交班归属用收款记录的 creator（经办人），不新增交易表列；通道回调入账时由 `payExternal` 写入下单收银员
+- 收银（M）：回调地址带租户 / 门店（`/pay/notify/{通道}/{租户}/{门店}`），不用跨租户 / 跨门店按单号查订单（不需要 executeIgnore）
 - 交易依赖会员、会员不依赖交易（`BrandMemberTradeApi` 是唯一入口）：计价、储值、到店统计都在交易流程里发生，会员模块只提供身份与统计；避免循环依赖
 - 到店统计选"结账同一事务"而不是发件箱：目前没有发件箱投递基础设施，统计与账单状态强一致更简单；幂等由"账单 PAID 只成功一次 + bill_id 查重 + 唯一键"三层保证；代价是收款事务多锁一行会员行（同一会员并发结账很少）
 - 会员等级折扣不在会员模块直接算：计价唯一依据是规则（可回放、Java/Go 一致），等级表的折扣万分比通过 `/member/level/discount-expression` 生成规则表达式再发布；改等级折扣需要发布新规则版本
@@ -200,6 +227,7 @@
 
 ## 本次改动的文件
 - Q 顾客端/技师端：`frontend/miniapp/`（新工程）、`.github/workflows/frontend-ci.yml`（frontend-miniapp 任务）、CLAUDE.md、PLAN.md、HANDOVER.md
+- M 收银：新模块 `backend/moozu-module-pay/`；Flyway `postgresql/V3.3.0__moozu_pay.sql`；`moozu-module-trade`（新增 `PaymentMethodProvider`、`ReconcileCheck`，BillService / BillMapper / BillPaymentMapper / StoredValueService / ReconcileService 只加方法或扩展点调用）；`backend/pom.xml`、`yudao-server/pom.xml`、`application-local.yaml`（moozu.pay.*、moozu.debug.pay-mock-enabled）；隔离白名单（MoozuPayNotifyController#notify）；CI（-pl、PayCrossStoreIsolationTest、pay_e2e）；`scripts/e2e/pay_e2e.py`、`start_pay_server.sh`；CLAUDE.md、PLAN.md
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md

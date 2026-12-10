@@ -315,6 +315,7 @@ moozu:
     enable: true # PostgreSQL 行级安全：把租户上下文写入 app.tenant_id
   debug:
     clock-enabled: true # 仅本地开发：允许平台超管前拨交易时钟做演练；其他环境不得开启
+    pay-mock-enabled: true # 仅本地开发：模拟支付 / 团购平台的调试接口（顾客付款、回调重放、平台侧核销），仅平台超管；其他环境不得开启
   identity:
     mobile-aes-key: cNHOf/caXuequmadgAEx4m7dGzK53XUTsqswgODdxN8= # 仅本地开发用
     blind-index-key: zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc= # 仅本地开发用
@@ -333,3 +334,7 @@ moozu:
     code-pepper: ${MOOZU_AUDIT_CODE_PEPPER:dev-only-audit-code-pepper} # 仅本地开发用：经理授权码摘要密钥（HMAC），生产由密钥管理服务注入
     day-end-interval-ms: 600000 # 日终（账实核对 + 营业日报 + AI 日报）扫描间隔，<= 0 关闭
     ai-generator: template # AI 日报生成器：template（规则模板）/ llm（预留大模型，未接入时回退模板）
+  pay:
+    secret-key: ${MOOZU_PAY_SECRET_KEY:nnOmFnnIWWtHmiFPaiUinFpcGjzNHs0x+0eN3RKnLcQ=} # 仅本地开发用：子商户密钥加密（AES-256）；生产由密钥管理注入
+    mock-channels-enabled: true # 仅本地开发：模拟微信 / 支付宝 / 美团 / 抖音（真实通道接入前唯一实现）
+    notify-base-url: http://127.0.0.1:48080 # 通道回调地址前缀

@@ -1,0 +1,11 @@
+DELETE FROM moozu_pay_merchant;
+DELETE FROM moozu_pay_order;
+DELETE FROM moozu_pay_notify_log;
+DELETE FROM moozu_pay_profit_share;
+DELETE FROM moozu_pay_groupon;
+DELETE FROM moozu_pay_refund;
+DELETE FROM moozu_pay_refundable;
+DELETE FROM moozu_pay_shift;
+DELETE FROM moozu_pay_audit;
+DELETE FROM moozu_pay_print_template;
+DELETE FROM moozu_pay_print_job;
