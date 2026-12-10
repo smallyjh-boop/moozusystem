@@ -32,6 +32,7 @@ public final class PricingEngine {
     private record Segment(String roomType, Instant start, Instant end) {}
 
     private static final class Line {
+        int segIndex;
         String roomType;
         LocalDate businessDate;
         String dayType;
@@ -86,7 +87,8 @@ public final class PricingEngine {
 
         // 4. 分段
         List<Line> lines = new ArrayList<>();
-        for (Segment seg : segs) {
+        for (int si = 0; si < segs.size(); si++) {
+            Segment seg = segs.get(si);
             Instant cur = seg.start().truncatedTo(ChronoUnit.MINUTES);
             Instant end = seg.end().truncatedTo(ChronoUnit.MINUTES);
             while (cur.isBefore(end)) {
@@ -110,6 +112,7 @@ public final class PricingEngine {
                         .orElseThrow(() -> new RuleException("NO_MATCHING_ROW",
                                 seg.roomType() + "/" + dayType + "/" + band));
                 Line l = new Line();
+                l.segIndex = si;
                 l.roomType = seg.roomType();
                 l.businessDate = bd;
                 l.dayType = dayType;
@@ -156,12 +159,21 @@ public final class PricingEngine {
         }
 
         // 6. 金额
+        // 低消：MAX 取各段（时长 > 0）命中行的最大值；LAST 只看最后一个有时长的段（转房后的房型），
+        // 该段内跨时段时取其中最大值
+        int lastSeg = -1;
+        for (Line l : lines) {
+            if (l.minutes > 0) {
+                lastSeg = Math.max(lastSeg, l.segIndex);
+            }
+        }
+        boolean lastOnly = RuleBook.MIN_CHARGE_LAST.equals(rs.minChargePolicy);
         long roomFee = 0;
         long minCharge = 0;
         for (Line l : lines) {
             l.amount = Money.mulDivHalfUp(l.pricePerHour, l.chargedMinutes, 60);
             roomFee = Money.add(roomFee, l.amount);
-            if (l.minutes > 0) {
+            if (l.minutes > 0 && (!lastOnly || l.segIndex == lastSeg)) {
                 minCharge = Math.max(minCharge, l.minCharge);
             }
         }

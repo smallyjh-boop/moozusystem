@@ -1,5 +1,5 @@
 // Package rules 是计价与提成规则引擎的 Go 实现（门店网关侧），
-// 与 rules-poc/java 的 Java 实现对同一份规则、同一输入必须给出完全相同的结果。
+// 与 backend/moozu-framework-rules 的 Java 实现对同一份规则、同一输入必须给出完全相同的结果。
 package rules
 
 import "fmt"

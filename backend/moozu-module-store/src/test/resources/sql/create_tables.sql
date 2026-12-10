@@ -170,3 +170,33 @@ CREATE TABLE IF NOT EXISTS "moozu_account_link" (
     PRIMARY KEY ("id"),
     UNIQUE ("link_tenant_id", "user_type", "user_id", "deleted")
 );
+
+-- 与 Flyway postgresql/V2.5.0__moozu_config_and_cancel.sql 保持一致（配置注册表）
+CREATE TABLE IF NOT EXISTS "moozu_config_brand" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "config_key" varchar(128) NOT NULL,
+    "config_value" varchar(512) NOT NULL,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    UNIQUE ("tenant_id", "config_key")
+);
+
+CREATE TABLE IF NOT EXISTS "moozu_config_store" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "store_id" bigint NOT NULL,
+    "config_key" varchar(128) NOT NULL,
+    "config_value" varchar(512) NOT NULL,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id"),
+    UNIQUE ("tenant_id", "store_id", "config_key")
+);

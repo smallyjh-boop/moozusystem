@@ -41,6 +41,7 @@ type RoomLine struct {
 	Amount         int64  `json:"amount"`
 
 	minCharge int64
+	segIndex  int
 }
 
 type RoomResult struct {
@@ -162,7 +163,7 @@ func (e *Engine) PriceRoom(in RoomInput) (*RoomResult, error) {
 
 	// 4. 分段
 	lines := []RoomLine{} // 坑：nil 切片序列化成 null，空明细必须是 []
-	for _, seg := range segs {
+	for si, seg := range segs {
 		cur := seg.start.Truncate(time.Minute)
 		end := seg.end.Truncate(time.Minute)
 		for cur.Before(end) {
@@ -199,6 +200,7 @@ func (e *Engine) PriceRoom(in RoomInput) (*RoomResult, error) {
 				RoomType: seg.roomType, BusinessDate: bd.String(), DayType: dt, Band: band,
 				Start: cur.UTC().Format(time.RFC3339), End: next.UTC().Format(time.RFC3339),
 				Minutes: mins, ChargedMinutes: mins, PricePerHour: row.PricePerHour, minCharge: row.MinCharge,
+				segIndex: si,
 			})
 			cur = next
 		}
@@ -244,6 +246,15 @@ func (e *Engine) PriceRoom(in RoomInput) (*RoomResult, error) {
 	}
 
 	// 6. 金额
+	// 低消：MAX 取各段（时长 > 0）命中行的最大值；LAST 只看最后一个有时长的段（转房后的房型），
+	// 该段内跨时段时取其中最大值
+	lastSeg := -1
+	for i := range lines {
+		if lines[i].Minutes > 0 {
+			lastSeg = max(lastSeg, lines[i].segIndex)
+		}
+	}
+	lastOnly := rs.MinChargePolicy == MinChargeLast
 	var roomFee, minCharge int64
 	for i := range lines {
 		if lines[i].Amount, err = mulDivHalfUp(lines[i].PricePerHour, lines[i].ChargedMinutes, 60); err != nil {
@@ -252,7 +263,7 @@ func (e *Engine) PriceRoom(in RoomInput) (*RoomResult, error) {
 		if roomFee, err = addExact(roomFee, lines[i].Amount); err != nil {
 			return nil, err
 		}
-		if lines[i].Minutes > 0 {
+		if lines[i].Minutes > 0 && (!lastOnly || lines[i].segIndex == lastSeg) {
 			minCharge = max(minCharge, lines[i].minCharge)
 		}
 	}

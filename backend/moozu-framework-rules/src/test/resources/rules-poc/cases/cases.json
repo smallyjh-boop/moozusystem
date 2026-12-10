@@ -814,7 +814,7 @@
     {
       "id": "R15",
       "kind": "ROOM",
-      "description": "0 时长（误开台立即关台）：无明细、无低消",
+      "description": "0 时长：无明细、无低消（误开台不走计价，由会话取消接口处理，见 trade/session/cancel）",
       "rulesFile": "rules.json",
       "input": {
         "ruleId": "cn-ktv-room",
@@ -1506,6 +1506,290 @@
       },
       "expected": {
         "error": "INVALID_INPUT"
+      }
+    },
+    {
+      "id": "R32",
+      "kind": "ROOM",
+      "description": "低消策略 LAST：大包 16:00-18:30 转小包 18:30-19:30，低消按最后一段小包晚场 20000，不补足",
+      "rulesFile": "rules.json",
+      "input": {
+        "ruleId": "cn-ktv-room-last",
+        "timezone": "Asia/Shanghai",
+        "currency": "CNY",
+        "segments": [
+          {
+            "roomType": "LARGE",
+            "start": "2026-03-02T08:00:00Z",
+            "end": "2026-03-02T10:30:00Z"
+          },
+          {
+            "roomType": "SMALL",
+            "start": "2026-03-02T10:30:00Z",
+            "end": "2026-03-02T11:30:00Z"
+          }
+        ],
+        "goodsAmount": 0
+      },
+      "expected": {
+        "ruleId": "cn-ktv-room-last",
+        "ruleVersion": 1,
+        "currency": "CNY",
+        "lines": [
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "DAY",
+            "start": "2026-03-02T08:00:00Z",
+            "end": "2026-03-02T10:00:00Z",
+            "minutes": 120,
+            "chargedMinutes": 120,
+            "pricePerHour": 9000,
+            "amount": 18000
+          },
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:00:00Z",
+            "end": "2026-03-02T10:30:00Z",
+            "minutes": 30,
+            "chargedMinutes": 30,
+            "pricePerHour": 15000,
+            "amount": 7500
+          },
+          {
+            "roomType": "SMALL",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:30:00Z",
+            "end": "2026-03-02T11:30:00Z",
+            "minutes": 60,
+            "chargedMinutes": 30,
+            "pricePerHour": 7200,
+            "amount": 3600
+          }
+        ],
+        "totalMinutes": 210,
+        "freeMinutes": 30,
+        "roomFee": 29100,
+        "goodsAmount": 0,
+        "subtotal": 29100,
+        "discountBps": 10000,
+        "discountAmount": 0,
+        "minCharge": 20000,
+        "minChargeTopUp": 0,
+        "total": 29100
+      }
+    },
+    {
+      "id": "R33",
+      "kind": "ROOM",
+      "description": "对照 R32：默认策略 MAX 取各段最大（大包晚场 40000），补足 10900",
+      "rulesFile": "rules.json",
+      "input": {
+        "ruleId": "cn-ktv-room",
+        "timezone": "Asia/Shanghai",
+        "currency": "CNY",
+        "segments": [
+          {
+            "roomType": "LARGE",
+            "start": "2026-03-02T08:00:00Z",
+            "end": "2026-03-02T10:30:00Z"
+          },
+          {
+            "roomType": "SMALL",
+            "start": "2026-03-02T10:30:00Z",
+            "end": "2026-03-02T11:30:00Z"
+          }
+        ],
+        "goodsAmount": 0
+      },
+      "expected": {
+        "ruleId": "cn-ktv-room",
+        "ruleVersion": 1,
+        "currency": "CNY",
+        "lines": [
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "DAY",
+            "start": "2026-03-02T08:00:00Z",
+            "end": "2026-03-02T10:00:00Z",
+            "minutes": 120,
+            "chargedMinutes": 120,
+            "pricePerHour": 9000,
+            "amount": 18000
+          },
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:00:00Z",
+            "end": "2026-03-02T10:30:00Z",
+            "minutes": 30,
+            "chargedMinutes": 30,
+            "pricePerHour": 15000,
+            "amount": 7500
+          },
+          {
+            "roomType": "SMALL",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:30:00Z",
+            "end": "2026-03-02T11:30:00Z",
+            "minutes": 60,
+            "chargedMinutes": 30,
+            "pricePerHour": 7200,
+            "amount": 3600
+          }
+        ],
+        "totalMinutes": 210,
+        "freeMinutes": 30,
+        "roomFee": 29100,
+        "goodsAmount": 0,
+        "subtotal": 29100,
+        "discountBps": 10000,
+        "discountAmount": 0,
+        "minCharge": 40000,
+        "minChargeTopUp": 10900,
+        "total": 40000
+      }
+    },
+    {
+      "id": "R34",
+      "kind": "ROOM",
+      "description": "低消策略 LAST：转入大包后不足 1 分钟即结账，最后一段无时长，按最后一个有时长的段（小包晚场 20000）",
+      "rulesFile": "rules.json",
+      "input": {
+        "ruleId": "cn-ktv-room-last",
+        "timezone": "Asia/Shanghai",
+        "currency": "CNY",
+        "segments": [
+          {
+            "roomType": "SMALL",
+            "start": "2026-03-02T10:00:00Z",
+            "end": "2026-03-02T12:00:00Z"
+          },
+          {
+            "roomType": "LARGE",
+            "start": "2026-03-02T12:00:00Z",
+            "end": "2026-03-02T12:00:40Z"
+          }
+        ],
+        "goodsAmount": 0
+      },
+      "expected": {
+        "ruleId": "cn-ktv-room-last",
+        "ruleVersion": 1,
+        "currency": "CNY",
+        "lines": [
+          {
+            "roomType": "SMALL",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:00:00Z",
+            "end": "2026-03-02T12:00:00Z",
+            "minutes": 120,
+            "chargedMinutes": 120,
+            "pricePerHour": 7200,
+            "amount": 14400
+          }
+        ],
+        "totalMinutes": 120,
+        "freeMinutes": 0,
+        "roomFee": 14400,
+        "goodsAmount": 0,
+        "subtotal": 14400,
+        "discountBps": 10000,
+        "discountAmount": 0,
+        "minCharge": 20000,
+        "minChargeTopUp": 5600,
+        "total": 20000
+      }
+    },
+    {
+      "id": "R35",
+      "kind": "ROOM",
+      "description": "低消策略 LAST：最后一段大包跨白天/晚场，取该段内最大低消 40000；赠送 30 分钟从尾部扣",
+      "rulesFile": "rules.json",
+      "input": {
+        "ruleId": "cn-ktv-room-last",
+        "timezone": "Asia/Shanghai",
+        "currency": "CNY",
+        "segments": [
+          {
+            "roomType": "SMALL",
+            "start": "2026-03-02T06:00:00Z",
+            "end": "2026-03-02T09:00:00Z"
+          },
+          {
+            "roomType": "LARGE",
+            "start": "2026-03-02T09:00:00Z",
+            "end": "2026-03-02T11:00:00Z"
+          }
+        ],
+        "goodsAmount": 0
+      },
+      "expected": {
+        "ruleId": "cn-ktv-room-last",
+        "ruleVersion": 1,
+        "currency": "CNY",
+        "lines": [
+          {
+            "roomType": "SMALL",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "DAY",
+            "start": "2026-03-02T06:00:00Z",
+            "end": "2026-03-02T09:00:00Z",
+            "minutes": 180,
+            "chargedMinutes": 180,
+            "pricePerHour": 4800,
+            "amount": 14400
+          },
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "DAY",
+            "start": "2026-03-02T09:00:00Z",
+            "end": "2026-03-02T10:00:00Z",
+            "minutes": 60,
+            "chargedMinutes": 60,
+            "pricePerHour": 9000,
+            "amount": 9000
+          },
+          {
+            "roomType": "LARGE",
+            "businessDate": "2026-03-02",
+            "dayType": "WEEKDAY",
+            "band": "NIGHT",
+            "start": "2026-03-02T10:00:00Z",
+            "end": "2026-03-02T11:00:00Z",
+            "minutes": 60,
+            "chargedMinutes": 30,
+            "pricePerHour": 15000,
+            "amount": 7500
+          }
+        ],
+        "totalMinutes": 300,
+        "freeMinutes": 30,
+        "roomFee": 30900,
+        "goodsAmount": 0,
+        "subtotal": 30900,
+        "discountBps": 10000,
+        "discountAmount": 0,
+        "minCharge": 40000,
+        "minChargeTopUp": 9100,
+        "total": 40000
       }
     },
     {

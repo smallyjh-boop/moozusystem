@@ -25,6 +25,9 @@
 - [x] T7：门店迁移演练：一家门店迁到另一租户，出余额核对报告（`backend/scripts/e2e/store_migration_e2e.py` 24 项）
   - 剩余：跨单元迁移（导出 → 改写 → 导入）；共享会员储值的划转流程（目前只出清单，线下按协议处理）；会员档案模块建好后一起迁移
 
+- [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
+  - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
+
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

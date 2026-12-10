@@ -28,6 +28,9 @@ public interface RoomSessionMapper extends BaseMapperX<RoomSessionDO> {
             + "WHERE id = #{id} AND status = 'OPEN'")
     int markMerged(@Param("id") Long id, @Param("targetId") Long targetId);
 
+    @Update("UPDATE moozu_room_session SET status = 'CANCELLED', closed_at_utc = #{now} WHERE id = #{id} AND status = 'OPEN'")
+    int markCancelled(@Param("id") Long id, @Param("now") LocalDateTime now);
+
     @Update("UPDATE moozu_room_session SET status = 'CLOSED', closed_at_utc = #{now} "
             + "WHERE (id = #{id} OR merged_into_session_id = #{id}) AND status IN ('SETTLING', 'MERGED')")
     int closeWithMerged(@Param("id") Long id, @Param("now") LocalDateTime now);

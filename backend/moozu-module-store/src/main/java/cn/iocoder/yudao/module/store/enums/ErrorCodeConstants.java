@@ -21,5 +21,9 @@ public interface ErrorCodeConstants {
     ErrorCode TIMEZONE_INVALID = new ErrorCode(1_100_001_003, "时区不合法：{}");
     ErrorCode STAFF_ROLE_INVALID = new ErrorCode(1_100_004_002, "门店岗位不合法：{}");
     ErrorCode MOBILE_INVALID = new ErrorCode(1_100_005_000, "手机号格式不正确");
+    ErrorCode CONFIG_KEY_NOT_EXISTS = new ErrorCode(1_100_006_000, "配置项未登记：{}");
+    ErrorCode CONFIG_LEVEL_NOT_ALLOWED = new ErrorCode(1_100_006_001, "配置项 {} 不允许在 {} 层覆盖");
+    ErrorCode CONFIG_VALUE_INVALID = new ErrorCode(1_100_006_002, "配置项 {} 的值不合法：{}");
+    ErrorCode CONFIG_STORE_REQUIRED = new ErrorCode(1_100_006_003, "门店级配置必须带 store-id 请求头");
 
 }

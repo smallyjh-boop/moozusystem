@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-// 读取 rules-poc/cases/cases.json（与 Java 测试同一份文件）逐条断言。
+// 读取共享用例 cases/cases.json 逐条断言。唯一权威副本在
+// backend/moozu-framework-rules/src/test/resources/rules-poc（Java 正式实现读同一份）。
 
 type sharedCase struct {
 	ID          string          `json:"id"`
@@ -25,7 +26,8 @@ func pocRoot() string {
 	if r := os.Getenv("RULES_POC_ROOT"); r != "" {
 		return r
 	}
-	return filepath.Join("..", "..") // go/rules -> rules-poc
+	// go/rules -> 仓库根 -> 后端规则模块的共享用例
+	return filepath.Join("..", "..", "..", "backend", "moozu-framework-rules", "src", "test", "resources", "rules-poc")
 }
 
 // decodeGeneric 用 UseNumber 解码：避免大整数（如 9e18）经 float64 丢精度（坑）。
