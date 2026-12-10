@@ -386,6 +386,14 @@ export const listReservationAudits = (params: {
 export const getNoShowCount = (mobile: string, countryCode?: string): Promise<number> =>
   request.get({ url: '/service/reservation/no-show-count', params: { mobile, countryCode } })
 
+/** 爽约次数：本店 + 本品牌所有门店（按全局账号统计） */
+export interface NoShowStatsVO {
+  storeCount: number
+  brandCount: number
+}
+export const getNoShowStats = (mobile: string, countryCode?: string): Promise<NoShowStatsVO> =>
+  request.get({ url: '/service/reservation/no-show-stats', params: { mobile, countryCode } })
+
 // ==================== 企业挂账 ====================
 
 export interface CorpCustomerViewVO {

@@ -14,6 +14,7 @@
 """
 import copy
 import json
+import subprocess
 import os
 import random
 import string
@@ -38,6 +39,11 @@ STORE_MENUS = [900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 9
                900030, 900031, 900032, 900140, 900141, 900142]
 TRADE_MENUS = [900100, 900101, 900102, 900103, 900104, 900110, 900111, 900120, 900143, 900144]
 MAP_MENUS = [900600, 900601, 900610, 900620, 900621, 900622]
+# B1 楼层增删（C1 用例：删除楼层时清理地图）
+B1_MENUS = list(range(901650, 901658)) + [901660]
+
+
+PG_DB = os.environ.get("FLOOR_MAP_E2E_DB")  # 设了才核对库里的行（需本机 su postgres）
 
 
 def raw(method, path, token=None, tenant=None, store=None, body=None):
@@ -79,7 +85,7 @@ def main():
     base_menus = call("GET", "/system/tenant-package/get?id=111", platform, 1)["menuIds"]
     package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
         "name": f"地图-{SUFFIX}", "status": 0,
-        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS))})
+        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS) | set(B1_MENUS))})
     tenant = call("POST", "/system/tenant/create", platform, 1, body={
         "name": f"地图测试{SUFFIX}", "contactName": "老板", "contactMobile": "13800000003", "status": 0,
         "packageId": package_id, "expireTime": "2099-12-31T00:00:00", "accountCount": 100,
@@ -319,6 +325,31 @@ def main():
     check("其他门店房态只有自己的 1 间", len(data2["rooms"]) == 1 and data2["rooms"][0]["baseStatus"] == "IDLE")
     code, _, _ = raw("GET", "/store/room-status/list", boss, tenant, None)
     check("房态接口必须带 store-id", code != 0, str(code))
+
+    print("== 7. 删除楼层清理地图（C1）")
+    f9 = str(as_("POST", "/store/room/floor-create", {"floorNo": 9, "name": "9F 天台"}))
+    as_("PUT", "/store/floor-map/save-draft", {"floorId": f9, "canvasWidth": 400, "canvasHeight": 300, "elements": [
+        {"id": "lm-1", "type": "LANDMARK", "shape": "RECT", "x": 10, "y": 10, "width": 30, "height": 30, "label": "天台花园"}]})
+    as_("POST", "/store/floor-map/locator/save", {"code": f"L9-{SUFFIX}", "name": "9F 电梯口", "floorId": f9,
+                                                  "x": 20, "y": 20, "headingDeg": 0})
+    pub9 = as_("POST", f"/store/floor-map/publish?floorId={f9}")
+    check("C1：空楼层也能发布地图", pub9["version"] == 1, str(pub9))
+    check("C1：删除前已发布列表含 9F", len(as_("GET", "/store/floor-map/published-list?audience=CUSTOMER")) == 3)
+    as_("DELETE", f"/store/room/floor-delete?id={f9}")
+    code, _, _ = raw("GET", f"/store/floor-map/published?floorId={f9}&audience=CUSTOMER", boss, tenant, store)
+    check("C1：删除楼层后已发布地图不再对外提供", code == FLOOR_MAP_NOT_PUBLISHED, str(code))
+    check("C1：已发布列表回到 2 层", len(as_("GET", "/store/floor-map/published-list?audience=CUSTOMER")) == 2)
+    check("C1：楼层地图概览里没有 9F", all(x["floorNo"] != 9 for x in as_("GET", "/store/floor-map/floor-list")))
+    code, _, _ = raw("GET", f"/store/floor-map/locator/resolve?code=L9-{SUFFIX}", boss, tenant, store)
+    check("C1：该楼层定位码失效", code != 0, str(code))
+    code, _, _ = raw("PUT", "/store/floor-map/save-draft", boss, tenant, store, {
+        "floorId": f9, "canvasWidth": 400, "canvasHeight": 300, "elements": []})
+    check("C1：已删除楼层不能再写草稿", code == FLOOR_NOT_EXISTS, str(code))
+    if PG_DB:
+        rows = subprocess.run(["su", "postgres", "-c", "psql -d " + PG_DB + " -tAc \"SELECT status || ':' || deleted || ':' || "
+                               "(retired_at_utc IS NOT NULL) FROM moozu_floor_map WHERE floor_id = " + f9 + " ORDER BY status\""],
+                              capture_output=True, text=True, check=True).stdout.split()
+        check("C1：库里草稿已逻辑删除、已发布版本保留并标记失效", rows == ["DRAFT:1:false", "PUBLISHED:0:true"], str(rows))
 
     clock_reset()
     print(f"\n全部通过：{len(PASSED)} 项")

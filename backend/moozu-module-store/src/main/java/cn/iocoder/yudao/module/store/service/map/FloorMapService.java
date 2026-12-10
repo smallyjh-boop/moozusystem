@@ -387,8 +387,9 @@ public class FloorMapService {
 
     // ==================== 校验 ====================
 
+    /** 写地图 / 定位码前锁楼层行：与删除楼层（同样锁楼层行，再清草稿、标记已发布版失效）串行 */
     private StoreFloorDO validateFloor(Long floorId) {
-        StoreFloorDO floor = floorId == null ? null : floorMapper.selectById(floorId);
+        StoreFloorDO floor = floorId == null ? null : floorMapper.selectByIdForUpdate(floorId);
         if (floor == null) {
             throw exception(FLOOR_NOT_EXISTS);
         }

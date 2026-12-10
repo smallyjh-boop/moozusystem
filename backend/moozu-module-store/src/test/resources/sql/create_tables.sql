@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS "moozu_floor_map" (
     "staff_json" text,
     "customer_json" text,
     "published_at_utc" timestamp(3),
+    "retired_at_utc" timestamp(3),
     "creator" varchar(64) DEFAULT '',
     "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updater" varchar(64) DEFAULT '',

@@ -11,10 +11,10 @@
       <view v-for="c in menu" :key="c.categoryId" class="card">
         <text class="card-title">{{ c.name }}</text>
         <view v-for="m in c.items" :key="m.skuId" class="row" :data-testid="'sku-' + m.productName">
-          <view>
-            <text>{{ m.productName }}</text>
-            <text v-if="m.specName" class="muted"> {{ m.specName }}</text>
-            <text class="muted"> {{ money(m.price, m.currency) }}</text>
+          <view class="sku-info">
+            <text class="sku-name">{{ m.productName }}</text>
+            <text v-if="m.specName" class="muted sku-spec">{{ m.specName }}</text>
+            <text class="sku-price">{{ money(m.price, m.currency) }}</text>
             <text v-if="m.soldOut" class="tag sold">{{ t('service.soldOut') }}</text>
           </view>
           <view v-if="!m.soldOut" class="qty">
@@ -187,6 +187,25 @@ function retrieve(w: WineDeposit) {
 </script>
 
 <style scoped>
+/* 点单行：商品名、规格、价格之间留间隔，窄屏自动换行 */
+.sku-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  row-gap: 2px;
+  min-width: 0;
+  margin-right: 8px;
+}
+.sku-name {
+  font-weight: 500;
+}
+.sku-spec {
+  font-size: 13px;
+}
+.sku-price {
+  color: #6b4fbb;
+}
 .qty {
   display: flex;
   align-items: center;

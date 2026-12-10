@@ -179,4 +179,13 @@ public class SvcReservationController {
         return success(reservationService.noShowCount(countryCode, mobile));
     }
 
+    @GetMapping("/no-show-stats")
+    @Operation(summary = "该手机号的爽约次数：本店 + 本品牌所有门店")
+    @PreAuthorize("@ss.hasPermission('service:reservation:query')")
+    public CommonResult<ReservationService.NoShowStats> noShowStats(
+            @RequestParam(value = "countryCode", required = false) String countryCode,
+            @RequestParam("mobile") String mobile) {
+        return success(reservationService.noShowStats(countryCode, mobile));
+    }
+
 }

@@ -209,6 +209,11 @@ public class RoomSessionService {
     }
 
     private void insertSegment(Long sessionId, RoomDO room, LocalDateTime startUtc) {
+        // 锁包房行：与删除包房（锁包房行 + 占用检查）串行，已删除的包房不能再开台 / 转入
+        // （同一包房的并发开台本来就由占用段唯一索引互斥，这里多一把短锁不影响吞吐）
+        if (roomMapper.selectByIdForUpdate(room.getId()) == null) {
+            throw exception(ROOM_NOT_AVAILABLE);
+        }
         RoomOccupancyDO segment = new RoomOccupancyDO();
         segment.setSessionId(sessionId);
         segment.setRoomId(room.getId());

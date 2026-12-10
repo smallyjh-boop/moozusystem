@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
 import cn.iocoder.yudao.module.store.api.room.RoomSeatUsageChecker;
+import cn.iocoder.yudao.module.store.api.room.RoomUsageChecker;
 import cn.iocoder.yudao.module.store.controller.admin.vo.FloorSaveReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.RoomSaveReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.SeatSaveReqVO;
@@ -26,6 +27,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.*;
 import java.util.function.Supplier;
@@ -46,12 +48,19 @@ class ApiGapsB1StoreTest extends BaseDbUnitTest {
 
     /** 测试里"在用"的客位 */
     static final Set<Long> BUSY_SEATS = Collections.synchronizedSet(new HashSet<>());
+    /** 测试里"在用"的包房（C1：有开台会话 / 进行中的钟） */
+    static final Set<Long> BUSY_ROOMS = Collections.synchronizedSet(new HashSet<>());
 
     @TestConfiguration(proxyBeanMethods = false)
     static class SeatCheckerConfig {
         @Bean
         RoomSeatUsageChecker testSeatUsageChecker() {
             return (roomId, seatId) -> BUSY_SEATS.contains(seatId) ? "有进行中的钟" : null;
+        }
+
+        @Bean
+        RoomUsageChecker testRoomUsageChecker() {
+            return roomId -> BUSY_ROOMS.contains(roomId) ? "有进行中或结账中的开台会话" : null;
         }
     }
 
@@ -69,6 +78,10 @@ class ApiGapsB1StoreTest extends BaseDbUnitTest {
     private RoomMapper roomMapper;
     @Resource
     private RoomSeatMapper seatMapper;
+    @Resource
+    private FloorMapMapper floorMapMapper;
+    @Resource
+    private FloorMapLocatorMapper floorMapLocatorMapper;
 
     private final Map<Long, List<Long>> stores = new HashMap<>();
     private final Map<Long, Long> entities = new HashMap<>();
@@ -78,6 +91,7 @@ class ApiGapsB1StoreTest extends BaseDbUnitTest {
     @BeforeEach
     void seed() {
         BUSY_SEATS.clear();
+        BUSY_ROOMS.clear();
         for (long tenant : List.of(T1, T2)) {
             TenantUtils.execute(tenant, () -> {
                 LegalEntityDO entity = new LegalEntityDO();
@@ -196,6 +210,97 @@ class ApiGapsB1StoreTest extends BaseDbUnitTest {
         assertEquals(8, in(T1, s11, () -> floorMapper.selectById(target)).getFloorNo());
         // 在别的门店删同品牌门店 A 的楼层也无效：A 的楼层仍在
         assertEquals(2, in(T1, s11, () -> roomService.getFloorList()).size());
+    }
+
+    // ==================== C1：删除包房 / 删除楼层清理地图 ====================
+
+    @Test
+    void deleteRoomRejectedWhileInUseAndRemovesSeats() {
+        Long s11 = store(T1, 0);
+        Long roomId = roomByStore.get(s11);
+        // 有开台会话 / 进行中的钟：不能删，客位也不动
+        BUSY_ROOMS.add(roomId);
+        assertCode(ROOM_IN_USE.getCode(), () -> inRun(T1, s11, () -> roomService.deleteRoom(roomId)));
+        assertNotNull(in(T1, s11, () -> roomMapper.selectById(roomId)));
+        BUSY_ROOMS.clear();
+        // 某个客位上有进行中的钟：同样不能删
+        Long seat2 = seatId(T1, s11, roomId, 2);
+        BUSY_SEATS.add(seat2);
+        assertCode(SEAT_IN_USE.getCode(), () -> inRun(T1, s11, () -> roomService.deleteRoom(roomId)));
+        assertEquals(List.of(1, 2), seatNos(T1, s11, roomId));
+        BUSY_SEATS.clear();
+        // 别的门店 / 别的品牌删不到
+        assertCode(ROOM_NOT_EXISTS.getCode(), () -> inRun(T1, store(T1, 1), () -> roomService.deleteRoom(roomId)));
+        assertCode(ROOM_NOT_EXISTS.getCode(), () -> inRun(T2, s11, () -> roomService.deleteRoom(roomId)));
+        // 空闲：连同客位一起删
+        inRun(T1, s11, () -> roomService.deleteRoom(roomId));
+        assertNull(in(T1, s11, () -> roomMapper.selectById(roomId)));
+        assertTrue(seatNos(T1, s11, roomId).isEmpty());
+        // 别的门店同房号包房不受影响
+        assertNotNull(in(T1, store(T1, 1), () -> roomMapper.selectById(roomByStore.get(store(T1, 1)))));
+    }
+
+    @Test
+    void deleteFloorCleansMapDraftAndRetiresPublished() {
+        Long s11 = store(T1, 0);
+        Long s12 = store(T1, 1);
+        Long f5 = in(T1, s11, () -> roomService.createFloor(floor(null, 5, null)));
+        Long draftId = in(T1, s11, () -> insertMap(f5, FloorMapDO.STATUS_DRAFT, 1));
+        Long pub1 = in(T1, s11, () -> insertMap(f5, FloorMapDO.STATUS_PUBLISHED, 1));
+        Long pub2 = in(T1, s11, () -> insertMap(f5, FloorMapDO.STATUS_PUBLISHED, 2));
+        Long locatorId = in(T1, s11, () -> insertLocator(f5, "L5"));
+        // 别的门店的楼层地图（用 s11 的楼层编号，模拟撞号）不能被波及
+        Long otherDraft = in(T1, s12, () -> insertMap(f5, FloorMapDO.STATUS_DRAFT, 1));
+        Long otherPub = in(T1, s12, () -> insertMap(f5, FloorMapDO.STATUS_PUBLISHED, 1));
+        assertEquals(pub2, in(T1, s11, () -> floorMapMapper.selectLatestPublished(f5)).getId());
+
+        inRun(T1, s11, () -> roomService.deleteFloor(f5));
+
+        assertNull(in(T1, s11, () -> floorMapMapper.selectById(draftId)));
+        assertNull(in(T1, s11, () -> floorMapMapper.selectDraft(f5)));
+        // 已发布版本保留（历史），但打上失效时间、不再对外提供
+        FloorMapDO kept = in(T1, s11, () -> floorMapMapper.selectById(pub1));
+        assertNotNull(kept);
+        assertNotNull(kept.getRetiredAtUtc());
+        assertNotNull(in(T1, s11, () -> floorMapMapper.selectById(pub2)).getRetiredAtUtc());
+        assertNull(in(T1, s11, () -> floorMapMapper.selectLatestPublished(f5)));
+        assertTrue(in(T1, s11, () -> floorMapMapper.selectPublishedHeads()).stream()
+                .noneMatch(h -> f5.equals(h.getFloorId())));
+        assertNull(in(T1, s11, () -> floorMapLocatorMapper.selectById(locatorId)));
+        // 别的门店不受影响
+        assertNotNull(in(T1, s12, () -> floorMapMapper.selectById(otherDraft)));
+        assertNull(in(T1, s12, () -> floorMapMapper.selectById(otherPub)).getRetiredAtUtc());
+    }
+
+    private Long insertMap(Long floorId, String status, int version) {
+        FloorMapDO map = new FloorMapDO();
+        map.setFloorId(floorId);
+        map.setStatus(status);
+        map.setVersion(version);
+        map.setRevision(1);
+        map.setCanvasWidth(800);
+        map.setCanvasHeight(600);
+        map.setElements("[]");
+        if (FloorMapDO.STATUS_PUBLISHED.equals(status)) {
+            map.setStaffJson("{}");
+            map.setCustomerJson("{}");
+            map.setPublishedAtUtc(LocalDateTime.now());
+        }
+        floorMapMapper.insert(map);
+        return map.getId();
+    }
+
+    private Long insertLocator(Long floorId, String code) {
+        FloorMapLocatorDO locator = new FloorMapLocatorDO();
+        locator.setFloorId(floorId);
+        locator.setCode(code);
+        locator.setName(code);
+        locator.setX(1);
+        locator.setY(1);
+        locator.setHeadingDeg(0);
+        locator.setStatus(0);
+        floorMapLocatorMapper.insert(locator);
+        return locator.getId();
     }
 
     // ==================== 客位 ====================

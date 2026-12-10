@@ -496,6 +496,25 @@ public class ReservationService {
         return reservationMapper.selectListByFilter(null, ReservationDO.NO_SHOW, accountId).size();
     }
 
+    /** 爽约次数：本店 + 本品牌所有门店（按全局账号 = 手机号盲索引统计） */
+    public record NoShowStats(long storeCount, long brandCount) {
+    }
+
+    /**
+     * 某手机号的爽约次数：本店与本品牌所有门店。品牌级统计跨门店（StoreUtils.executeIgnore），只返回计数、不返回别店明细，
+     * 仍受租户隔离与行级安全约束（只统计本品牌）。
+     */
+    public NoShowStats noShowStats(String countryCode, String mobile) {
+        Long accountId = svcContext.findAccountId(countryCode, mobile);
+        if (accountId == null) {
+            return new NoShowStats(0, 0);
+        }
+        long store = reservationMapper.selectCountByAccountAndStatus(accountId, ReservationDO.NO_SHOW);
+        Long brand = StoreUtils.executeIgnore(
+                (Supplier<Long>) () -> reservationMapper.selectCountByAccountAndStatus(accountId, ReservationDO.NO_SHOW));
+        return new NoShowStats(store, brand == null ? 0 : brand);
+    }
+
     public ReservationView get(Long id) {
         releaseOverdue();
         return view(validate(id));

@@ -2,8 +2,6 @@ DELETE FROM "moozu_svc_category";
 DELETE FROM "moozu_svc_product";
 DELETE FROM "moozu_svc_sku";
 DELETE FROM "moozu_svc_store_sku";
-DELETE FROM "moozu_svc_room_qr";
-DELETE FROM "moozu_svc_guest_token";
 DELETE FROM "moozu_svc_order";
 DELETE FROM "moozu_svc_order_line";
 DELETE FROM "moozu_svc_ticket";
