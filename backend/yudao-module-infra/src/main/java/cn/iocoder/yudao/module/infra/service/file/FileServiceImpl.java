@@ -108,7 +108,8 @@ public class FileServiceImpl implements FileService {
 
     @Override
     public PageResult<FileDO> getFilePage(FilePageReqVO pageReqVO) {
-        return fileMapper.selectPage(pageReqVO);
+        // moozu 补丁：有租户上下文时只看本租户的文件
+        return fileMapper.selectPage(pageReqVO, FileTenantPathUtils.currentFilterTenantId());
     }
 
     @Override
@@ -129,8 +130,8 @@ public class FileServiceImpl implements FileService {
         }
         name = appendExtension(name, type);
 
-        // 2.1 生成上传的 path，需要保证唯一
-        String path = generateUploadPath(name, directory);
+        // 2.1 生成上传的 path，需要保证唯一；moozu 补丁：加租户前缀
+        String path = FileTenantPathUtils.withTenantPrefix(generateUploadPath(name, directory), false);
         // 2.2 上传到文件存储器
         FileClient client = fileConfigService.getMasterFileClient();
         Assert.notNull(client, "客户端(master) 不能为空");
@@ -145,7 +146,8 @@ public class FileServiceImpl implements FileService {
 
     @Override
     @SneakyThrows
-    public String createFile(InputStream content, long size, String name, String directory, String type) {
+    public String createFile(InputStream content, long size, String name, String directory, String type,
+                             boolean publicAccess) {
         // 1.1 处理 name 的合法性，禁止携带目录路径
         name = FilePathUtils.validateFileName(name);
         if (size <= 0) {
@@ -163,7 +165,7 @@ public class FileServiceImpl implements FileService {
             try (InputStream tempInput = tempFile != null ? FileUtil.getInputStream(tempFile) : null) {
                 // 支持 mark / reset，类型探测只读取文件头部，读取后重置，上传时不丢失头部内容
                 InputStream input = new BufferedInputStream(tempInput != null ? tempInput : content);
-                return doCreateFile(input, size, name, directory);
+                return doCreateFile(input, size, name, directory, publicAccess);
             }
         } finally {
             FileUtil.del(tempFile);
@@ -180,9 +182,11 @@ public class FileServiceImpl implements FileService {
      * @param size      文件大小
      * @param name      原文件名
      * @param directory 目录，允许空
+     * @param publicAccess 是否公开
      * @return 文件访问地址
      */
-    private String doCreateFile(InputStream content, long size, String name, String directory) throws Exception {
+    private String doCreateFile(InputStream content, long size, String name, String directory,
+                                boolean publicAccess) throws Exception {
         // 1.1 校验文件内容非空和实际类型，不信任客户端传入的 type
         content.mark(1);
         if (content.read() < 0) {
@@ -194,8 +198,8 @@ public class FileServiceImpl implements FileService {
         // 1.2 如果 name 没有后缀，则按类型补充后缀
         name = appendExtension(name, type);
 
-        // 2.1 生成上传的 path，需要保证唯一
-        String path = generateUploadPath(name, directory);
+        // 2.1 生成上传的 path，需要保证唯一；moozu 补丁：加租户前缀
+        String path = FileTenantPathUtils.withTenantPrefix(generateUploadPath(name, directory), publicAccess);
         // 2.2 边读边写到文件存储器
         FileClient client = fileConfigService.getMasterFileClient();
         Assert.notNull(client, "客户端(master) 不能为空");
@@ -282,9 +286,9 @@ public class FileServiceImpl implements FileService {
 
     @Override
     @SneakyThrows
-    public FilePresignedUrlRespVO presignPutUrl(String name, String directory) {
-        // 1.1 生成上传的 path，需要保证唯一
-        String path = generateUploadPath(name, directory);
+    public FilePresignedUrlRespVO presignPutUrl(String name, String directory, boolean publicAccess) {
+        // 1.1 生成上传的 path，需要保证唯一；moozu 补丁：加租户前缀
+        String path = FileTenantPathUtils.withTenantPrefix(generateUploadPath(name, directory), publicAccess);
         // 1.2 前端直传无法读取文件内容，此处仅校验文件名类型
         validateFileType(name);
 
@@ -315,6 +319,8 @@ public class FileServiceImpl implements FileService {
     public Long createFile(FileCreateReqVO createReqVO) {
         // 1.1 校验参数的合法性
         FilePathUtils.validatePath(createReqVO.getPath());
+        // moozu 补丁：前端直传登记的路径必须属于当前租户（presigned-url 返回的路径已带租户前缀）
+        FileTenantPathUtils.validateCurrentTenantPath(createReqVO.getPath());
         createReqVO.setName(FilePathUtils.validateFileName(createReqVO.getName()));
         // 1.2 校验原文件名和存储路径的类型，前端直传不校验文件内容
         String type = validateFileType(createReqVO.getName());
@@ -397,6 +403,11 @@ public class FileServiceImpl implements FileService {
         }
         // 1. 先校验全部文件的路径和客户端，避免删除了部分文件存储器中的文件后才失败
         List<FileDO> files = fileMapper.selectByIds(ids);
+        // moozu 补丁：不能删别的租户的文件
+        Long tenantId = FileTenantPathUtils.currentFilterTenantId();
+        if (tenantId != null && files.stream().anyMatch(file -> !FileTenantPathUtils.belongsTo(file.getPath(), tenantId))) {
+            throw exception(FILE_NOT_EXISTS);
+        }
         List<FileClient> clients = new ArrayList<>(files.size());
         for (FileDO file : files) {
             FilePathUtils.validatePath(file.getPath());
@@ -416,6 +427,11 @@ public class FileServiceImpl implements FileService {
 
     private FileDO validateFileExists(Long id) {
         FileDO fileDO = fileMapper.selectById(id);
+        // moozu 补丁：别的租户的文件视为不存在
+        Long tenantId = FileTenantPathUtils.currentFilterTenantId();
+        if (fileDO != null && tenantId != null && !FileTenantPathUtils.belongsTo(fileDO.getPath(), tenantId)) {
+            fileDO = null;
+        }
         if (fileDO == null) {
             throw exception(FILE_NOT_EXISTS);
         }

@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.infra.controller.admin.file.vo.file.FilePageReqVO;
 import cn.iocoder.yudao.module.infra.dal.dataobject.file.FileDO;
+import cn.iocoder.yudao.module.infra.service.file.FileTenantPathUtils;
 import org.apache.ibatis.annotations.Mapper;
 
 /**
@@ -16,7 +17,19 @@ import org.apache.ibatis.annotations.Mapper;
 public interface FileMapper extends BaseMapperX<FileDO> {
 
     default PageResult<FileDO> selectPage(FilePageReqVO reqVO) {
-        return selectPage(reqVO, new LambdaQueryWrapperX<FileDO>()
+        return selectPage(reqVO, (Long) null);
+    }
+
+    /**
+     * moozu 补丁：tenantId 非空时只查该租户的文件（按存储路径前缀，见 FileTenantPathUtils）
+     */
+    default PageResult<FileDO> selectPage(FilePageReqVO reqVO, Long tenantId) {
+        LambdaQueryWrapperX<FileDO> query = new LambdaQueryWrapperX<>();
+        if (tenantId != null) {
+            query.and(w -> w.likeRight(FileDO::getPath, FileTenantPathUtils.privatePrefix(tenantId))
+                    .or().likeRight(FileDO::getPath, FileTenantPathUtils.publicPrefix(tenantId)));
+        }
+        return selectPage(reqVO, query
                 .likeIfPresent(FileDO::getPath, reqVO.getPath())
                 .likeIfPresent(FileDO::getType, reqVO.getType())
                 .betweenIfPresent(FileDO::getCreateTime, reqVO.getCreateTime())

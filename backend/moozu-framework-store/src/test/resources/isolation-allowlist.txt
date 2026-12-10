@@ -22,8 +22,7 @@ cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiv
 cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveTencentSmsStatus 上游原有：短信平台回调，不带租户头
 cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveHuaweiSmsStatus 上游原有：短信平台回调，不带租户头
 cn.iocoder.yudao.module.system.controller.admin.sms.SmsCallbackController#receiveQiniuSmsStatus 上游原有：短信平台回调，不带租户头
-cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getTenantIdByName 上游原有：登录前按租户名查租户编号（可枚举租户名，风险点）
-cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getSimpleTenantList 上游原有：登录前的租户下拉列表（会暴露全部租户名，风险点，生产应关闭）
+cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getTenantIdByName 上游原有：登录前按租户名查租户编号（可枚举租户名）；moozu 补丁已加按 IP 限流（10 次/分钟），生产优先用 get-by-website
 cn.iocoder.yudao.module.system.controller.admin.tenant.TenantController#getTenantByWebsite 上游原有：按域名识别租户
 cn.iocoder.yudao.module.system.controller.app.tenant.AppTenantController#getTenantByWebsite 上游原有：按域名识别租户（用户端）
 cn.iocoder.yudao.module.system.dal.dataobject.dict.DictDataDO#* 上游原有：字典为平台级数据
@@ -47,14 +46,14 @@ cn.iocoder.yudao.module.system.dal.mysql.oauth2.OAuth2RefreshTokenMapper#deleteB
 cn.iocoder.yudao.module.system.job.token.TokenCleanJob#execute 上游原有：平台级定时任务，清理全部租户的过期令牌
 
 # ===================== 芋道 infra 模块（上游原有） =====================
-cn.iocoder.yudao.module.infra.controller.admin.file.FileController#getFileContent 上游原有：文件下载（@PermitAll，按 configId + 路径访问，风险点：文件不按租户隔离）
+cn.iocoder.yudao.module.infra.controller.admin.file.FileController#getFileContent 上游原有：文件下载（@PermitAll 以便公开文件匿名访问）；moozu 补丁：非公开文件在方法内要求登录，且路径必须属于登录用户的租户（FileTenantPathUtils.canRead）
 cn.iocoder.yudao.module.infra.dal.dataobject.codegen.CodegenColumnDO#* 上游原有：代码生成平台级
 cn.iocoder.yudao.module.infra.dal.dataobject.codegen.CodegenTableDO#* 上游原有：代码生成平台级
 cn.iocoder.yudao.module.infra.dal.dataobject.config.ConfigDO#* 上游原有：参数配置平台级
 cn.iocoder.yudao.module.infra.dal.dataobject.db.DataSourceConfigDO#* 上游原有：数据源配置平台级
 cn.iocoder.yudao.module.infra.dal.dataobject.file.FileConfigDO#* 上游原有：文件存储配置平台级
-cn.iocoder.yudao.module.infra.dal.dataobject.file.FileContentDO#* 上游原有：数据库存储的文件内容，不分租户（风险点，见 FileDO）
-cn.iocoder.yudao.module.infra.dal.dataobject.file.FileDO#* 上游原有：文件记录不分租户（风险点：对象存储路径未按租户隔离，正式上线前要改）
+cn.iocoder.yudao.module.infra.dal.dataobject.file.FileContentDO#* 上游原有：数据库存储的文件内容，表无 tenant_id；按存储路径前缀（tenant-<租户>/）隔离，读取经 FileController 校验；待主线补 tenant_id 列
+cn.iocoder.yudao.module.infra.dal.dataobject.file.FileDO#* 上游原有：文件记录表无 tenant_id；moozu 补丁按存储路径前缀（tenant-<租户>/、public/tenant-<租户>/）隔离，FileServiceImpl 查询 / 删除按当前租户过滤；待主线补 tenant_id 列后去掉 @TenantIgnore
 cn.iocoder.yudao.module.infra.dal.dataobject.job.JobDO#* 上游原有：定时任务定义平台级
 cn.iocoder.yudao.module.infra.dal.dataobject.job.JobLogDO#* 上游原有：定时任务日志平台级
 cn.iocoder.yudao.module.infra.dal.mysql.job.JobLogMapper#deleteByCreateTimeLt 上游原有：${} 动态 SQL 批量清理任务日志（常量参数）

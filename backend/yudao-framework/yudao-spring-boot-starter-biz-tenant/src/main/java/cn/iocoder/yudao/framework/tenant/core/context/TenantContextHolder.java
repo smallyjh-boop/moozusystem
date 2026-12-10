@@ -13,12 +13,29 @@ public class TenantContextHolder {
     /**
      * 当前租户编号
      */
-    private static final ThreadLocal<Long> TENANT_ID = new TransmittableThreadLocal<>();
+    private static final ThreadLocal<Long> TENANT_ID = nonInheritable();
 
     /**
      * 是否忽略租户
      */
-    private static final ThreadLocal<Boolean> IGNORE = new TransmittableThreadLocal<>();
+    private static final ThreadLocal<Boolean> IGNORE = nonInheritable();
+
+    /**
+     * moozu 补丁：不随"创建线程"继承的 TTL，跨线程只能通过 TtlRunnable / TtlCallable / TtlExecutors 显式传递
+     * （@Async 已由 YudaoAsyncAutoConfiguration 用 TtlRunnable 包装）。
+     *
+     * TransmittableThreadLocal 默认继承自 InheritableThreadLocal：普通线程池的工作线程如果在 A 租户的请求里被懒创建，
+     * 会永久带着 A 租户（或 ignore=true），之后执行其它任务时静默使用 A 租户。关掉继承后，
+     * 没有显式传递上下文的新线程访问租户表会直接报错（缺上下文即报错）。
+     */
+    private static <T> ThreadLocal<T> nonInheritable() {
+        return new TransmittableThreadLocal<>() {
+            @Override
+            protected T childValue(T parentValue) {
+                return null;
+            }
+        };
+    }
 
     /**
      * 获得租户编号

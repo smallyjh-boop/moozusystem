@@ -15,6 +15,7 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -474,30 +475,79 @@ class CrossTenantStoreIsolationTest extends BaseDbUnitTest {
         assertInstanceOf(NullPointerException.class, rootCause(e));
     }
 
-    /**
-     * 芋道原有风险（记录，不在本任务修改上游）：TenantBaseDO.tenantId 没有 insertStrategy/updateStrategy 限制，
-     * 实体上显式设置的 tenantId 会进入 INSERT（TenantLineInnerInterceptor 发现列已存在就不再填充）和 UPDATE 的 SET，
-     * 可以把数据写到 / 挪到别的租户。防线：ArchUnit 规则禁止 moozu 模块调用 setTenantId、禁止 VO 带 tenantId 字段。
-     */
-    @Test
-    void upstreamRisk_explicitTenantIdOnEntityOverridesContext() {
+    private LegalEntityDO newEntity(String name, Long tenantId) {
         LegalEntityDO entity = new LegalEntityDO();
-        entity.setName("越权主体");
+        entity.setName(name);
         entity.setEntityType(1);
         entity.setCountryCode("CN");
         entity.setStatus(0);
-        entity.setTenantId(T2);
-        TenantUtils.execute(T1, () -> legalEntityMapper.insert(entity));
-        assertEquals(T2, longOf(raw("moozu_legal_entity", entity.getId()), "tenant_id"),
-                "上游行为变化：显式 tenantId 不再生效，请把本测试改成断言 tenant_id 来自上下文");
+        entity.setTenantId(tenantId);
+        return entity;
+    }
 
+    private static void assertCrossTenantWriteRejected(Executable write) {
+        Throwable e = assertThrows(Exception.class, write);
+        Throwable root = rootCause(e);
+        assertInstanceOf(IllegalStateException.class, root, String.valueOf(root));
+        assertTrue(root.getMessage().contains("禁止跨租户写入"), root.getMessage());
+    }
+
+    /**
+     * 已修复（芋道原有风险，见 backend/UPSTREAM.md "租户写入守卫"）：实体上显式设置的 tenantId 会进入 INSERT
+     * （TenantLineInnerInterceptor 发现列已存在就不再填充）和 UPDATE 的 SET，可以把数据写到 / 挪到别的租户。
+     * 现在 TenantWriteGuardInnerInterceptor 在有租户上下文且未 ignore 时，要求显式写入的 tenant_id 等于上下文租户。
+     */
+    @Test
+    void fixed_explicitTenantIdOnEntityCannotOverrideContext() {
+        // INSERT：显式写别的租户 → 拒绝，且没有落库
+        LegalEntityDO foreign = newEntity("越权主体", T2);
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.insert(foreign)));
+        assertTrue(jdbc.queryForList("SELECT id FROM moozu_legal_entity WHERE name = '越权主体'").isEmpty());
+        // 批量 INSERT：逐条检查
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.insertBatch(
+                List.of(newEntity("批量1", T1), newEntity("批量2", T2)))));
+        // INSERT：与上下文一致或为空 → 正常，tenant_id 为上下文租户
+        LegalEntityDO same = newEntity("同租户", T1);
+        TenantUtils.execute(T1, () -> legalEntityMapper.insert(same));
+        assertEquals(T1, longOf(raw("moozu_legal_entity", same.getId()), "tenant_id"));
+        LegalEntityDO empty = newEntity("空租户", null);
+        TenantUtils.execute(T1, () -> legalEntityMapper.insert(empty));
+        assertEquals(T1, longOf(raw("moozu_legal_entity", empty.getId()), "tenant_id"));
+
+        // updateById：把自己的数据挪到别的租户 → 拒绝，行不变
         Long ownId = tenantRows.get("moozu_legal_entity").get(T1);
         LegalEntityDO move = new LegalEntityDO();
         move.setId(ownId);
         move.setTenantId(T2);
-        TenantUtils.execute(T1, () -> legalEntityMapper.updateById(move));
-        assertEquals(T2, longOf(raw("moozu_legal_entity", ownId), "tenant_id"),
-                "上游行为变化：updateById 不再能改 tenant_id，请把本测试改成断言不变");
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.updateById(move)));
+        assertEquals(T1, longOf(raw("moozu_legal_entity", ownId), "tenant_id"));
+        // updateById 带一致的 tenantId（如先查后改）→ 正常
+        LegalEntityDO keep = new LegalEntityDO();
+        keep.setId(ownId);
+        keep.setTenantId(T1);
+        keep.setName("改名");
+        assertEquals(1, TenantUtils.execute(T1, () -> legalEntityMapper.updateById(keep)));
+
+        // update(wrapper) 的 SET tenant_id：参数形式、字面量形式都拒绝
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.update(
+                new UpdateWrapper<LegalEntityDO>().set("tenant_id", T2).eq("id", ownId))));
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.update(
+                new UpdateWrapper<LegalEntityDO>().setSql("tenant_id = " + T2).eq("id", ownId))));
+        assertCrossTenantWriteRejected(() -> TenantUtils.execute(T1, () -> legalEntityMapper.update(
+                new UpdateWrapper<LegalEntityDO>().setSql("tenant_id = NULL").eq("id", ownId))));
+        assertEquals(T1, longOf(raw("moozu_legal_entity", ownId), "tenant_id"));
+        // 门店级表同样受保护
+        Long ownRoom = rows.get("moozu_room").get(s(T1, 1));
+        assertCrossTenantWriteRejected(() -> in(T1, s(T1, 1), () -> roomMapper.update(
+                new UpdateWrapper<RoomDO>().set("tenant_id", T2).eq("id", ownRoom))));
+        assertEquals(T1, longOf(raw("moozu_room", ownRoom), "tenant_id"));
+
+        // 平台显式跨租户写（executeIgnore）放行
+        LegalEntityDO platformMove = new LegalEntityDO();
+        platformMove.setId(ownId);
+        platformMove.setTenantId(T2);
+        assertEquals(1, TenantUtils.execute(T1, () -> TenantUtils.executeIgnore(() -> legalEntityMapper.updateById(platformMove))));
+        assertEquals(T2, longOf(raw("moozu_legal_entity", ownId), "tenant_id"));
     }
 
     // ========== 平台级（@TenantIgnore）Mapper ==========

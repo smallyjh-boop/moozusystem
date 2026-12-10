@@ -16,8 +16,16 @@ public class TransmittableThreadLocalSecurityContextHolderStrategy implements Se
 
     /**
      * 使用 TransmittableThreadLocal 作为上下文
+     *
+     * moozu 补丁：不随"创建线程"继承（只经 TtlRunnable / TtlExecutors 显式传递），
+     * 避免线程池里懒创建的工作线程永久带着某个登录用户（及其租户）
      */
-    private static final ThreadLocal<SecurityContext> CONTEXT_HOLDER = new TransmittableThreadLocal<>();
+    private static final ThreadLocal<SecurityContext> CONTEXT_HOLDER = new TransmittableThreadLocal<>() {
+        @Override
+        protected SecurityContext childValue(SecurityContext parentValue) {
+            return null;
+        }
+    };
 
     @Override
     public void clearContext() {

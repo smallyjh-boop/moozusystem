@@ -1,9 +1,8 @@
 package cn.iocoder.yudao.module.store.isolation;
 
-import cn.iocoder.yudao.framework.mybatis.core.util.MyBatisUtils;
 import cn.iocoder.yudao.framework.store.config.MoozuStoreAutoConfiguration;
 import cn.iocoder.yudao.framework.tenant.config.TenantProperties;
-import cn.iocoder.yudao.framework.tenant.core.db.TenantDatabaseInterceptor;
+import cn.iocoder.yudao.framework.tenant.config.YudaoTenantAutoConfiguration;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -12,7 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
 
 /**
- * 隔离集成测试的 MyBatis 拦截器：与生产一致——租户拦截器在下标 0（同 YudaoTenantAutoConfiguration），
+ * 隔离集成测试的 MyBatis 拦截器：与生产一致——租户拦截器在下标 0、租户写入守卫（直接调用 YudaoTenantAutoConfiguration 的注册代码），
  * 门店拦截器由 MoozuStoreAutoConfiguration 的同一段代码插到分页插件之前。
  *
  * 单元测试开启了懒加载，这里必须 @Lazy(false)，否则拦截器不会注册，测试会在"没有隔离"的情况下空跑。
@@ -23,9 +22,8 @@ public class IsolationDbTestConfiguration {
     @Bean
     @Lazy(false)
     public TenantLineInnerInterceptor tenantLineInnerInterceptor(MybatisPlusInterceptor interceptor) {
-        TenantLineInnerInterceptor inner = new TenantLineInnerInterceptor(new TenantDatabaseInterceptor(new TenantProperties()));
-        MyBatisUtils.addInterceptor(interceptor, inner, 0);
-        return inner;
+        // 与生产同一段代码：租户拦截器（下标 0）+ 租户写入守卫
+        return new YudaoTenantAutoConfiguration().tenantLineInnerInterceptor(new TenantProperties(), interceptor);
     }
 
     @Bean

@@ -49,7 +49,12 @@
 - 新增 @TenantIgnore / @StoreIgnore / @InterceptorIgnore / executeIgnore / setIgnore(true)、手写 SQL 缺 tenant_id/store_id 条件、动态拼接 SQL，必须登记 `backend/moozu-framework-store/src/test/resources/isolation-allowlist.txt`（类#方法 理由），否则 CI 失败；删代码要同步删条目
 - 新表规范由 `MigrationConventionTest` 检查（V2+）；平台级表登记 `schema-conventions.txt` 或表注释写"平台级"
 - 新增 moozu-module-* 要加进 CI 的 `-pl` 列表（ArchUnit 只扫已编译的 moozu 模块）
-- 芋道原有风险（T2 发现，未改上游）：TenantContextHolder 会被新线程继承（普通线程池可能串租户，如 CacheUtils 异步刷新）；实体显式 tenantId 会进 INSERT/UPDATE（越过上下文，已用 ArchUnit 禁止 moozu 模块 setTenantId、VO 带 tenantId）；SmsCodeDO 表有 tenant_id 却 @TenantIgnore；FileDO 不分租户；@TenantIgnore 接口未带租户头时整请求忽略租户；@InterceptorIgnore(tenantLine) 会同时关掉门店拦截器
+- 芋道原有风险（T2 发现）：
+  - 【已修复】TenantContextHolder（及 Security 上下文）随新线程继承：改为不继承，跨线程只经 TtlRunnable/TtlExecutors（@Async 已包装）；CacheUtils 异步刷新线程里没有租户上下文（现有加载器都是平台级数据）
+  - 【已修复】实体显式 tenantId 进 INSERT/UPDATE：新增 `TenantWriteGuardInnerInterceptor`，有租户上下文且未 ignore 时，显式写入的 tenant_id（实体、update(wrapper) 的 SET、手写 SQL、批量写）必须等于上下文，否则抛"禁止跨租户写入"；平台跨租户写用 TenantUtils.execute(目标租户) 或 executeIgnore
+  - 【已修复（最小修复）】FileDO 不分租户且匿名可读：上传路径加 `tenant-<租户>/` 前缀，显式公开的文件为 `public/tenant-<租户>/`；下载非公开文件需登录且只能读本租户；文件记录的查/删按当前租户过滤。剩余：infra_file / infra_file_content 补 tenant_id（主线 Flyway）后去掉 @TenantIgnore；S3 类存储需私有桶 + 预签名读；会员端（app-api）没有私有文件下载接口；修补前上传的无前缀文件租户用户读不到
+  - 【已修复】登录前枚举租户：simple-list 改为需登录 + system:tenant:query；get-id-by-name 登录页依赖，保留匿名但按 IP 限流 10 次/分钟，生产建议用 get-by-website
+  - 未修：SmsCodeDO 表有 tenant_id 却 @TenantIgnore；@TenantIgnore 接口未带租户头时整请求忽略租户；@InterceptorIgnore(tenantLine) 会同时关掉门店拦截器（写入守卫也随之放行）
 
 - 有 store_id 列的表必须是门店级实体（隔离规范）；品牌级/平台级表里表示"某门店"的列不能叫 store_id（如 occurred_store_id、migrated_store_id）
 - 隔离扫描器的建表模型支持 RENAME COLUMN；H2 测试建表脚本 `moozu-module-store/src/test/resources/sql/create_tables.sql` 要跟 Flyway 同步维护
@@ -66,4 +71,5 @@
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
 - `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`
 - `rules-poc/`、`CLAUDE.md`、`docs/PLAN.md`、`.claude/`
+- 芋道租户隔离修复：biz-tenant（TenantContextHolder、TenantWriteGuardInnerInterceptor、YudaoTenantAutoConfiguration）、security（TransmittableThreadLocalSecurityContextHolderStrategy）、infra 文件（FileController、FileServiceImpl、FileTenantPathUtils、FileMapper、上传 VO）、system（TenantController、OAuth2TokenServiceImpl、pom 加 protection），补丁清单见 `backend/UPSTREAM.md`
 - T6：`backend/moozu-module-edge/`、Flyway V2.3.0、`moozu-module-trade`（TradeClock.callAt、TradeOrigin、origin 字段）、`application-local.yaml`（moozu.edge）、`backend/scripts/e2e/offline_drill_e2e.py`、`start_offline_drill_server.sh`、`gateway-poc/`

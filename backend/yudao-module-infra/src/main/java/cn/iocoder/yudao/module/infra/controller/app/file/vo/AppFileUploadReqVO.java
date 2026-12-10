@@ -19,6 +19,9 @@ public class AppFileUploadReqVO {
     @Schema(description = "文件目录", example = "XXX/YYY")
     private String directory;
 
+    @Schema(description = "是否公开（允许匿名读取，例如头像、品牌 logo）；默认不公开，只有本租户登录用户可读", example = "false")
+    private Boolean publicAccess;
+
     @AssertTrue(message = "文件目录不正确")
     @JsonIgnore
     public boolean isDirectoryValid() {

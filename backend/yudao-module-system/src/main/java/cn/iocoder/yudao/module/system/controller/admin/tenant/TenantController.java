@@ -7,6 +7,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.excel.core.util.ExcelUtils;
+import cn.iocoder.yudao.framework.ratelimiter.core.annotation.RateLimiter;
+import cn.iocoder.yudao.framework.ratelimiter.core.keyresolver.impl.ClientIpRateLimiterKeyResolver;
 import cn.iocoder.yudao.framework.tenant.core.aop.TenantIgnore;
 import cn.iocoder.yudao.module.system.controller.admin.tenant.vo.tenant.TenantPageReqVO;
 import cn.iocoder.yudao.module.system.controller.admin.tenant.vo.tenant.TenantRespVO;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static cn.iocoder.yudao.framework.apilog.core.enums.OperateTypeEnum.EXPORT;
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -41,9 +44,14 @@ public class TenantController {
     @Resource
     private TenantService tenantService;
 
+    /**
+     * moozu 补丁：登录页按租户名换租户编号，登录前可用，所以仍 @PermitAll；但可被用来枚举租户名，
+     * 加按客户端 IP 限流（每分钟 10 次）。生产优先用 get-by-website（按域名识别租户），不让用户输入租户名。
+     */
     @GetMapping("/get-id-by-name")
     @PermitAll
     @TenantIgnore
+    @RateLimiter(time = 1, timeUnit = TimeUnit.MINUTES, count = 10, keyResolver = ClientIpRateLimiterKeyResolver.class)
     @Operation(summary = "使用租户名，获得租户编号", description = "登录界面，根据用户的租户名，获得租户编号")
     @Parameter(name = "name", description = "租户名", required = true, example = "1024")
     public CommonResult<Long> getTenantIdByName(@RequestParam("name") String name) {
@@ -51,10 +59,12 @@ public class TenantController {
         return success(tenant != null ? tenant.getId() : null);
     }
 
+    /**
+     * moozu 补丁：原来登录前可用（@PermitAll + @TenantIgnore），会暴露全部租户名。改为需登录且有平台的租户查询权限
+     */
     @GetMapping({ "simple-list" })
-    @PermitAll
-    @TenantIgnore
-    @Operation(summary = "获取租户精简信息列表", description = "只包含被开启的租户，用于【首页】功能的选择租户选项")
+    @PreAuthorize("@ss.hasPermission('system:tenant:query')")
+    @Operation(summary = "获取租户精简信息列表", description = "只包含被开启的租户，用于平台管理员选择租户；需登录且有租户查询权限")
     public CommonResult<List<TenantRespVO>> getSimpleTenantList() {
         List<TenantDO> list = tenantService.getTenantListByStatus(CommonStatusEnum.ENABLE.getStatus());
         return success(convertList(list, tenantDO ->
