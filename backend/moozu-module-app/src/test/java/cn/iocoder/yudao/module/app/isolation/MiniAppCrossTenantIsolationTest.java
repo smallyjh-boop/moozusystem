@@ -226,8 +226,14 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
         for (Long other : others(t, 11L)) {
             assertEquals(0, in(T1, 11L, () -> roomTokenMapper.revoke(other)), "跨店吊销");
             assertEquals(0, in(T1, 11L, () -> roomTokenMapper.touch(other, T0)), "跨店 touch");
+            assertEquals(0, in(T1, 11L, () -> roomTokenMapper.attachMember(other, 1L, 77L, "x")), "跨店补记会员");
             assertEquals(0, ((Number) raw(t, other).get("revoked")).intValue());
+            assertNull(raw(t, other).get("member_id"));
         }
+        assertEquals(1, in(T1, 11L, () -> roomTokenMapper.attachMember(row(t, 11L), 1L, 77L, "x")));
+        assertEquals(0, in(T1, 11L, () -> roomTokenMapper.attachMember(row(t, 11L), 2L, 88L, "y")), "已有会员不覆盖");
+        assertEquals(77L, ((Number) raw(t, row(t, 11L)).get("member_id")).longValue());
+        assertEquals(SAME_OPEN_ID, raw(t, row(t, 11L)).get("open_id"), "已有 openid 不覆盖");
         assertEquals(1, in(T1, 11L, () -> roomTokenMapper.revoke(row(t, 11L))));
     }
 

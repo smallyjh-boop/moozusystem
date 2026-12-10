@@ -78,7 +78,7 @@
 |---|---|---|---|---|
 | 37 | 商品门店未设置时 | 默认上架 | 品牌、门店 | `service.product.defaultOnShelf`（true） |
 | 38 | 房型预订容量 | 时段重叠就占一间（保守） | 不可调整 | 防超订；精确容量算法列入以后 |
-| 39 | 爽约 / 取消 | 爽约没收定金；取消退定金 | 品牌、门店 | `service.reservation.forfeitDepositOnNoShow`（true）、`service.reservation.freeCancelMinutes`（0 = 取消一律退；>0 时开始前不足该分钟数取消的没收）、保留时间 `service.reservation.holdMinutes`（15）；前台取消时也可逐单指定 |
+| 39 | 爽约 / 取消 | 爽约没收定金；取消退定金 | 品牌、门店 | `service.reservation.forfeitDepositOnNoShow`（true）、`service.reservation.freeCancelMinutes`（0 = 取消一律退；>0 时开始前不足该分钟数取消的没收）、保留时间 `service.reservation.holdMinutes`（15）；前台取消时也可逐单指定；前台可手动标记爽约（已过保留时间，或经理强制），定金按同一配置没收 / 退回并写审计 |
 | 40 | 定金抵扣 | 必须整额，不支持部分抵扣或差额退款 | 不可调整 | 资金规则，部分抵扣是新功能 |
 | 41 | 挂账逾期 | 过了到期日（月末 + 账期天数）未结清；有逾期时暂停挂账 | 暂停开关：品牌；账期天数：按挂账单位 | `service.corp.blockWhenOverdue`（true） |
 | 42 | 挂账还款 | 按挂账先后核销 | 不可调整 | 会计核销规则；指定对账单核销是新功能 |

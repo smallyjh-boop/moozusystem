@@ -116,7 +116,7 @@ import { ElMessage } from 'element-plus'
 import * as AuditApi from '@/api/moozu/audit'
 import type { AnomalyVO } from '@/api/moozu/audit'
 import { fmtMoney } from '@/views/moozu/common'
-import { todayStr } from '@/views/moozu/backoffice/labels'
+import { useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'AuditAnomaly' })
@@ -135,7 +135,7 @@ const STATUSES: Record<string, string> = {
   RESOLVED: '已解决'
 }
 
-const date = ref(todayStr())
+const date = useStoreDay()
 const type = ref('')
 const status = ref('')
 const list = ref<AnomalyVO[]>([])

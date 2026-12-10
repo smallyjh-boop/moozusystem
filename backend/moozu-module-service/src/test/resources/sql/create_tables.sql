@@ -290,6 +290,31 @@ CREATE TABLE IF NOT EXISTS "moozu_svc_reservation_lock" (
     PRIMARY KEY ("id")
 );
 
+CREATE TABLE IF NOT EXISTS "moozu_svc_reservation_audit" (
+    "id" bigint NOT NULL,
+    "tenant_id" bigint NOT NULL,
+    "store_id" bigint NOT NULL,
+    "reservation_id" bigint NOT NULL,
+    "reservation_no" varchar(32) NOT NULL,
+    "action" varchar(16) NOT NULL,
+    "forced" boolean NOT NULL DEFAULT FALSE,
+    "reason" varchar(255) NOT NULL,
+    "status_before" varchar(16) NOT NULL,
+    "deposit_status_before" varchar(16) NULL,
+    "deposit_status_after" varchar(16) NULL,
+    "deposit_amount" bigint NOT NULL DEFAULT 0,
+    "hold_until_utc" timestamp(3) NULL,
+    "business_date" date NOT NULL,
+    "occurred_at_utc" timestamp(3) NOT NULL,
+    "operator_user_id" bigint NULL,
+    "creator" varchar(64) DEFAULT '',
+    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updater" varchar(64) DEFAULT '',
+    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "deleted" bit NOT NULL DEFAULT FALSE,
+    PRIMARY KEY ("id")
+);
+
 CREATE TABLE IF NOT EXISTS "moozu_svc_corp_customer" (
     "id" bigint NOT NULL,
     "tenant_id" bigint NOT NULL,

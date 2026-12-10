@@ -306,6 +306,29 @@ class PayCrossStoreIsolationTest extends BaseDbUnitTest {
             assertEquals(rows.get("moozu_pay_print_job").get(11L), moozuPayPrintJobMapper.selectByMsgId("print-1").getId());
             return null;
         });
+        // 按营业日分页（B2）：每家门店都有同一营业日、同一状态的行，只能列出本店那一行
+        for (int t = 0; t < 2; t++) {
+            long tenant = t == 0 ? T1 : T2;
+            for (long store : STORES[t]) {
+                in(tenant, store, () -> {
+                    cn.iocoder.yudao.framework.common.pojo.PageParam page = new cn.iocoder.yudao.framework.common.pojo.PageParam();
+                    var orders = moozuPayOrderMapper.selectPageByBusinessDate(page, DAY, "PAYING", "WECHAT");
+                    assertEquals(1L, orders.getTotal());
+                    assertEquals(rows.get("moozu_pay_order").get(store), orders.getList().get(0).getId());
+                    var refunds = moozuPayRefundMapper.selectPageByBusinessDate(page, DAY, null, null);
+                    assertEquals(1L, refunds.getTotal());
+                    assertEquals(rows.get("moozu_pay_refund").get(store), refunds.getList().get(0).getId());
+                    var groupons = moozuPayGrouponMapper.selectPageByBusinessDate(page, DAY, "REDEEMING", "MEITUAN");
+                    assertEquals(1L, groupons.getTotal());
+                    assertEquals(rows.get("moozu_pay_groupon").get(store), groupons.getList().get(0).getId());
+                    // 过滤条件生效
+                    assertEquals(0L, moozuPayOrderMapper.selectPageByBusinessDate(page, DAY, "SUCCESS", null).getTotal());
+                    assertEquals(0L, moozuPayRefundMapper.selectPageByBusinessDate(page, DAY.plusDays(1), null, null).getTotal());
+                    assertEquals(0L, moozuPayGrouponMapper.selectPageByBusinessDate(page, DAY, null, "DOUYIN").getTotal());
+                    return null;
+                });
+            }
+        }
         // 品牌级：只看本租户
         for (long tenant : List.of(T1, T2)) {
             TenantUtils.execute(tenant, () -> {

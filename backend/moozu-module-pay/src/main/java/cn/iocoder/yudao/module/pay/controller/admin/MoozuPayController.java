@@ -1,6 +1,8 @@
 package cn.iocoder.yudao.module.pay.controller.admin;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.CouponInfo;
@@ -158,6 +160,17 @@ public class MoozuPayController {
         return success(moozuPayOrderService.listByBill(billId));
     }
 
+    @GetMapping("/order/page")
+    @Operation(summary = "本店支付单按营业日分页（可选状态 PAYING / SUCCESS / CLOSED / FAILED、通道）")
+    @PreAuthorize("@ss.hasPermission('pay:order:query')")
+    public CommonResult<PageResult<MoozuPayOrderDO>> pageOrders(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "channel", required = false) String channel,
+            @Valid PageParam page) {
+        return success(moozuPayOrderService.page(businessDate, blankToNull(status), blankToNull(channel), page));
+    }
+
     @PostMapping("/order/profit-share")
     @Operation(summary = "分账")
     @PreAuthorize("@ss.hasPermission('pay:order:profit-share')")
@@ -196,6 +209,17 @@ public class MoozuPayController {
         return success(moozuGrouponService.listByBill(billId));
     }
 
+    @GetMapping("/groupon/page")
+    @Operation(summary = "本店团购核销记录按营业日分页（可选状态 REDEEMING / REDEEMED / FAILED / REVOKED、平台）")
+    @PreAuthorize("@ss.hasPermission('pay:groupon:query')")
+    public CommonResult<PageResult<MoozuPayGrouponDO>> pageGroupons(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "platform", required = false) String platform,
+            @Valid PageParam page) {
+        return success(moozuGrouponService.page(businessDate, blankToNull(status), blankToNull(platform), page));
+    }
+
     // ==================== 退款 ====================
 
     @PostMapping("/refund/create")
@@ -216,6 +240,28 @@ public class MoozuPayController {
     public CommonResult<RefundOverview> listRefunds(@RequestParam("billId") Long billId) {
         return success(new RefundOverview(moozuPayRefundService.listByBill(billId),
                 moozuPayRefundService.refundableByBill(billId)));
+    }
+
+    @GetMapping("/refund/page")
+    @Operation(summary = "本店退款单按营业日分页（可选状态 PROCESSING / SUCCESS / FAILED、收款方式）")
+    @PreAuthorize("@ss.hasPermission('pay:refund:query')")
+    public CommonResult<PageResult<MoozuPayRefundDO>> pageRefunds(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "method", required = false) String method,
+            @Valid PageParam page) {
+        return success(moozuPayRefundService.page(businessDate, blankToNull(status), blankToNull(method), page));
+    }
+
+    @GetMapping("/refund/refundable")
+    @Operation(summary = "账单每笔收款的可退余额（按收款记录即时计算，从未退过款的收款也返回）")
+    @PreAuthorize("@ss.hasPermission('pay:refund:query')")
+    public CommonResult<List<MoozuPayRefundableDO>> refundable(@RequestParam("billId") Long billId) {
+        return success(moozuPayRefundService.refundableByBill(billId));
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
     }
 
     // ==================== 对账 / 审计 ====================

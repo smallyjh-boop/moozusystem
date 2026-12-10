@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.pay.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.pay.dal.dataobject.*;
@@ -34,6 +36,13 @@ public interface MoozuPayGrouponMapper extends BaseMapperX<MoozuPayGrouponDO> {
     default List<MoozuPayGrouponDO> selectListByBusinessDateAndPlatform(LocalDate date, String platform) {
         return selectList(new LambdaQueryWrapperX<MoozuPayGrouponDO>().eq(MoozuPayGrouponDO::getBusinessDate, date)
                 .eq(MoozuPayGrouponDO::getPlatform, platform));
+    }
+
+    /** 按营业日分页（可选状态、平台），新的在前（B2） */
+    default PageResult<MoozuPayGrouponDO> selectPageByBusinessDate(PageParam page, LocalDate date, String status, String platform) {
+        return selectPage(page, new LambdaQueryWrapperX<MoozuPayGrouponDO>().eq(MoozuPayGrouponDO::getBusinessDate, date)
+                .eqIfPresent(MoozuPayGrouponDO::getStatus, status).eqIfPresent(MoozuPayGrouponDO::getPlatform, platform)
+                .orderByDesc(MoozuPayGrouponDO::getCreatedAtUtc).orderByDesc(MoozuPayGrouponDO::getId));
     }
 
     /** 平台已核销（记核销流水号），仍待入账 */

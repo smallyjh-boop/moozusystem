@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.pay.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.pay.dal.dataobject.*;
@@ -31,6 +33,13 @@ public interface MoozuPayOrderMapper extends BaseMapperX<MoozuPayOrderDO> {
     default List<MoozuPayOrderDO> selectListByBusinessDate(LocalDate date) {
         return selectList(new LambdaQueryWrapperX<MoozuPayOrderDO>().eq(MoozuPayOrderDO::getBusinessDate, date)
                 .orderByAsc(MoozuPayOrderDO::getCreatedAtUtc));
+    }
+
+    /** 按营业日分页（可选状态、通道），新的在前（B2） */
+    default PageResult<MoozuPayOrderDO> selectPageByBusinessDate(PageParam page, LocalDate date, String status, String channel) {
+        return selectPage(page, new LambdaQueryWrapperX<MoozuPayOrderDO>().eq(MoozuPayOrderDO::getBusinessDate, date)
+                .eqIfPresent(MoozuPayOrderDO::getStatus, status).eqIfPresent(MoozuPayOrderDO::getChannel, channel)
+                .orderByDesc(MoozuPayOrderDO::getCreatedAtUtc).orderByDesc(MoozuPayOrderDO::getId));
     }
 
     /** 待补单：支付中，或已支付待入账 */

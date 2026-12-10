@@ -18,7 +18,8 @@
         <text class="now-title" data-testid="now-playing">
           {{ nowPlaying ? nowPlaying.title + ' - ' + nowPlaying.artist : t('karaoke.nothing') }}
         </text>
-        <view class="controls">
+        <view v-if="!canControl" class="muted no-control" data-testid="karaoke-no-control">{{ t('karaoke.noControl') }}</view>
+        <view v-else class="controls" data-testid="karaoke-controls">
           <view v-if="can('PLAY') && paused" class="btn btn-small" @click="control('PLAY')">{{ t('karaoke.play') }}</view>
           <view v-if="can('PAUSE') && !paused" class="btn btn-small btn-ghost" @click="control('PAUSE')">
             {{ t('karaoke.pause') }}
@@ -70,10 +71,10 @@
             <text class="muted"> {{ e.artist }}</text>
           </view>
           <view>
-            <text v-if="can('QUEUE_TOP') && i > 0" class="btn btn-small btn-ghost" @click="top(e.entryId)">
+            <text v-if="canControl && can('QUEUE_TOP') && i > 0" class="btn btn-small btn-ghost" @click="top(e.entryId)">
               {{ t('karaoke.top') }}
             </text>
-            <text v-if="can('QUEUE_REMOVE')" class="btn btn-small btn-danger" @click="remove(e.entryId)">
+            <text v-if="canControl && can('QUEUE_REMOVE')" class="btn btn-small btn-danger" @click="remove(e.entryId)">
               {{ t('karaoke.remove') }}
             </text>
           </view>
@@ -92,6 +93,7 @@ import {
   addSong,
   getQueue,
   karaokeCapabilities,
+  karaokeControlPermission,
   playbackControl,
   removeSong,
   searchSongs,
@@ -107,6 +109,8 @@ import { errorText } from '@/utils/errors'
 import { currentRoom } from './room-cache'
 
 const caps = ref<RoomCapabilities | null>(null)
+/** 切歌 / 删歌 / 置顶 / 播放控制权限（门店配置 BOUND_MEMBER 时只有本单绑定的会员有）；查询失败按无权限处理 */
+const canControl = ref(false)
 const sessionId = ref<Id | undefined>()
 const tab = ref<'search' | 'queue'>('search')
 const keyword = ref('')
@@ -132,6 +136,7 @@ onLoad(async () => {
     const room = await currentRoom(true)
     sessionId.value = room.sessionId
     caps.value = await karaokeCapabilities()
+    await refreshPermission()
     await search()
     await refreshQueue()
   } catch (e) {
@@ -143,6 +148,8 @@ onLoad(async () => {
 
 // TODO 改为订阅 WebSocket 推送（点歌层接 NATS 后）；当前 3 秒轮询，页面隐藏时停
 onShow(() => {
+  // 从会员中心绑定会员回来后重新判断权限
+  if (caps.value) refreshPermission()
   if (!timer) timer = setInterval(() => refreshQueue().catch(() => undefined), 3000)
 })
 const stop = () => {
@@ -151,6 +158,14 @@ const stop = () => {
 }
 onHide(stop)
 onUnload(stop)
+
+async function refreshPermission() {
+  try {
+    canControl.value = await karaokeControlPermission()
+  } catch {
+    canControl.value = false
+  }
+}
 
 async function refreshQueue() {
   if (!sessionId.value) return
@@ -199,6 +214,10 @@ const control = (a: PlaybackAction) => act(() => playbackControl(a), t('karaoke.
 }
 .controls .btn-small {
   margin: 0;
+}
+.no-control {
+  font-size: 12px;
+  line-height: 1.5;
 }
 .search {
   display: flex;

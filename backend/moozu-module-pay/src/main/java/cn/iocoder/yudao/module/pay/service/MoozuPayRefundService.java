@@ -371,8 +371,51 @@ public class MoozuPayRefundService {
         return moozuPayRefundMapper.selectListByBillId(billId);
     }
 
+    /** 本店按营业日分页（可选状态、收款方式） */
+    public cn.iocoder.yudao.framework.common.pojo.PageResult<MoozuPayRefundDO> page(java.time.LocalDate businessDate,
+            String status, String method, cn.iocoder.yudao.framework.common.pojo.PageParam page) {
+        return moozuPayRefundMapper.selectPageByBusinessDate(page, businessDate, status, method);
+    }
+
+    /**
+     * 账单每笔收款的可退余额：按收款记录即时计算（只读，不建行）。
+     * 已退过款的收款以可退余额行为准（退款时条件累加，防超退语义不变）；从未退过款的收款没有余额行，
+     * 按"实收 = 收款金额、已退 = 0"返回（id 为空）。只列可原路退的正数成功收款（现金、储值、微信 / 支付宝、团购）。
+     */
     public List<MoozuPayRefundableDO> refundableByBill(Long billId) {
-        return moozuPayRefundableMapper.selectListByBillId(billId);
+        Map<Long, MoozuPayRefundableDO> rows = new LinkedHashMap<>();
+        for (MoozuPayRefundableDO r : moozuPayRefundableMapper.selectListByBillId(billId)) {
+            rows.put(r.getPaymentId(), r);
+        }
+        List<MoozuPayRefundableDO> out = new ArrayList<>();
+        List<BillPaymentDO> payments = new ArrayList<>(billService.getPayments(billId));
+        payments.sort(Comparator.comparing(BillPaymentDO::getPaidAtUtc, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(BillPaymentDO::getId));
+        for (BillPaymentDO p : payments) {
+            if (p.getAmount() == null || p.getAmount() <= 0 || !"SUCCESS".equals(p.getStatus())
+                    || !refundableMethod(p.getMethod())) {
+                continue;
+            }
+            MoozuPayRefundableDO r = rows.remove(p.getId());
+            if (r == null) {
+                r = new MoozuPayRefundableDO();
+                r.setPaymentId(p.getId());
+                r.setBillId(p.getBillId());
+                r.setMethod(p.getMethod());
+                r.setPaidAmount(p.getAmount());
+                r.setRefundedAmount(0L);
+                r.setStoreId(p.getStoreId());
+            }
+            out.add(r);
+        }
+        out.addAll(rows.values()); // 理论上没有：余额行都对应一笔收款
+        return out;
+    }
+
+    /** 能原路退款的收款方式（与 refundPayment 的校验一致） */
+    static boolean refundableMethod(String method) {
+        return MoozuPayMethods.CASH.equals(method) || MoozuPayMethods.STORED_VALUE.equals(method)
+                || MoozuPayMethods.PAY_CHANNELS.contains(method) || MoozuPayMethods.grouponPlatform(method) != null;
     }
 
 }

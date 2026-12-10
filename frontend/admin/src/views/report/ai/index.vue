@@ -65,12 +65,12 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as AuditApi from '@/api/moozu/audit'
 import type { AiDailyReportVO } from '@/api/moozu/audit'
-import { fmtTime, statusLabel, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, statusLabel, todayStr, useStoreDay } from '@/views/moozu/backoffice/labels'
 import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'ReportAi' })
 
-const date = ref(todayStr())
+const date = useStoreDay()
 const report = ref<AiDailyReportVO | null>(null)
 const list = ref<AiDailyReportVO[]>([])
 const busy = ref(false)

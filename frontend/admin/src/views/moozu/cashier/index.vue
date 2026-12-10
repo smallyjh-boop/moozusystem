@@ -295,7 +295,7 @@ import {
   toMinorUnits,
   IdempotentAction
 } from '../common'
-import { fmtTime, rememberBill } from '../backoffice/labels'
+import { fmtTime } from '../backoffice/labels'
 import BenefitPanel from './BenefitPanel.vue'
 import ChannelPay from './ChannelPay.vue'
 import CorpPay from './CorpPay.vue'
@@ -390,13 +390,6 @@ const loadDetail = async () => {
     return
   }
   detail.value = await Api.getSession(sessionId.value)
-  if (detail.value?.bill) {
-    rememberBill({
-      billId: String(detail.value.bill.id),
-      sessionId: String(sessionId.value),
-      label: roomNos.value
-    })
-  }
   if (detail.value?.bill?.status === 'SETTLING') {
     const left = detail.value.bill.amountDue - detail.value.bill.paidAmount
     pay.amount = fmtMoney(left, 'X').replace('X ', '')
@@ -487,7 +480,7 @@ const doRevokeBenefit = (row: BillItemVO) =>
 const goRefund = () =>
   router.push({
     path: '/moozu-pay/refund',
-    query: { billId: String(bill.value.id), sessionId: String(sessionId.value) }
+    query: { billId: String(bill.value.id), businessDate: bill.value.businessDate }
   })
 
 const receipt = reactive<{ visible: boolean; data?: PrintRenderedVO }>({ visible: false })

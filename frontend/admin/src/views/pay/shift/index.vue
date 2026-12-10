@@ -196,7 +196,7 @@ import * as PayApi from '@/api/moozu/pay'
 import type { MethodLine, ShiftDailyVO, ShiftVO, ShiftViewVO } from '@/api/moozu/pay'
 import { useMoozuStore } from '@/store/modules/moozuStore'
 import { fmtMoney, toMinorUnits } from '@/views/moozu/common'
-import { fmtTime, todayStr } from '@/views/moozu/backoffice/labels'
+import { fmtTime, useStoreDay } from '@/views/moozu/backoffice/labels'
 
 defineOptions({ name: 'MoozuPayShift' })
 
@@ -238,7 +238,7 @@ const current = ref<ShiftViewVO | null>(null)
 const openingFloat = ref('0')
 const close = reactive({ countedCash: '', diffReason: '' })
 const busy = ref(false)
-const date = ref(todayStr())
+const date = useStoreDay()
 const shifts = ref<ShiftVO[]>([])
 const daily = ref<ShiftDailyVO>()
 const viewing = ref<ShiftViewVO>()

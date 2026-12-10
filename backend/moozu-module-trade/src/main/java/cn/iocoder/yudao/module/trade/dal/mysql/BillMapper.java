@@ -1,6 +1,9 @@
 package cn.iocoder.yudao.module.trade.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -8,6 +11,7 @@ import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -22,6 +26,22 @@ public interface BillMapper extends BaseMapperX<BillDO> {
 
     default List<BillDO> selectListByBusinessDate(LocalDate businessDate) {
         return selectList(BillDO::getBusinessDate, businessDate);
+    }
+
+    /**
+     * 本店按营业日分页列账单（只读，B2）：可选状态、限定会话（按包房筛选时由调用方先查出该包房的会话）；新开的在前。
+     * sessionIds 为空集合表示"没有匹配会话"，直接返回空页。
+     */
+    default PageResult<BillDO> selectPageByBusinessDate(PageParam page, LocalDate businessDate, String status,
+                                                        Collection<Long> sessionIds) {
+        if (sessionIds != null && sessionIds.isEmpty()) {
+            return PageResult.empty();
+        }
+        return selectPage(page, new LambdaQueryWrapperX<BillDO>()
+                .eq(BillDO::getBusinessDate, businessDate)
+                .eqIfPresent(BillDO::getStatus, status)
+                .inIfPresent(BillDO::getSessionId, sessionIds)
+                .orderByDesc(BillDO::getId));
     }
 
     /** 加明细前占号：只在 OPEN 时成功，与结账互斥（同一行锁） */

@@ -1,11 +1,60 @@
 <template>
   <ContentWrap>
     <el-form inline @submit.prevent>
-      <el-form-item label="账单">
+      <el-form-item label="查询方式">
+        <el-radio-group v-model="mode" data-testid="order-mode" @change="load">
+          <el-radio-button value="day">按营业日</el-radio-button>
+          <el-radio-button value="bill">按账单</el-radio-button>
+        </el-radio-group>
+      </el-form-item>
+      <template v-if="mode === 'day'">
+        <el-form-item label="营业日">
+          <el-date-picker
+            v-model="day"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :clearable="false"
+            style="width: 150px"
+            data-testid="order-day"
+            @change="loadDay(1)"
+          />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select
+            v-model="dayStatus"
+            clearable
+            placeholder="全部"
+            style="width: 110px"
+            @change="loadDay(1)"
+          >
+            <el-option label="支付中" value="PAYING" />
+            <el-option label="成功" value="SUCCESS" />
+            <el-option label="已关闭" value="CLOSED" />
+            <el-option label="失败" value="FAILED" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="通道">
+          <el-select
+            v-model="dayChannel"
+            clearable
+            placeholder="全部"
+            style="width: 100px"
+            @change="loadDay(1)"
+          >
+            <el-option label="微信" value="WECHAT" />
+            <el-option label="支付宝" value="ALIPAY" />
+          </el-select>
+        </el-form-item>
+      </template>
+      <el-form-item v-else label="账单">
         <BillPicker v-model="billId" />
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" :disabled="!billId" data-testid="order-query" @click="load"
+        <el-button
+          type="primary"
+          :disabled="mode === 'bill' && !billId"
+          data-testid="order-query"
+          @click="load"
           >查询</el-button
         >
       </el-form-item>
@@ -35,8 +84,9 @@
       class="mb-12px"
       title="同步待支付：主动向通道查询本店所有支付中的支付单、处理中的退款与团购（回调丢失时补单）。收款请在收银台操作。"
     />
-    <el-table :data="orders" size="small" data-testid="order-table" empty-text="选择账单后查询">
+    <el-table :data="orders" size="small" data-testid="order-table" empty-text="没有支付单">
       <el-table-column label="支付单号" prop="orderNo" min-width="200" />
+      <el-table-column label="账单" prop="billId" min-width="170" />
       <el-table-column label="通道" width="80">
         <template #default="{ row }">{{ CHANNEL_LABELS[row.channel] || row.channel }}</template>
       </el-table-column>
@@ -71,6 +121,15 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-pagination
+      v-if="mode === 'day' && total > pageSize"
+      class="mt-8px"
+      layout="total, prev, pager, next"
+      :total="total"
+      :page-size="pageSize"
+      :current-page="pageNo"
+      @current-change="loadDay"
+    />
   </ContentWrap>
 
   <el-dialog v-model="detailVisible" title="支付单详情" width="760px">
@@ -131,13 +190,20 @@
 </template>
 
 <script lang="ts" setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as PayApi from '@/api/moozu/pay'
 import type { PayOrderDetailVO, PayOrderVO } from '@/api/moozu/pay'
 import { fmtMoney } from '@/views/moozu/common'
 import BillPicker from '@/views/moozu/backoffice/BillPicker.vue'
-import { CHANNEL_LABELS, fmtTime, statusLabel, statusType } from '@/views/moozu/backoffice/labels'
+import {
+  CHANNEL_LABELS,
+  fmtTime,
+  statusLabel,
+  statusType,
+  useStoreDay
+} from '@/views/moozu/backoffice/labels'
+import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'MoozuPayOrder' })
 
@@ -150,9 +216,39 @@ const detail = ref<PayOrderDetailVO>()
 const detailVisible = ref(false)
 const syncing = ref(false)
 
-const load = async () => {
-  if (billId.value) orders.value = await PayApi.listPayOrdersByBill(billId.value)
+const mode = ref<'day' | 'bill'>('day')
+const day = useStoreDay()
+const dayStatus = ref('')
+const dayChannel = ref('')
+const total = ref(0)
+const pageNo = ref(1)
+const pageSize = 20
+
+/** 按营业日分页（默认当前营业日） */
+const loadDay = async (p = pageNo.value) => {
+  pageNo.value = p
+  const page = await PayApi.pageOrders({
+    businessDate: day.value,
+    status: dayStatus.value || undefined,
+    channel: dayChannel.value || undefined,
+    pageNo: p,
+    pageSize
+  })
+  orders.value = page.list
+  total.value = page.total
 }
+
+const load = async () => {
+  if (mode.value === 'day') {
+    await loadDay()
+  } else if (billId.value) {
+    orders.value = await PayApi.listPayOrdersByBill(billId.value)
+  } else {
+    orders.value = []
+  }
+}
+watch(billId, () => mode.value === 'bill' && load())
+useStorePage(() => mode.value === 'day' && loadDay(1))
 
 const openDetail = async (no: string) => {
   if (!no) return

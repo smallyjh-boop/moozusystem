@@ -2,7 +2,7 @@
   <ContentWrap>
     <el-form inline @submit.prevent>
       <el-form-item label="账单">
-        <BillPicker v-model="billId" />
+        <BillPicker v-model="billId" :business-date="routeDate" />
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :disabled="!billId" data-testid="refund-query" @click="load"
@@ -57,7 +57,7 @@
       >
     </div>
 
-    <div class="font-bold my-8px">退款记录</div>
+    <div class="font-bold my-8px">本账单退款记录</div>
     <el-table :data="refunds" size="small" data-testid="refund-table">
       <el-table-column label="退款单号" prop="refundNo" min-width="190" />
       <el-table-column label="方式" width="100">
@@ -80,6 +80,77 @@
         <template #default="{ row }">{{ fmtTime(row.refundedAtUtc || row.createdAtUtc) }}</template>
       </el-table-column>
     </el-table>
+  </ContentWrap>
+
+  <ContentWrap>
+    <el-form inline @submit.prevent>
+      <el-form-item label="营业日">
+        <el-date-picker
+          v-model="dayList.date"
+          type="date"
+          value-format="YYYY-MM-DD"
+          :clearable="false"
+          style="width: 150px"
+          data-testid="refund-day"
+          @change="loadDay(1)"
+        />
+      </el-form-item>
+      <el-form-item label="状态">
+        <el-select
+          v-model="dayList.status"
+          clearable
+          placeholder="全部"
+          style="width: 110px"
+          @change="loadDay(1)"
+        >
+          <el-option label="处理中" value="PROCESSING" />
+          <el-option label="成功" value="SUCCESS" />
+          <el-option label="失败" value="FAILED" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button data-testid="refund-day-query" @click="loadDay(1)">查询当日退款</el-button>
+      </el-form-item>
+    </el-form>
+    <el-table
+      :data="dayList.rows"
+      size="small"
+      data-testid="refund-day-table"
+      empty-text="当日没有退款"
+    >
+      <el-table-column label="退款单号" prop="refundNo" min-width="190" />
+      <el-table-column label="账单" min-width="170">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="billId = String(row.billId)">{{
+            row.billId
+          }}</el-button>
+        </template>
+      </el-table-column>
+      <el-table-column label="方式" width="100">
+        <template #default="{ row }">{{ PAY_METHOD_LABELS[row.method] || row.method }}</template>
+      </el-table-column>
+      <el-table-column label="金额" width="110">
+        <template #default="{ row }">{{ fmtMoney(row.amount) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">
+          <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="原因" prop="reason" min-width="140" show-overflow-tooltip />
+      <el-table-column label="时间" width="160">
+        <template #default="{ row }">{{ fmtTime(row.refundedAtUtc || row.createdAtUtc) }}</template>
+      </el-table-column>
+    </el-table>
+    <el-pagination
+      v-if="dayList.total > dayList.pageSize"
+      class="mt-8px"
+      layout="total, prev, pager, next"
+      :total="dayList.total"
+      :page-size="dayList.pageSize"
+      :current-page="dayList.pageNo"
+      @current-change="loadDay"
+    />
   </ContentWrap>
 
   <el-dialog
@@ -122,10 +193,9 @@
 </template>
 
 <script lang="ts" setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import * as Api from '@/api/moozu'
 import * as PayApi from '@/api/moozu/pay'
 import type { RefundableVO, RefundVO } from '@/api/moozu/pay'
 import { fmtMoney, toMinorUnits, IdempotentAction } from '@/views/moozu/common'
@@ -133,10 +203,11 @@ import BillPicker from '@/views/moozu/backoffice/BillPicker.vue'
 import {
   PAY_METHOD_LABELS,
   fmtTime,
-  getRecentBills,
   statusLabel,
-  statusType
+  statusType,
+  useStoreDay
 } from '@/views/moozu/backoffice/labels'
+import { useStorePage } from '@/views/moozu/backoffice/useStorePage'
 
 defineOptions({ name: 'MoozuPayRefund' })
 
@@ -165,48 +236,21 @@ const dialog = reactive<{
   reason: ''
 })
 
-/**
- * 可退收款：后端的可退余额行在第一次退款时才建，所以先用账单的收款记录（正数收款）做底，
- * 再叠加已有的可退余额行（已退金额）。账单的会话从路由参数或"最近账单"里找；手输的陌生账单只显示已有余额行。
- */
+/** 从收银台「退款」跳转过来时带的营业日 */
+const routeDate = computed(() =>
+  route.query.businessDate ? String(route.query.businessDate) : undefined
+)
+
+/** 可退收款：后端按收款记录即时计算（从未退过款的收款也返回全额可退） */
 const load = async () => {
   if (!billId.value) return
   const r = await PayApi.listRefundsByBill(billId.value)
   refunds.value = r.refunds
-  const rows = new Map<string, RefundableVO>()
-  const sid = sessionIdOf(billId.value)
-  if (sid) {
-    try {
-      const d = await Api.getSession(sid)
-      if (String(d.bill.id) === String(billId.value)) {
-        for (const p of d.payments) {
-          if (p.amount > 0 && p.status === 'SUCCESS') {
-            rows.set(String(p.id), {
-              id: p.id,
-              paymentId: p.id,
-              billId: billId.value,
-              method: p.method,
-              paidAmount: p.amount,
-              refundedAmount: 0
-            })
-          }
-        }
-      }
-    } catch {
-      /* 会话查不到时只用余额行 */
-    }
-  }
-  for (const x of r.refundable) rows.set(String(x.paymentId), x)
-  refundable.value = [...rows.values()]
+  refundable.value = r.refundable
 }
-
-const sessionIdOf = (bill: string) =>
-  (route.query.billId === bill && route.query.sessionId ? String(route.query.sessionId) : '') ||
-  getRecentBills().find((b) => b.billId === bill)?.sessionId ||
-  ''
 watch(billId, load)
 
-// 从收银台「退款」跳转过来时带 billId（和 sessionId）
+// 从收银台「退款」跳转过来时带 billId
 watch(
   () => route.query.billId,
   (id) => {
@@ -214,6 +258,28 @@ watch(
   },
   { immediate: true }
 )
+
+// 当日退款记录（按营业日分页）
+const dayList = reactive({
+  date: useStoreDay(),
+  status: '',
+  rows: [] as RefundVO[],
+  total: 0,
+  pageNo: 1,
+  pageSize: 20
+})
+const loadDay = async (pageNo = dayList.pageNo) => {
+  dayList.pageNo = pageNo
+  const page = await PayApi.pageRefunds({
+    businessDate: dayList.date,
+    status: dayList.status || undefined,
+    pageNo,
+    pageSize: dayList.pageSize
+  })
+  dayList.rows = page.list
+  dayList.total = page.total
+}
+useStorePage(() => loadDay(1))
 
 const openRefund = (row?: RefundableVO) => {
   dialog.row = row
@@ -259,6 +325,7 @@ const doRefund = async () => {
     ElMessage.success(`已退款 ${fmtMoney(list.reduce((s, r) => s + r.amount, 0))}`)
     dialog.visible = false
     await load()
+    await loadDay()
   } finally {
     busy.value = false
   }

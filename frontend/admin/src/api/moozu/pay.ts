@@ -27,6 +27,46 @@ export interface PayOrderVO {
   createdAtUtc?: number
 }
 
+/** 按营业日分页查询的公共参数 */
+export interface PageQuery {
+  businessDate: string
+  status?: string
+  pageNo?: number
+  pageSize?: number
+}
+
+export interface PageVO<T> {
+  list: T[]
+  total: number
+}
+
+export const pageOrders = (params: PageQuery & { channel?: string }): Promise<PageVO<PayOrderVO>> =>
+  request.get({ url: '/pay/order/page', params })
+
+/** 账单列表行（交易 /trade/bill/page） */
+export interface BillRowVO {
+  id: Id
+  sessionId: Id
+  businessDate: string
+  currency: string
+  status: string
+  amountDue: number
+  paidAmount: number
+  settleStartedAtUtc?: number
+  paidAtUtc?: number
+  roomId?: Id
+  roomNo?: string
+  roomName?: string
+  sessionStatus?: string
+  memberId?: Id
+  openedAtUtc?: number
+  mergedIntoSessionId?: Id
+}
+
+/** 本店按营业日列账单（可选状态、包房） */
+export const pageBills = (params: PageQuery & { roomId?: Id }): Promise<PageVO<BillRowVO>> =>
+  request.get({ url: '/trade/bill/page', params })
+
 export interface PayOrderDetailVO {
   order: PayOrderVO
   notifyLogs: {
@@ -117,6 +157,10 @@ export const revokeGroupon = (data: { grouponId: Id; reason: string; idempotency
 export const listGrouponsByBill = (billId: Id): Promise<GrouponVO[]> =>
   request.get({ url: '/pay/groupon/list-by-bill', params: { billId } })
 
+export const pageGroupons = (
+  params: PageQuery & { platform?: string }
+): Promise<PageVO<GrouponVO>> => request.get({ url: '/pay/groupon/page', params })
+
 // ==================== 退款 ====================
 
 export interface RefundVO {
@@ -136,7 +180,7 @@ export interface RefundVO {
 }
 
 export interface RefundableVO {
-  id: Id
+  id?: Id
   paymentId: Id
   billId: Id
   method: string
@@ -151,6 +195,13 @@ export const createRefund = (data: {
   reason: string
   idempotencyKey: string
 }): Promise<RefundVO[]> => request.post({ url: '/pay/refund/create', data })
+
+export const pageRefunds = (params: PageQuery & { method?: string }): Promise<PageVO<RefundVO>> =>
+  request.get({ url: '/pay/refund/page', params })
+
+/** 账单每笔收款的可退余额：后端按收款记录即时计算，从未退过款的收款也会返回（id 为空） */
+export const listRefundable = (billId: Id): Promise<RefundableVO[]> =>
+  request.get({ url: '/pay/refund/refundable', params: { billId } })
 
 export const listRefundsByBill = (
   billId: Id
