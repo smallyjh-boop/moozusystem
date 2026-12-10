@@ -45,6 +45,8 @@
 
 - [x] Q：uni-app 顾客端 + 技师端｜`frontend/miniapp`（uni-app + Vue 3 + TS，pnpm；H5 主验收、可编译微信小程序；顾客端/技师端两个分包；接口层 + 模拟数据；zh/en/th）、CI `frontend-ci.yml` 新增 frontend-miniapp 任务｜验收：`pnpm build:h5`、`build:mp-weixin`、`type-check`、`i18n:check` 通过；Playwright 冒烟 `frontend/miniapp/smoke/smoke.cjs`（48088 / moozu_q）走通"扫码进包房 → 地图找房 → 点歌 → 确认加钟；技师登录 → 上班 → 报钟开始 → 发起加钟 → 报钟结束 → 账单 2 个钟"
   - 剩余（需要后端）：顾客扫码会话令牌与 /app-api（目前开发构建用员工令牌桥接 st 参数，生产构建关闭）；加钟令牌预览接口；CurrentClock 带包房号；小程序码短码解析；点单/呼叫/存酒接 L、支付接 M、次卡/积分/券接 N；点歌队列推送；微信登录与会员 /app-api/member/me
+- [x] O：防飞单 + 报表 + AI 日报｜`backend/moozu-module-audit`、Flyway `postgresql/V3.5.0`（6 张门店级表 + 菜单 901300–901331）、交易扩展点 `SensitiveOperationGuard`（加单 / 冲销 / 误开台取消接入，钟房退钟接入）｜验收：`backend/scripts/e2e/audit_report_e2e.py` 59 项（48087 / moozu_o / Redis 11，`start_audit_server.sh`）+ 单元 / H2 交叉隔离 / 授权码一次性并发测试
+  - 剩余：改价（PRICE_CHANGE）等点单 / 商品目录（L / M）接入时调 `SensitiveOperationGuard.authorizeOverride`；网关离线时的授权码本地校验（离线放行现记 UNVERIFIED 进日报）；AI 日报接真实大模型（`LlmAiReportGenerator.LlmClient`）与 N 的统一触达通道；日终任务多实例部署改分布式锁 / 芋道定时任务；报表前端页面；跨营业日未结会话的核对；营业中的会话不做通电核对
 
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补

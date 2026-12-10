@@ -329,3 +329,7 @@ moozu:
   device:
     channel: polling # 下发通道：polling（HTTP 长轮询）/ nats（NATS 内置 MQTT，需 moozu.device.nats.mqtt-url）
     master-key: ${MOOZU_DEVICE_MASTER_KEY:dev-only-device-master-key} # 仅本地开发用：设备密钥由它派生；生产由密钥管理服务注入
+  audit:
+    code-pepper: ${MOOZU_AUDIT_CODE_PEPPER:dev-only-audit-code-pepper} # 仅本地开发用：经理授权码摘要密钥（HMAC），生产由密钥管理服务注入
+    day-end-interval-ms: 600000 # 日终（账实核对 + 营业日报 + AI 日报）扫描间隔，<= 0 关闭
+    ai-generator: template # AI 日报生成器：template（规则模板）/ llm（预留大模型，未接入时回退模板）

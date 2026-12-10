@@ -18,6 +18,7 @@ import cn.iocoder.yudao.module.trade.dal.mysql.BillMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.guard.SensitiveOperationGuard;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import jakarta.annotation.Resource;
@@ -93,6 +94,9 @@ public class ClockOrderService {
     private BillService billService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    /** 扩展点：经理授权（防飞单模块实现） */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<SensitiveOperationGuard> clockSensitiveOperationGuards;
 
     // ==================== 派钟 ====================
 
@@ -533,7 +537,8 @@ public class ClockOrderService {
         boolean keepsPosition = configService.getBool(ClockConfigKeys.REQUESTED_KEEPS_POSITION);
         LocalDateTime now = ctx.nowUtc();
         boolean override = ClockRules.refundNeedsOverride(order, now, grace);
-        if (override && !canOverride) {
+        SensitiveOperationGuard guard = clockSensitiveOperationGuards != null ? clockSensitiveOperationGuards.getIfAvailable() : null;
+        if (override && !canOverride && (guard == null || !guard.hasCredential())) {
             throw exception(REFUND_NEED_AUTH, grace);
         }
         if (override && StrUtil.isBlank(reason)) {
@@ -541,6 +546,16 @@ public class ClockOrderService {
         }
         boolean served = ClockOrderDO.IN_SERVICE.equals(order.getStatus());
         transactionTemplate.executeWithoutResult(status -> {
+            if (override && guard != null) {
+                // 经理授权（操作人有权限 / 授权码 / 远程审批），与退钟同一事务：退钟失败则授权码不消耗
+                long amount = order.getItemPrice() * (1L + (order.getExtensionUnits() == null ? 0 : order.getExtensionUnits()));
+                Long authorizer = guard.authorizeOverride(new SensitiveOperationGuard.OverrideRequest(
+                        SensitiveOperationGuard.OpType.CLOCK_REFUND, order.getSessionId(), null, "CLOCK_ORDER", orderId,
+                        amount, operator, canOverride, reason));
+                if (authorizer == null) {
+                    throw exception(REFUND_NEED_AUTH, grace);
+                }
+            }
             if (orderMapper.cancel(orderId, order.getStatus(), now, StrUtil.trimToNull(reason), operator) != 1) {
                 throw exception(ORDER_STATUS_INVALID, orderMapper.selectById(orderId).getStatus(), "退钟");
             }
