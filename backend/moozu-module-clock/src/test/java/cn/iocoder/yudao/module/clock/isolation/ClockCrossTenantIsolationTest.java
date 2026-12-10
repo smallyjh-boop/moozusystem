@@ -348,6 +348,28 @@ class ClockCrossTenantIsolationTest extends BaseDbUnitTest {
     }
 
     @Test
+    void orderPageOnlySeesCurrentStore() {
+        cn.iocoder.yudao.framework.common.pojo.PageParam page = new cn.iocoder.yudao.framework.common.pojo.PageParam();
+        for (long tenant : List.of(T1, T2)) {
+            for (long own : stores.get(tenant)) {
+                Long ownId = row("moozu_clock_order", own);
+                // 每家门店的钟单用相同的营业日 / 技师 / 状态：只靠门店与租户区分
+                var all = in(tenant, own, () -> orderMapper.selectPage(page, DAY, DAY, TECH, ClockOrderDO.ACTIVE, null));
+                assertEquals(1L, all.getTotal(), "门店 " + own);
+                assertEquals(ownId, all.getList().get(0).getId());
+                assertEquals(1L, in(tenant, own, () -> orderMapper.selectPage(page, null, null, null, null, null)).getTotal());
+                // 条件不匹配：查不到
+                assertEquals(0L, in(tenant, own, () -> orderMapper.selectPage(page, DAY.plusDays(1), null, null, null, null)).getTotal());
+                assertEquals(0L, in(tenant, own, () -> orderMapper.selectPage(page, null, null, TECH + 1, null, null)).getTotal());
+                assertEquals(0L, in(tenant, own, () -> orderMapper.selectPage(page, null, null, null,
+                        List.of(ClockOrderDO.FINISHED), null)).getTotal());
+            }
+        }
+        // 别的品牌带上本品牌门店编号：只看得到自己租户在该门店编号下的数据（这里没有）
+        assertEquals(0L, in(T2, s(T1, 1), () -> orderMapper.selectPage(page, null, null, null, null, null)).getTotal());
+    }
+
+    @Test
     void orderCustomMethods() {
         long own = s(T2, 2);
         Long ownId = row("moozu_clock_order", own);

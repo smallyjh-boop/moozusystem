@@ -157,8 +157,16 @@ public class BrandMemberService {
             }
         }
         PageResult<BrandMemberDO> page = memberMapper.selectPage(req, accountId, ids,
-                StrUtil.emptyToNull(req.getLevelCode()), req.getStatus());
+                StrUtil.emptyToNull(req.getLevelCode()), req.getStatus(), escapeLike(StrUtil.trimToNull(req.getNickname())));
         return new PageResult<>(toRespList(page.getList()), page.getTotal());
+    }
+
+    /** LIKE 通配符转义：用户输入的 % _ \ 按普通字符匹配（PostgreSQL / H2 默认转义符都是反斜杠） */
+    static String escapeLike(String s) {
+        if (s == null) {
+            return null;
+        }
+        return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     public MemberRespVO detail(Long id) {

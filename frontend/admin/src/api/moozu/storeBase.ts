@@ -22,6 +22,11 @@ export interface LegalEntityVO {
 export const getLegalEntityList = (): Promise<LegalEntityVO[]> => request.get({ url: '/store/legal-entity/list' })
 export const saveLegalEntity = (data: LegalEntityVO): Promise<Id> =>
   request.post({ url: '/store/legal-entity/save', data })
+/** 启用 / 停用（0 正常 1 停用）：停用后不能开新店，已有门店照常营业 */
+export const updateLegalEntityStatus = (id: Id, status: number) =>
+  request.put({ url: '/store/legal-entity/update-status', data: { id, status } })
+/** 删除：有门店在用时后端拒绝（只能停用） */
+export const deleteLegalEntity = (id: Id) => request.delete({ url: '/store/legal-entity/delete', params: { id } })
 
 // ==================== 门店 ====================
 
@@ -76,6 +81,30 @@ export const setupStore = (data: StoreSetupReq): Promise<Id> => request.post({ u
 export const updateStore = (data: StoreUpdateReq) => request.put({ url: '/store/store/update', data })
 export const getStore = (id: Id): Promise<StoreDetailVO> => request.get({ url: '/store/store/get', params: { id } })
 
+/** 品牌门店列表项（只含我可访问的门店） */
+export interface StoreBrandVO {
+  id: Id
+  legalEntityId: Id
+  legalEntityName?: string
+  code: string
+  name: string
+  status: number
+  countryCode: string
+  timezone: string
+  currency: string
+  businessDayCutover: any
+  roomQuota?: number
+  address?: string
+  contactPhone?: string
+  createTime?: number
+  roomCount: number
+  disabledRoomCount: number
+  seatCount: number
+}
+
+export const getBrandStoreList = (params: { keyword?: string; status?: number; legalEntityId?: Id }): Promise<StoreBrandVO[]> =>
+  request.get({ url: '/store/store/list', params })
+
 // ==================== 楼层 / 包房（门店级，自动带 store-id） ====================
 
 export interface FloorVO {
@@ -99,11 +128,39 @@ export interface RoomVO {
 }
 
 export const getFloorList = (): Promise<FloorVO[]> => request.get({ url: '/store/room/floor-list' })
+export const createFloor = (data: { floorNo: number; name?: string; sort?: number }): Promise<Id> =>
+  request.post({ url: '/store/room/floor-create', data })
+export const updateFloor = (data: { id: Id; floorNo: number; name?: string; sort?: number }) =>
+  request.put({ url: '/store/room/floor-update', data })
+/** 删除楼层：楼层下还有包房时后端拒绝 */
+export const deleteFloor = (id: Id) => request.delete({ url: '/store/room/floor-delete', params: { id } })
 export const getRoomList = (floorId?: Id): Promise<RoomVO[]> =>
   request.get({ url: '/store/room/list', params: { floorId } })
 export const createRoom = (data: RoomVO): Promise<Id> => request.post({ url: '/store/room/create', data })
+/** 批量新增：一次事务，房号冲突整体失败（一间都不建），一次最多 200 间 */
+export const batchCreateRooms = (rooms: RoomVO[]): Promise<Id[]> =>
+  request.post({ url: '/store/room/batch-create', data: { rooms } })
+/** 修改包房：seatCount 与现有客位数不同时增减客位（减少从最大号删起，在用的客位不能删） */
 export const updateRoom = (data: RoomVO) => request.put({ url: '/store/room/update', data })
 export const deleteRoom = (id: Id) => request.delete({ url: '/store/room/delete', params: { id } })
+
+// ==================== 客位（门店级） ====================
+
+export interface SeatVO {
+  id: Id
+  roomId: Id
+  seatNo: number
+  name: string
+}
+
+/** 客位列表：不传 roomId 返回本店全部客位 */
+export const getSeatList = (roomId?: Id): Promise<SeatVO[]> =>
+  request.get({ url: '/store/room/seat-list', params: { roomId } })
+export const createSeat = (data: { roomId: Id; name?: string }): Promise<Id> =>
+  request.post({ url: '/store/room/seat-create', data })
+export const updateSeat = (data: { id: Id; name: string }) => request.put({ url: '/store/room/seat-update', data })
+/** 删除客位：有进行中的钟、或包房正在开台时后端拒绝 */
+export const deleteSeat = (id: Id) => request.delete({ url: '/store/room/seat-delete', params: { id } })
 
 // ==================== 门店员工 ====================
 

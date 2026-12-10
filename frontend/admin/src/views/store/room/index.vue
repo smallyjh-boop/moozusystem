@@ -4,12 +4,18 @@
     <el-tabs v-else v-model="tab">
       <!-- 楼层 -->
       <el-tab-pane label="楼层" name="floor">
-        <el-alert
-          type="info"
-          :closable="false"
-          class="mb-12px"
-          title="楼层在开店向导中创建；后端暂未提供楼层新增 / 修改接口，需要加层时请联系平台"
-        />
+        <div class="flex items-center mb-12px">
+          <span class="text-12px text-gray-500">楼层号门店内唯一，负数为地下层（-1 = B1）；楼层下还有包房时不能删除</span>
+          <el-button
+            class="ml-auto"
+            type="primary"
+            v-hasPermi="['store:floor:create']"
+            data-testid="floor-add"
+            @click="openFloor()"
+          >
+            新增楼层
+          </el-button>
+        </div>
         <el-table :data="floors" data-testid="floor-table">
           <el-table-column label="楼层号" prop="floorNo" width="100" />
           <el-table-column label="名称" prop="name" />
@@ -21,9 +27,20 @@
               {{ rooms.filter((r) => sameId(r.floorId, row.id)).reduce((s, r) => s + (r.seatCount || 0), 0) }}
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="120">
+          <el-table-column label="排序" prop="sort" width="70" />
+          <el-table-column label="操作" width="200">
             <template #default="{ row }">
               <el-button link type="primary" @click="filterFloor = String(row.id); tab = 'room'">看包房</el-button>
+              <el-button link type="primary" v-hasPermi="['store:floor:update']" @click="openFloor(row)">修改</el-button>
+              <el-button
+                link
+                type="danger"
+                v-hasPermi="['store:floor:delete']"
+                :data-testid="'floor-delete-' + row.floorNo"
+                @click="removeFloor(row)"
+              >
+                删除
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -75,13 +92,15 @@
 
       <!-- 客位 -->
       <el-tab-pane label="客位" name="seat">
-        <el-alert
-          type="info"
-          :closable="false"
-          class="mb-12px"
-          title="客位（足疗床位）在新增包房时按客位数自动生成 1…N 号床，派钟时按客位选择。后端暂未提供客位增删改接口（修改包房不改客位数）"
-        />
-        <el-table :data="rooms" data-testid="seat-table">
+        <div class="flex flex-wrap items-center gap-8px mb-12px">
+          <el-select v-model="filterFloor" clearable placeholder="全部楼层" style="width: 140px">
+            <el-option v-for="f in floors" :key="f.id" :label="f.name || f.floorNo + 'F'" :value="String(f.id)" />
+          </el-select>
+          <span class="text-12px text-gray-500">
+            客位（足疗床位）派钟时按客位选择；点客位改名，× 删除（有进行中的钟、或包房正在开台时不能删）
+          </span>
+        </div>
+        <el-table :data="seatRooms" data-testid="seat-table">
           <el-table-column label="房号" prop="roomNo" width="100" />
           <el-table-column label="楼层" width="90">
             <template #default="{ row }">{{ floorName(row.floorId) }}</template>
@@ -91,8 +110,32 @@
           </el-table-column>
           <el-table-column label="客位">
             <template #default="{ row }">
-              <el-tag v-for="n in row.seatCount || 0" :key="n" size="small" class="mr-4px">{{ n }}号床</el-tag>
-              <span v-if="!row.seatCount" class="text-gray-400">无客位</span>
+              <el-tag
+                v-for="s in seatsOf(row.id)"
+                :key="s.id"
+                size="small"
+                class="mr-4px cursor-pointer"
+                :closable="hasPermi('store:seat:delete')"
+                :data-testid="'seat-tag-' + row.roomNo + '-' + s.seatNo"
+                @click="renameSeat(s)"
+                @close="removeSeat(row, s)"
+              >
+                {{ s.name || s.seatNo + '号床' }}
+              </el-tag>
+              <span v-if="!seatsOf(row.id).length" class="text-gray-400">无客位</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="100">
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                v-hasPermi="['store:seat:create']"
+                :data-testid="'seat-add-' + row.roomNo"
+                @click="addSeat(row)"
+              >
+                加客位
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -116,8 +159,8 @@
         </el-select>
       </el-form-item>
       <el-form-item label="客位数">
-        <el-input-number v-model="form.seatCount" :min="0" :max="20" :disabled="!!form.id" />
-        <span v-if="form.id" class="ml-8px text-12px text-gray-500">客位数只在新增时生效</span>
+        <el-input-number v-model="form.seatCount" :min="0" :max="20" data-testid="room-seat-count" />
+        <span v-if="form.id" class="ml-8px text-12px text-gray-500">增加接着最大号建；减少从最大号删起，在用的客位不能删</span>
       </el-form-item>
       <el-form-item label="排序"><el-input-number v-model="form.sort" :min="0" /></el-form-item>
       <el-form-item label="状态">
@@ -130,6 +173,23 @@
     <template #footer>
       <el-button @click="formVisible = false">取消</el-button>
       <el-button type="primary" :loading="saving" @click="saveForm">保存</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- 楼层 -->
+  <el-dialog v-model="floorVisible" :title="floorForm.id ? '修改楼层' : '新增楼层'" width="420px">
+    <el-form :model="floorForm" label-width="80px">
+      <el-form-item label="楼层号" required>
+        <el-input-number v-model="floorForm.floorNo" :min="-20" :max="200" data-testid="floor-no" />
+      </el-form-item>
+      <el-form-item label="名称">
+        <el-input v-model="floorForm.name" maxlength="32" placeholder="留空按楼层号（2F / B1）" data-testid="floor-name" />
+      </el-form-item>
+      <el-form-item label="排序"><el-input-number v-model="floorForm.sort" :min="0" /></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="floorVisible = false">取消</el-button>
+      <el-button type="primary" :loading="saving" data-testid="floor-save" @click="saveFloor">保存</el-button>
     </template>
   </el-dialog>
 
@@ -147,14 +207,14 @@
         </el-select>
       </el-form-item>
       <el-form-item label="房号前缀"><el-input v-model="batch.prefix" style="width: 120px" /></el-form-item>
-      <el-form-item label="起始序号"><el-input-number v-model="batch.start" :min="1" /></el-form-item>
+      <el-form-item label="起始序号"><el-input-number v-model="batch.start" :min="1" data-testid="batch-start" /></el-form-item>
       <el-form-item label="数量"><el-input-number v-model="batch.count" :min="1" :max="100" data-testid="batch-count" /></el-form-item>
       <el-form-item label="每间客位"><el-input-number v-model="batch.seatCount" :min="0" :max="20" placeholder="房型默认" /></el-form-item>
       <el-form-item label="房号预览">
         <span class="text-13px">{{ batchNos.slice(0, 6).join('、') }}{{ batchNos.length > 6 ? ' …' : '' }}</span>
       </el-form-item>
     </el-form>
-    <el-progress v-if="batchProgress.total" :percentage="Math.round((batchProgress.done / batchProgress.total) * 100)" />
+    <div class="text-12px text-gray-500">一次提交、整体生效：任一房号已存在则一间都不建</div>
     <template #footer>
       <el-button @click="batchVisible = false">取消</el-button>
       <el-button type="primary" :loading="saving" data-testid="batch-confirm" @click="saveBatch">新增</el-button>
@@ -166,8 +226,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as StoreApi from '@/api/moozu/storeBase'
-import type { FloorVO, RoomVO } from '@/api/moozu/storeBase'
+import type { FloorVO, RoomVO, SeatVO } from '@/api/moozu/storeBase'
 import { useMoozuStore } from '@/store/modules/moozuStore'
+import { checkPermi } from '@/utils/permission'
 import { ROOM_TYPES, FormError, runSafe, sameId } from '@/views/moozu/adminHelpers'
 
 defineOptions({ name: 'StoreRoom' })
@@ -177,6 +238,7 @@ const storeId = computed(() => moozuStore.currentStoreId)
 const tab = ref('room')
 const floors = ref<FloorVO[]>([])
 const rooms = ref<RoomVO[]>([])
+const seats = ref<SeatVO[]>([])
 const filterFloor = ref<string>()
 const filterType = ref<string>()
 const selected = ref<RoomVO[]>([])
@@ -195,13 +257,75 @@ const floorName = (id: any) => {
 const load = async () => {
   if (!storeId.value) return
   try {
-    const [f, r] = await Promise.all([StoreApi.getFloorList(), StoreApi.getRoomList()])
+    const [f, r, s] = await Promise.all([StoreApi.getFloorList(), StoreApi.getRoomList(), StoreApi.getSeatList()])
     floors.value = f
     rooms.value = r
+    seats.value = s
   } catch {
     floors.value = []
     rooms.value = []
+    seats.value = []
   }
+}
+
+const hasPermi = (p: string) => checkPermi([p])
+
+// ==================== 楼层 ====================
+const floorVisible = ref(false)
+const floorForm = ref<{ id?: string; floorNo: number; name?: string; sort?: number }>({ floorNo: 1 })
+const openFloor = (row?: FloorVO) => {
+  floorForm.value = row
+    ? { id: String(row.id), floorNo: row.floorNo, name: row.name, sort: row.sort }
+    : { floorNo: floors.value.reduce((m, f) => Math.max(m, f.floorNo), 0) + 1, name: '', sort: undefined }
+  floorVisible.value = true
+}
+const saveFloor = async () => {
+  saving.value = true
+  const f = floorForm.value
+  const ok = await runSafe(async () => {
+    if (f.floorNo === undefined || f.floorNo === null) throw new FormError('请填写楼层号')
+    const data = { floorNo: f.floorNo, name: f.name?.trim() || undefined, sort: f.sort ?? undefined }
+    return f.id ? StoreApi.updateFloor({ id: f.id, ...data }) : StoreApi.createFloor(data)
+  }, '已保存')
+  saving.value = false
+  if (ok !== undefined) {
+    floorVisible.value = false
+    await load()
+  }
+}
+const removeFloor = async (row: FloorVO) => {
+  const ok = await runSafe(async () => {
+    await ElMessageBox.confirm(`删除楼层 ${row.name || row.floorNo + 'F'}？楼层下还有包房时不能删除`, '确认')
+    return StoreApi.deleteFloor(row.id)
+  }, '已删除')
+  if (ok !== undefined) await load()
+}
+
+// ==================== 客位 ====================
+const seatRooms = computed(() => rooms.value.filter((r) => !filterFloor.value || sameId(r.floorId, filterFloor.value)))
+const seatsOf = (roomId: any) => seats.value.filter((s) => sameId(s.roomId, roomId))
+const addSeat = async (room: RoomVO) => {
+  const ok = await runSafe(() => StoreApi.createSeat({ roomId: room.id! }), '已加客位')
+  if (ok !== undefined) await load()
+}
+const renameSeat = async (seat: SeatVO) => {
+  if (!hasPermi('store:seat:update')) return
+  const ok = await runSafe(async () => {
+    const { value } = await ElMessageBox.prompt('客位名称', '修改客位', {
+      inputValue: seat.name,
+      inputPattern: /^.{1,32}$/,
+      inputErrorMessage: '1–32 个字'
+    })
+    return StoreApi.updateSeat({ id: seat.id, name: value.trim() })
+  }, '已保存')
+  if (ok !== undefined) await load()
+}
+const removeSeat = async (room: RoomVO, seat: SeatVO) => {
+  const ok = await runSafe(async () => {
+    await ElMessageBox.confirm(`删除 ${room.roomNo} 的「${seat.name}」？有进行中的钟、或包房正在开台时不能删除`, '确认')
+    return StoreApi.deleteSeat(seat.id)
+  }, '已删除')
+  if (ok !== undefined) await load()
 }
 
 // ==================== 单个 ====================
@@ -247,7 +371,6 @@ const batchStatus = async (status: number) => {
 // ==================== 批量新增 ====================
 const batchVisible = ref(false)
 const batch = reactive({ floorId: '', roomType: 'KTV_MEDIUM', prefix: 'V', start: 1, count: 4, seatCount: undefined as number | undefined })
-const batchProgress = reactive({ done: 0, total: 0 })
 const batchNos = computed(() => {
   const f = floors.value.find((x) => sameId(x.id, batch.floorId))
   const list: string[] = []
@@ -260,8 +383,6 @@ const openBatch = () => {
   batch.floorId = filterFloor.value || (floors.value[0] ? String(floors.value[0].id) : '')
   // 起始序号默认接在该层现有房号后面
   batch.start = rooms.value.filter((r) => sameId(r.floorId, batch.floorId)).length + 1
-  batchProgress.done = 0
-  batchProgress.total = 0
   batchVisible.value = true
 }
 watch(
@@ -270,24 +391,23 @@ watch(
 )
 const saveBatch = async () => {
   if (!batch.floorId) return ElMessage.error('请选择楼层')
-  const existing = new Set(rooms.value.map((r) => r.roomNo))
-  const dup = batchNos.value.filter((n) => existing.has(n))
-  if (dup.length) return ElMessage.error('房号已存在：' + dup.join('、'))
   saving.value = true
-  batchProgress.total = batchNos.value.length
-  batchProgress.done = 0
-  let failed = 0
-  // 后端只有单间新增接口：逐间提交，失败的继续下一间
-  for (const roomNo of batchNos.value) {
-    const ok = await runSafe(() =>
-      StoreApi.createRoom({ floorId: batch.floorId, roomNo, roomType: batch.roomType, seatCount: batch.seatCount, status: 0, sort: 0 })
+  // 一次提交、一个事务：任一房号冲突整体失败
+  const ids = await runSafe(() =>
+    StoreApi.batchCreateRooms(
+      batchNos.value.map((roomNo) => ({
+        floorId: batch.floorId,
+        roomNo,
+        roomType: batch.roomType,
+        seatCount: batch.seatCount ?? undefined,
+        status: 0,
+        sort: 0
+      }))
     )
-    if (ok === undefined) failed++
-    batchProgress.done++
-  }
+  )
   saving.value = false
-  if (failed) ElMessage.warning(`新增 ${batchProgress.total - failed} 间，失败 ${failed} 间`)
-  else ElMessage.success(`已新增 ${batchProgress.total} 间`)
+  if (ids === undefined) return
+  ElMessage.success(`已新增 ${ids.length} 间`)
   batchVisible.value = false
   await load()
 }

@@ -3,6 +3,8 @@ package cn.iocoder.yudao.module.marketing.isolation;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.framework.test.core.ut.BaseDbUnitTest;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageItemVO;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageReqVO;
 import cn.iocoder.yudao.module.marketing.dal.dataobject.*;
 import cn.iocoder.yudao.module.marketing.dal.mysql.*;
 import cn.iocoder.yudao.module.marketing.service.MktCouponService;
@@ -169,6 +171,72 @@ class MarketingCrossTenantTest extends BaseDbUnitTest {
         assertEquals(COUPON_NOT_USABLE.getCode(), e.getCode());
         // 品牌 B 的券不受 A 的过期任务影响
         assertEquals(MktCouponDO.UNUSED, in(B, () -> mktCouponMapper.selectById(cb.getId())).getStatus());
+    }
+
+    @Test
+    void couponPageIsBrandWideAndIsolated() {
+        Long ma = open(A, "13900003011");
+        Long ma2 = open(A, "13900003012");
+        Long mb = open(B, "13900003011");
+        MktCouponTemplateDO ta = template(A, "P1", 0, 0);
+        MktCouponTemplateDO ta2 = template(A, "P2", 0, 0);
+        MktCouponTemplateDO tb = template(B, "P1", 0, 0);
+        MktCouponDO c1 = in(A, () -> mktCouponService.issue(ta.getId(), ma, MktCouponService.SOURCE_MANUAL, null, "p-1", NOW));
+        MktCouponDO c2 = in(A, () -> mktCouponService.issue(ta.getId(), ma2, MktCouponService.SOURCE_MANUAL, null, "p-2", NOW));
+        MktCouponDO c3 = in(A, () -> mktCouponService.issue(ta2.getId(), ma, MktCouponService.SOURCE_MANUAL, null, "p-3", NOW));
+        MktCouponDO cb = in(B, () -> mktCouponService.issue(tb.getId(), mb, MktCouponService.SOURCE_MANUAL, null, "p-1", NOW));
+        assertEquals(1, in(A, () -> mktCouponMapper.use(c2.getId(), 500L, 12L, NOW, 1000)));
+        in(A, () -> {
+            mktCouponService.revoke(c3.getId());
+            return null;
+        });
+
+        java.util.function.Function<MktCouponPageReqVO, List<Long>> pageA = req -> in(A, () -> mktCouponService.page(req, NOW))
+                .getList().stream().map(MktCouponPageItemVO::getId).toList();
+        // 全品牌：A 看到自己 3 张（新券在前），看不到 B 的
+        assertEquals(List.of(c3.getId(), c2.getId(), c1.getId()), pageA.apply(new MktCouponPageReqVO()));
+        assertEquals(List.of(cb.getId()), in(B, () -> mktCouponService.page(new MktCouponPageReqVO(), NOW)).getList()
+                .stream().map(MktCouponPageItemVO::getId).toList());
+        // 按模板 / 状态 / 会员 / 核销门店筛
+        MktCouponPageReqVO byTemplate = new MktCouponPageReqVO();
+        byTemplate.setTemplateId(ta.getId());
+        assertEquals(List.of(c2.getId(), c1.getId()), pageA.apply(byTemplate));
+        byTemplate.setStatus("used");
+        assertEquals(List.of(c2.getId()), pageA.apply(byTemplate));
+        MktCouponPageReqVO revoked = new MktCouponPageReqVO();
+        revoked.setStatus(MktCouponDO.REVOKED);
+        assertEquals(List.of(c3.getId()), pageA.apply(revoked));
+        MktCouponPageReqVO byMember = new MktCouponPageReqVO();
+        byMember.setMemberId(ma);
+        assertEquals(List.of(c3.getId(), c1.getId()), pageA.apply(byMember));
+        MktCouponPageReqVO byStore = new MktCouponPageReqVO();
+        byStore.setUsedStoreId(12L);
+        assertEquals(List.of(c2.getId()), pageA.apply(byStore));
+        // 品牌 B 用 A 的模板编号 / 会员编号查：查不到
+        MktCouponPageReqVO foreign = new MktCouponPageReqVO();
+        foreign.setTemplateId(ta.getId());
+        assertTrue(in(B, () -> mktCouponService.page(foreign, NOW)).getList().isEmpty());
+        foreign.setTemplateId(null);
+        foreign.setMemberId(ma);
+        assertTrue(in(B, () -> mktCouponService.page(foreign, NOW)).getList().isEmpty());
+        // 到期未跑过期任务的券：按"已过期"筛得到，按"未使用"筛不到；列表项带模板名、实际状态
+        MktCouponPageReqVO expired = new MktCouponPageReqVO();
+        expired.setStatus(MktCouponDO.EXPIRED);
+        List<MktCouponPageItemVO> later = in(A, () -> mktCouponService.page(expired, NOW.plusDays(8))).getList();
+        assertEquals(List.of(c1.getId()), later.stream().map(MktCouponPageItemVO::getId).toList());
+        assertEquals(MktCouponDO.UNUSED, later.get(0).getStatus());
+        assertEquals(MktCouponDO.EXPIRED, later.get(0).getEffectiveStatus());
+        assertEquals("券P1", later.get(0).getTemplateName());
+        MktCouponPageReqVO unused = new MktCouponPageReqVO();
+        unused.setStatus(MktCouponDO.UNUSED);
+        assertTrue(in(A, () -> mktCouponService.page(unused, NOW.plusDays(8))).getList().isEmpty());
+        assertEquals(List.of(c1.getId()), in(A, () -> mktCouponService.page(unused, NOW)).getList()
+                .stream().map(MktCouponPageItemVO::getId).toList());
+        // 非法状态
+        MktCouponPageReqVO bad = new MktCouponPageReqVO();
+        bad.setStatus("WHATEVER");
+        ServiceException e = assertThrows(ServiceException.class, () -> in(A, () -> mktCouponService.page(bad, NOW)));
+        assertEquals(COUPON_STATUS_INVALID.getCode(), e.getCode());
     }
 
     @Test

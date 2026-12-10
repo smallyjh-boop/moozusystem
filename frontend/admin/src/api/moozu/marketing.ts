@@ -54,6 +54,26 @@ export const revokeCoupon = (id: Id) => request.post({ url: '/marketing/coupon/r
 export const getMemberCoupons = (memberId: Id): Promise<CouponVO[]> =>
   request.get({ url: '/marketing/coupon/list', params: { memberId } })
 
+/** 券记录分页项：带模板名称、会员昵称（不含手机号）；effectiveStatus 把到期未处理的"未使用"显示为"已过期" */
+export interface CouponPageItemVO extends CouponVO {
+  templateName?: string
+  memberNickname?: string
+  effectiveStatus: string
+}
+
+/** 券记录分页（全品牌）：按模板 / 状态 / 会员 / 来源 / 活动 / 核销门店 / 券码筛选 */
+export const getCouponPage = (params: {
+  pageNo: number
+  pageSize: number
+  templateId?: Id
+  status?: string
+  memberId?: Id
+  source?: string
+  campaignId?: Id
+  usedStoreId?: Id
+  couponNo?: string
+}): Promise<{ list: CouponPageItemVO[]; total: number }> => request.get({ url: '/marketing/coupon/page', params })
+
 // ==================== 人群 ====================
 
 export interface SegmentConditions {

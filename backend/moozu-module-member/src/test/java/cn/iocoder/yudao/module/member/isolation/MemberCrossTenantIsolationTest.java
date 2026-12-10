@@ -130,6 +130,54 @@ class MemberCrossTenantIsolationTest extends BaseDbUnitTest {
         assertTrue(TenantUtils.execute(A, () -> auditMapper.selectList()).isEmpty());
     }
 
+    private Long openNamed(long tenant, String mobile, String nickname) {
+        MemberOpenReqVO req = new MemberOpenReqVO();
+        req.setMobile(mobile);
+        req.setNickname(nickname);
+        return TenantUtils.execute(tenant, () -> memberService.open(req, 11L).getMember().getId());
+    }
+
+    private List<Long> byNickname(long tenant, String nickname, String mobile) {
+        MemberPageReqVO page = new MemberPageReqVO();
+        page.setNickname(nickname);
+        page.setMobile(mobile);
+        return TenantUtils.execute(tenant, () -> memberService.page(page)).getList().stream().map(MemberRespVO::getId).toList();
+    }
+
+    @Test
+    void nicknameSearchIsFuzzyIsolatedAndMasked() {
+        Long a1 = openNamed(A, "13800002222", "张小明");
+        Long a2 = openNamed(A, "13800003333", "小明_VIP");
+        Long a3 = openNamed(A, "13800004444", "100%老客");
+        Long b1 = openNamed(B, "13800002222", "张小明");
+
+        // 包含匹配（新号在前）
+        assertEquals(List.of(a2, a1), byNickname(A, "小明", null));
+        assertEquals(List.of(b1), byNickname(B, "小明", null));
+        // 通配符按普通字符：_ 不匹配任意一个字，% 不匹配任意串
+        assertEquals(List.of(a2), byNickname(A, "明_V", null));
+        assertEquals(List.of(), byNickname(A, "张_明", null));
+        assertEquals(List.of(a3), byNickname(A, "0%老", null));
+        assertEquals(List.of(a3), byNickname(A, "%", null));
+        // 与手机号精确查取交集
+        assertEquals(List.of(a1), byNickname(A, "小明", "13800002222"));
+        assertEquals(List.of(), byNickname(A, "老客", "13800002222"));
+        // 昵称查询只返回脱敏手机号，不含明文
+        MemberPageReqVO page = new MemberPageReqVO();
+        page.setNickname("小明");
+        List<MemberRespVO> list = TenantUtils.execute(A, () -> memberService.page(page)).getList();
+        assertEquals(2, list.size());
+        for (MemberRespVO vo : list) {
+            assertNotNull(vo.getMobileMasked());
+            assertTrue(vo.getMobileMasked().contains("****"), vo.getMobileMasked());
+            assertFalse(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(vo).contains("13800002222"));
+            assertFalse(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(vo).contains("13800003333"));
+        }
+        // 品牌 B 查不到品牌 A 的独有昵称
+        assertEquals(List.of(), byNickname(B, "VIP", null));
+        assertEquals(List.of(), byNickname(B, "老客", null));
+    }
+
     @Test
     void concurrentOpenCreatesOneMember() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(8);

@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.clock.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.clock.dal.dataobject.ClockOrderDO;
@@ -51,6 +53,20 @@ public interface ClockOrderMapper extends BaseMapperX<ClockOrderDO> {
     default List<ClockOrderDO> selectNotCancelledByBusinessDate(LocalDate businessDate) {
         return selectList(new LambdaQueryWrapperX<ClockOrderDO>().eq(ClockOrderDO::getBusinessDate, businessDate)
                 .ne(ClockOrderDO::getStatus, ClockOrderDO.CANCELLED));
+    }
+
+    /**
+     * 钟单分页（当前门店，门店条件由拦截器追加）：营业日区间、技师、状态集合、包房都可选；按派钟时间倒序。
+     */
+    default PageResult<ClockOrderDO> selectPage(PageParam page, LocalDate from, LocalDate to, Long technicianId,
+                                                Collection<String> statuses, Long roomId) {
+        return selectPage(page, new LambdaQueryWrapperX<ClockOrderDO>()
+                .geIfPresent(ClockOrderDO::getBusinessDate, from)
+                .leIfPresent(ClockOrderDO::getBusinessDate, to)
+                .eqIfPresent(ClockOrderDO::getTechnicianId, technicianId)
+                .inIfPresent(ClockOrderDO::getStatus, statuses)
+                .eqIfPresent(ClockOrderDO::getRoomId, roomId)
+                .orderByDesc(ClockOrderDO::getDispatchedAtUtc).orderByDesc(ClockOrderDO::getId));
     }
 
     /** 上钟：已派 → 上钟中 */

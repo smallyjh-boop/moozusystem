@@ -148,6 +148,10 @@ public class ClockOrderService {
                 if (queueMapper.lock() != 1) {
                     throw new IllegalStateException("门店派钟锁行不存在");
                 }
+                // 客位行锁：与删除客位（门店模块 RoomServiceImpl.removeSeat）互斥；客位已被删除则拒绝
+                if (seatMapper.selectByIdForUpdate(seatId) == null) {
+                    throw exception(SEAT_NOT_IN_SESSION);
+                }
                 // 客位并发：配置不允许一个客位同时多个钟时，同一客位要等上一个钟下钟 / 退钟（在门店派钟锁内判断，无竞态）
                 if (!seatAllowConcurrent && ClockRules.seatBlocked(false, orderMapper.selectActiveCountBySeat(seatId))) {
                     throw exception(SEAT_HAS_ACTIVE_ORDER);

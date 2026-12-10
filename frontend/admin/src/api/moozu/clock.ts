@@ -118,6 +118,24 @@ export const getSessionSeats = (sessionId: Id): Promise<SeatVO[]> =>
   request.get({ url: '/clock/session/seats', params: { sessionId } })
 export const getOrderList = (sessionId: Id): Promise<ClockOrderVO[]> =>
   request.get({ url: '/clock/order/list', params: { sessionId } })
+/** 钟单分页项（当前门店）：钟单字段 + 技师工号 / 姓名、房号 */
+export interface ClockOrderPageItemVO extends ClockOrderVO {
+  roomNo?: string
+  techNo?: string
+  technicianName?: string
+}
+
+/** 钟单分页（当前门店）：营业日区间（只填一个即单日）、技师、状态（ACTIVE = 进行中）、包房 */
+export const getOrderPage = (params: {
+  pageNo: number
+  pageSize: number
+  businessDateFrom?: string
+  businessDateTo?: string
+  technicianId?: Id
+  status?: string
+  roomId?: Id
+}): Promise<{ list: ClockOrderPageItemVO[]; total: number }> => request.get({ url: '/clock/order/page', params })
+
 export const getOrder = (id: Id): Promise<{ order: ClockOrderVO; extensions: any[]; commission: any; audits: any[] }> =>
   request.get({ url: '/clock/order/get', params: { id } })
 /** 派钟：不带 technicianId 为轮钟，带则为点钟 */

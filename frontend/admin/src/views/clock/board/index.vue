@@ -159,6 +159,75 @@
           </el-table-column>
         </el-table>
       </el-tab-pane>
+      <!-- ==================== 钟单按营业日查询 ==================== -->
+      <el-tab-pane label="按营业日查询" name="orderQuery">
+        <div class="flex flex-wrap items-center gap-8px mb-12px">
+          <span>营业日</span>
+          <el-date-picker
+            v-model="oq.dates"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始"
+            end-placeholder="结束"
+            style="width: 260px"
+            data-testid="oq-dates"
+          />
+          <el-select v-model="oq.technicianId" clearable filterable placeholder="全部技师" style="width: 150px" data-testid="oq-tech">
+            <el-option
+              v-for="t in techs"
+              :key="t.technician.id"
+              :label="`${t.technician.techNo} ${t.technician.name}`"
+              :value="String(t.technician.id)"
+            />
+          </el-select>
+          <el-select v-model="oq.status" clearable placeholder="全部状态" style="width: 120px" data-testid="oq-status">
+            <el-option label="进行中" value="ACTIVE" />
+            <el-option v-for="(l, v) in ORDER_STATUS" :key="v" :label="l" :value="v" />
+          </el-select>
+          <el-button type="primary" data-testid="oq-search" @click="searchOrders(1)">查询</el-button>
+          <span class="text-12px text-gray-500">只查当前门店；时间按本机时区显示</span>
+        </div>
+        <el-table v-loading="oq.loading" :data="oq.list" data-testid="oq-table">
+          <el-table-column label="营业日" width="100">
+            <template #default="{ row }">{{ fmtDate(row.businessDate) }}</template>
+          </el-table-column>
+          <el-table-column label="包房" prop="roomNo" width="80" />
+          <el-table-column label="技师" width="110">
+            <template #default="{ row }">{{ row.techNo ? `${row.techNo} ${row.technicianName || ''}` : techLabel(row.technicianId) }}</template>
+          </el-table-column>
+          <el-table-column label="项目" prop="itemName" min-width="120" />
+          <el-table-column label="方式" width="70">
+            <template #default="{ row }">{{ DISPATCH_TYPES[row.dispatchType] || row.dispatchType }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'FINISHED' ? 'success' : row.status === 'CANCELLED' ? 'info' : 'primary'">
+                {{ ORDER_STATUS[row.status] || row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="加钟" prop="extensionUnits" width="60" />
+          <el-table-column label="派钟" width="140">
+            <template #default="{ row }">{{ fmtTime(row.dispatchedAtUtc) }}</template>
+          </el-table-column>
+          <el-table-column label="计费" width="110">
+            <template #default="{ row }">{{ row.billAmount != null ? fmtMoney(row.billAmount, row.currency) : '-' }}</template>
+          </el-table-column>
+          <el-table-column label="退钟原因" prop="cancelReason" min-width="120" />
+          <el-table-column label="操作" width="70">
+            <template #default="{ row }"><el-button link @click="showDetail(row.id)">详情</el-button></template>
+          </el-table-column>
+        </el-table>
+        <el-pagination
+          v-model:current-page="oq.pageNo"
+          :page-size="oq.pageSize"
+          :total="oq.total"
+          layout="total, prev, pager, next"
+          class="mt-12px"
+          @current-change="searchOrders"
+        />
+      </el-tab-pane>
     </el-tabs>
   </ContentWrap>
 
@@ -265,11 +334,21 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, react
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as ClockApi from '@/api/moozu/clock'
 import { CLOCK_AUDIT_EVENTS, DISPATCH_TYPES, ORDER_STATUS, WORK_STATUS } from '@/api/moozu/clock'
-import type { BoardEntryVO, ClockOrderVO, SeatVO, ServiceItemVO, TechnicianView } from '@/api/moozu/clock'
+import type { BoardEntryVO, ClockOrderPageItemVO, ClockOrderVO, SeatVO, ServiceItemVO, TechnicianView } from '@/api/moozu/clock'
 import { getRoomStatus } from '@/api/moozu'
 import type { RoomStatusVO } from '@/api/moozu'
 import { useMoozuStore } from '@/store/modules/moozuStore'
-import { FormError, IdempotentAction, fmtDate, fmtMoney, fmtSeconds, fmtTime, runSafe, sameId } from '@/views/moozu/adminHelpers'
+import {
+  FormError,
+  IdempotentAction,
+  fmtDate,
+  fmtMoney,
+  fmtSeconds,
+  fmtTime,
+  runSafe,
+  sameId,
+  storeBusinessDate
+} from '@/views/moozu/adminHelpers'
 
 defineOptions({ name: 'ClockBoard' })
 
@@ -376,7 +455,50 @@ const loadOrders = async () => {
   }
 }
 watch(sessionId, loadOrders)
-watch(tab, (t) => t === 'order' && loadSessions())
+watch(tab, (t) => {
+  if (t === 'order') loadSessions()
+  if (t === 'orderQuery' && !oq.searched) searchOrders(1)
+})
+
+// ==================== 钟单查询（按营业日 / 技师 / 状态分页） ====================
+const oq = reactive({
+  dates: [] as string[],
+  technicianId: '' as string | undefined,
+  status: '' as string | undefined,
+  list: [] as ClockOrderPageItemVO[],
+  total: 0,
+  pageNo: 1,
+  pageSize: 20,
+  loading: false,
+  searched: false
+})
+const searchOrders = async (page?: number) => {
+  if (!storeId.value) return
+  if (!oq.dates || oq.dates.length !== 2) {
+    const d = storeBusinessDate(moozuStore.currentStore as any)
+    oq.dates = [d, d]
+  }
+  if (page) oq.pageNo = page
+  oq.loading = true
+  oq.searched = true
+  try {
+    const r = await ClockApi.getOrderPage({
+      pageNo: oq.pageNo,
+      pageSize: oq.pageSize,
+      businessDateFrom: oq.dates[0],
+      businessDateTo: oq.dates[1],
+      technicianId: oq.technicianId || undefined,
+      status: oq.status || undefined
+    })
+    oq.list = r.list
+    oq.total = r.total
+  } catch {
+    oq.list = []
+    oq.total = 0
+  } finally {
+    oq.loading = false
+  }
+}
 
 const dispatchVisible = ref(false)
 const dispatch = reactive({ seatId: '', itemId: '', mode: 'ROTATION', technicianId: '' })

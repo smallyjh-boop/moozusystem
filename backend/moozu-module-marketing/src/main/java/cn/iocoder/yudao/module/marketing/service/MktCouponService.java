@@ -2,12 +2,17 @@ package cn.iocoder.yudao.module.marketing.service;
 
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageItemVO;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageReqVO;
 import cn.iocoder.yudao.module.marketing.dal.dataobject.MktCouponDO;
 import cn.iocoder.yudao.module.marketing.dal.dataobject.MktCouponTemplateDO;
 import cn.iocoder.yudao.module.marketing.dal.mysql.MktCouponMapper;
 import cn.iocoder.yudao.module.marketing.dal.mysql.MktCouponTemplateMapper;
 import cn.iocoder.yudao.module.member.dal.dataobject.BrandMemberDO;
+import cn.iocoder.yudao.module.member.dal.mysql.BrandMemberMapper;
 import cn.iocoder.yudao.module.member.service.BrandMemberCardService;
 import cn.iocoder.yudao.module.member.service.BrandMemberService;
 import jakarta.annotation.Resource;
@@ -17,7 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.List;
+import java.util.*;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.marketing.enums.MarketingErrorCodes.*;
@@ -48,6 +54,8 @@ public class MktCouponService {
     private BrandMemberService memberService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    @Resource
+    private BrandMemberMapper mktCouponMemberMapper;
 
     @Data
     public static class TemplateSave {
@@ -202,6 +210,39 @@ public class MktCouponService {
 
     public List<MktCouponDO> listByMember(Long memberId) {
         return mktCouponMapper.selectListByMember(memberId);
+    }
+
+    /** 券记录分页（全品牌）：附模板名称、会员昵称（不含手机号）与实际状态 */
+    public PageResult<MktCouponPageItemVO> page(MktCouponPageReqVO req, LocalDateTime nowUtc) {
+        String status = null;
+        if (StrUtil.isNotBlank(req.getStatus())) {
+            status = req.getStatus().trim().toUpperCase(Locale.ROOT);
+            if (!Set.of(MktCouponDO.UNUSED, MktCouponDO.USED, MktCouponDO.EXPIRED, MktCouponDO.REVOKED).contains(status)) {
+                throw exception(COUPON_STATUS_INVALID, req.getStatus());
+            }
+        }
+        PageResult<MktCouponDO> page = mktCouponMapper.selectPage(req, req.getTemplateId(), status, req.getMemberId(),
+                StrUtil.emptyToNull(req.getSource()), req.getCampaignId(), req.getUsedStoreId(),
+                StrUtil.emptyToNull(StrUtil.trim(req.getCouponNo())), nowUtc);
+        if (page.getList().isEmpty()) {
+            return new PageResult<>(List.of(), page.getTotal());
+        }
+        Map<Long, String> templateNames = new HashMap<>();
+        mktCouponTemplateMapper.selectByIds(page.getList().stream().map(MktCouponDO::getTemplateId).collect(Collectors.toSet()))
+                .forEach(t -> templateNames.put(t.getId(), t.getName()));
+        Map<Long, String> nicknames = new HashMap<>();
+        mktCouponMemberMapper.selectByIds(page.getList().stream().map(MktCouponDO::getMemberId).collect(Collectors.toSet()))
+                .forEach(m -> nicknames.put(m.getId(), m.getNickname()));
+        List<MktCouponPageItemVO> items = new ArrayList<>(page.getList().size());
+        for (MktCouponDO c : page.getList()) {
+            MktCouponPageItemVO vo = BeanUtils.toBean(c, MktCouponPageItemVO.class);
+            vo.setTemplateName(templateNames.get(c.getTemplateId()));
+            vo.setMemberNickname(nicknames.get(c.getMemberId()));
+            vo.setEffectiveStatus(MktCouponDO.UNUSED.equals(c.getStatus()) && c.getExpiresAtUtc() != null
+                    && !c.getExpiresAtUtc().isAfter(nowUtc) ? MktCouponDO.EXPIRED : c.getStatus());
+            items.add(vo);
+        }
+        return new PageResult<>(items, page.getTotal());
     }
 
     public MktCouponDO validateCouponByKey(String idempotencyKey) {

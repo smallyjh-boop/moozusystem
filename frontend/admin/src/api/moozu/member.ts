@@ -33,6 +33,8 @@ export interface MemberPageReq {
   pageSize: number
   countryCallingCode?: string
   mobile?: string
+  /** 昵称模糊（包含匹配）；可与手机号同时用（取交集）；结果只有脱敏手机号 */
+  nickname?: string
   tag?: string
   levelCode?: string
   status?: number

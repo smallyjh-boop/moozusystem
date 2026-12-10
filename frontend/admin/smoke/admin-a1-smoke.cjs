@@ -3,9 +3,11 @@
  *   开店向导建店 → 批量加包房 → 加员工 → 改配置项 → 建服务项目和技师 → 看板签到看到技师 → 派钟、上钟、下钟
  *   → 开会员卡（查看明文手机号、打标签）→ 建等级 → 建卡种、售次卡 → 调积分 → 导入 3 行 CSV
  *   → 建优惠券 → 人群预览 → 跑一个人群发券活动 → 触达记录 / 效果统计；每个新页面至少打开一次，控制台不能有错误。
+ * B1 补的接口：经营主体有门店在用不能删 / 停用 / 启用、品牌门店列表（主体名称、包房数）、包房批量新增（房号冲突整体失败）、
+ *   楼层新增 / 删除（有包房不能删）、客位加 / 删、钟单按营业日查询、会员按昵称搜索、券记录页。
  *
  * 前提：后端已启动（平台管理员 admin/admin123，租户「芋道源码」），前端 dev 已启动并代理到该后端；
- *       frontend/admin/.env（不提交）需开启租户：VITE_APP_TENANT_ENABLE=true、VITE_APP_API_ENCRYPT_ENABLE=false。
+ *       登录时显式填写租户 / 账号 / 密码（租户开关等公共配置在已提交的 .env.<mode> 里，不依赖本地 .env）。
  * 用法（在 frontend/admin 目录）：
  *   MOOZU_PROXY_TARGET=http://localhost:48085 pnpm exec vite --mode env.local --port 48197 --strictPort   # 另开终端
  *   FRONT_URL=http://localhost:48197 node smoke/admin-a1-smoke.cjs
@@ -37,7 +39,8 @@ const inRanges = (id) =>
   (id >= 900000 && id < 900200) ||
   (id >= 900300 && id < 900500) ||
   (id >= 900600 && id < 900700) ||
-  (id >= 901200 && id < 901300)
+  (id >= 901200 && id < 901300) ||
+  (id >= 901650 && id < 901700)
 
 /** 平台管理员：建套餐（基础套餐 + moozu 门店 / 营业 / 前台 / 钟房 / 会员 / 营销菜单）+ 开通品牌（老板账号） */
 async function prepare() {
@@ -101,14 +104,17 @@ async function main() {
     await page.locator('.el-select-dropdown__item:visible', { hasText: '****' }).first().click()
   }
   const toast = (text) => page.locator('.el-message', { hasText: text }).first().waitFor({ timeout: 15000 })
+  /** 接口业务错误（axios 拦截器用 ElNotification 弹出） */
+  const notify = (text) => page.locator('.el-notification', { hasText: text }).first().waitFor({ timeout: 15000 })
   const visit = async (route, readyTestId) => {
     await page.goto(FRONT + route)
     await tid(readyTestId).first().waitFor({ timeout: 30000 })
   }
   const dialogBtn = (text) => page.locator('.el-dialog:visible .el-button', { hasText: text }).last()
 
-  // 1. 登录（品牌老板）
+  // 1. 登录（品牌老板）：等登录页加载出租户输入框，再显式填写租户 / 账号 / 密码
   await page.goto(FRONT + '/login')
+  await page.getByPlaceholder('请输入租户名称').first().waitFor({ timeout: 60000 })
   await page.getByPlaceholder('请输入租户名称').first().fill(TENANT_NAME)
   await page.getByPlaceholder('请输入用户名').first().fill(BOSS)
   await page.getByPlaceholder('请输入密码').first().fill(BOSS_PWD)
@@ -142,6 +148,27 @@ async function main() {
   await tid('store-switch').waitFor({ timeout: 30000 })
   step('开店向导建店（2 层 7 间）')
 
+  // 3b. 品牌门店列表：主体名称、包房数
+  const storeRow = page.locator('[data-testid="store-table"] .el-table__row', { hasText: 'A1冒烟店' })
+  await storeRow.getByText('A1冒烟公司' + SUFFIX).waitFor({ timeout: 15000 })
+  await storeRow.locator('td', { hasText: /^7$/ }).first().waitFor()
+  step('品牌门店列表显示主体名称、包房 7 间')
+
+  // 3c. 经营主体：有门店在用不能删 → 停用 → 启用
+  await visit('/moozu-store/legal-entity', 'entity-table')
+  const entityRow = page.locator('[data-testid="entity-table"] .el-table__row', { hasText: 'A1冒烟公司' + SUFFIX })
+  await entityRow.getByRole('button', { name: '删除' }).click()
+  await page.locator('.el-message-box .el-button--primary').click()
+  await notify('不能删除，只能停用')
+  await entityRow.getByRole('button', { name: '停用' }).click()
+  await page.locator('.el-message-box .el-button--primary').click()
+  await toast('已停用')
+  await entityRow.getByText('停用', { exact: true }).first().waitFor()
+  await entityRow.getByRole('button', { name: '启用' }).click()
+  await toast('已启用')
+  await entityRow.getByText('正常', { exact: true }).first().waitFor()
+  step('经营主体：在用不能删、停用、启用')
+
   // 4. 包房：批量新增 2 间
   await visit('/moozu-store/room', 'room-table')
   await page.locator('[data-testid="room-table"] .el-table__row').nth(6).waitFor()
@@ -150,11 +177,46 @@ async function main() {
   await tid('batch-confirm').click()
   await toast('已新增 2 间')
   await page.locator('[data-testid="room-table"] .el-table__row').nth(8).waitFor()
+  // 房号冲突（从 1 号起与已有 V101 冲突）：整体失败，一间都不建
+  await tid('room-batch-open').click()
+  await fill('batch-start', 1)
+  await fill('batch-count', 3)
+  await tid('batch-confirm').click()
+  await notify('房号已存在')
+  await dialogBtn('取消').click()
+  await page.waitForTimeout(500)
+  const roomRows = await page.locator('[data-testid="room-table"] .el-table__row').count()
+  if (roomRows !== 9) throw new Error('批量新增冲突后包房数应仍为 9，实际 ' + roomRows)
+  step('包房批量新增 2 间；房号冲突整体失败')
+
+  // 4b. 楼层：新增 3F → 有包房的 1F 不能删 → 删除空的 3F
   await page.getByRole('tab', { name: '楼层' }).click()
   await tid('floor-table').locator('.el-table__row').nth(1).waitFor()
+  await tid('floor-add').click()
+  await fill('floor-name', '三楼')
+  await tid('floor-save').click()
+  await toast('已保存')
+  await tid('floor-table').getByText('三楼').first().waitFor()
+  await tid('floor-delete-1').click()
+  await page.locator('.el-message-box .el-button--primary').click()
+  await notify('不能删除')
+  await tid('floor-delete-3').click()
+  await page.locator('.el-message-box .el-button--primary').click()
+  await toast('已删除')
+  await tid('floor-table').getByText('三楼').waitFor({ state: 'detached' })
+  step('楼层：新增 3F、有包房的 1F 不能删、删除空楼层')
+
+  // 4c. 客位：足疗房 V201 加一个客位（3号床）→ 删除
   await page.getByRole('tab', { name: '客位' }).click()
   await tid('seat-table').getByText('2号床').first().waitFor()
-  step('包房批量新增 2 间，楼层 / 客位页')
+  await tid('seat-add-V201').click()
+  await toast('已加客位')
+  await tid('seat-tag-V201-3').waitFor()
+  await tid('seat-tag-V201-3').locator('.el-tag__close').click()
+  await page.locator('.el-message-box .el-button--primary').click()
+  await toast('已删除')
+  await tid('seat-tag-V201-3').waitFor({ state: 'detached' })
+  step('客位：加客位、删客位')
   const { accessToken: boss } = await api('POST', '/system/auth/login', {
     tenant,
     body: { username: BOSS, password: BOSS_PWD }
@@ -250,6 +312,17 @@ async function main() {
   await shot('3-orders')
   step('派钟（轮钟）→ 上钟 → 下钟')
 
+  // 10b. 钟单按营业日查询：按营业日（默认门店当前营业日）、状态"已下钟"
+  await page.getByRole('tab', { name: '按营业日查询' }).click()
+  await tid('oq-table').getByText('已下钟').first().waitFor({ timeout: 15000 })
+  await choose('oq-status', '进行中')
+  await tid('oq-search').click()
+  await tid('oq-table').getByText('暂无数据').first().waitFor({ timeout: 15000 })
+  await choose('oq-status', '已下钟')
+  await tid('oq-search').click()
+  await tid('oq-table').getByText('足疗60分钟').first().waitFor({ timeout: 15000 })
+  step('钟单查询：按营业日、按状态')
+
   // 11. 钟房审计 / 提成
   await visit('/moozu-clock/audit', 'clock-audit-table')
   await tid('clock-audit-table').getByText('提前下钟').first().waitFor({ timeout: 15000 })
@@ -272,6 +345,15 @@ async function main() {
   await page.locator('.el-drawer .el-tag', { hasText: 'VIP' }).waitFor()
   await page.keyboard.press('Escape')
   step('开会员卡、查看明文（写审计）、打标签 VIP')
+  // 昵称模糊搜索
+  await fill('member-q-nickname', '烟会')
+  await tid('member-search').click()
+  await tid('member-table').getByText('冒烟会员').first().waitFor({ timeout: 15000 })
+  await fill('member-q-nickname', '不存在的昵称')
+  await tid('member-search').click()
+  await tid('member-table').getByText('暂无数据').first().waitFor({ timeout: 15000 })
+  await fill('member-q-nickname', '')
+  step('会员按昵称模糊搜索')
   await page.getByRole('tab', { name: '标签' }).click()
   await tid('tag-table').getByText('VIP').first().waitFor()
 
@@ -386,6 +468,17 @@ async function main() {
   await tid('mock-table').getByText('回店礼20元').first().waitFor({ timeout: 15000 })
   await visit('/moozu-marketing/stats', 'stats-kpis')
   step('触达记录、模拟通道发件箱、效果统计')
+
+  // 20b. 券记录页（全品牌）：活动发的券，按状态"未使用"筛
+  await visit('/moozu-marketing/coupon-record', 'cr-table')
+  await tid('cr-table').getByText('回店礼20元').first().waitFor({ timeout: 15000 })
+  await choose('cr-status', '未使用')
+  await tid('cr-search').click()
+  await tid('cr-table').getByText('冒烟会员').first().waitFor({ timeout: 15000 })
+  await choose('cr-status', '已作废')
+  await tid('cr-search').click()
+  await tid('cr-table').getByText('暂无数据').first().waitFor({ timeout: 15000 })
+  step('券记录页：全品牌券、按状态筛')
 
   // 21. 手机号查看审计
   await visit('/moozu-member/pii-audit', 'pii-audit-table')

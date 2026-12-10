@@ -2,7 +2,9 @@
   <ContentWrap>
     <div class="flex items-center mb-12px">
       <span class="font-bold">经营主体</span>
-      <span class="ml-8px text-12px text-gray-500">门店开在经营主体名下；收款子商户号、发票抬头跟主体走</span>
+      <span class="ml-8px text-12px text-gray-500">
+        门店开在经营主体名下；收款子商户号、发票抬头跟主体走。有门店在用的主体不能删除，只能停用（停用后不能再开新店）
+      </span>
       <el-button
         class="ml-auto"
         type="primary"
@@ -28,10 +30,22 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="90">
+      <el-table-column label="操作" width="170">
         <template #default="{ row }">
           <el-button link type="primary" v-hasPermi="['store:legal-entity:update']" @click="openForm(row)">
             修改
+          </el-button>
+          <el-button
+            link
+            :type="row.status === 1 ? 'success' : 'warning'"
+            v-hasPermi="['store:legal-entity:update']"
+            data-testid="entity-toggle"
+            @click="toggleStatus(row)"
+          >
+            {{ row.status === 1 ? '启用' : '停用' }}
+          </el-button>
+          <el-button link type="danger" v-hasPermi="['store:legal-entity:delete']" data-testid="entity-delete" @click="remove(row)">
+            删除
           </el-button>
         </template>
       </el-table-column>
@@ -67,6 +81,7 @@
 
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import * as StoreApi from '@/api/moozu/storeBase'
 import type { LegalEntityVO } from '@/api/moozu/storeBase'
 import { FormError, runSafe } from '@/views/moozu/adminHelpers'
@@ -108,6 +123,25 @@ const save = async () => {
     formVisible.value = false
     await load()
   }
+}
+
+const toggleStatus = async (row: LegalEntityVO) => {
+  const status = row.status === 1 ? 0 : 1
+  const ok = await runSafe(async () => {
+    if (status === 1) {
+      await ElMessageBox.confirm(`停用「${row.name}」？停用后不能再用它开新店，已有门店照常营业`, '确认')
+    }
+    return StoreApi.updateLegalEntityStatus(row.id!, status)
+  }, status === 1 ? '已停用' : '已启用')
+  if (ok !== undefined) await load()
+}
+
+const remove = async (row: LegalEntityVO) => {
+  const ok = await runSafe(async () => {
+    await ElMessageBox.confirm(`删除「${row.name}」？有门店在用时不能删除，只能停用`, '确认')
+    return StoreApi.deleteLegalEntity(row.id!)
+  }, '已删除')
+  if (ok !== undefined) await load()
 }
 
 onMounted(load)

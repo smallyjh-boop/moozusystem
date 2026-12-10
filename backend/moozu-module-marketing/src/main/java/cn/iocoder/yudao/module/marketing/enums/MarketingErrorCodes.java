@@ -29,6 +29,7 @@ public interface MarketingErrorCodes {
     ErrorCode COUPON_PER_BILL_LIMIT = new ErrorCode(1_112_051_010, "每单最多使用 {} 张券");
     ErrorCode COUPON_NOT_EXCHANGEABLE = new ErrorCode(1_112_051_011, "该券不能用积分兑换");
     ErrorCode COUPON_CURRENCY_MISMATCH = new ErrorCode(1_112_051_012, "券币种与门店币种不一致");
+    ErrorCode COUPON_STATUS_INVALID = new ErrorCode(1_112_051_013, "券状态不合法：{}");
 
     // ========== 人群 / 活动 / 触达 1-112-052 ==========
     ErrorCode SEGMENT_NOT_EXISTS = new ErrorCode(1_112_052_000, "人群不存在");

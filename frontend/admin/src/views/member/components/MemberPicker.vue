@@ -1,5 +1,5 @@
 <template>
-  <!-- 选会员：输入完整手机号按盲索引精确查找；输入昵称在最近 100 位会员里筛选 -->
+  <!-- 选会员：输入完整手机号按盲索引精确查找；输入昵称按后端模糊查询 -->
   <el-select
     :model-value="modelValue"
     filterable
@@ -42,8 +42,9 @@ const search = async (q: string) => {
       const m = await MemberApi.findMemberByMobile(query)
       options.value = m ? [m] : []
     } else {
-      const page = await MemberApi.getMemberPage({ pageNo: 1, pageSize: 100 })
-      options.value = (page.list || []).filter((m) => !query || (m.nickname || '').includes(query))
+      // 昵称由后端模糊查（全品牌，不限于最近的会员）；空输入列出最近 50 位
+      const page = await MemberApi.getMemberPage({ pageNo: 1, pageSize: 50, nickname: query || undefined })
+      options.value = page.list || []
     }
   } catch {
     options.value = []

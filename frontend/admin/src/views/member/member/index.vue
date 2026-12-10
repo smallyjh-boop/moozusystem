@@ -7,6 +7,17 @@
           <el-form-item label="手机号">
             <el-input v-model="query.mobile" clearable placeholder="完整手机号（精确）" style="width: 170px" data-testid="member-q-mobile" />
           </el-form-item>
+          <el-form-item label="昵称">
+            <el-input
+              v-model="query.nickname"
+              clearable
+              maxlength="64"
+              placeholder="包含即可（模糊）"
+              style="width: 150px"
+              data-testid="member-q-nickname"
+              @keyup.enter="search"
+            />
+          </el-form-item>
           <el-form-item label="标签">
             <el-select v-model="query.tag" clearable filterable placeholder="全部" style="width: 130px">
               <el-option v-for="(n, t) in tagCounts" :key="t" :label="`${t}（${n}）`" :value="t" />
@@ -227,7 +238,12 @@ const query = reactive<MemberApi.MemberPageReq>({ pageNo: 1, pageSize: 20 })
 const load = async () => {
   loading.value = true
   try {
-    const page = await MemberApi.getMemberPage({ ...query, mobile: query.mobile || undefined, tag: query.tag || undefined })
+    const page = await MemberApi.getMemberPage({
+      ...query,
+      mobile: query.mobile || undefined,
+      nickname: query.nickname?.trim() || undefined,
+      tag: query.tag || undefined
+    })
     list.value = page.list
     total.value = page.total
   } catch {
@@ -242,7 +258,7 @@ const search = () => {
   load()
 }
 const resetQuery = () => {
-  Object.assign(query, { pageNo: 1, mobile: undefined, tag: undefined, levelCode: undefined, status: undefined })
+  Object.assign(query, { pageNo: 1, mobile: undefined, nickname: undefined, tag: undefined, levelCode: undefined, status: undefined })
   load()
 }
 const loadMeta = async () => {

@@ -2,6 +2,9 @@ package cn.iocoder.yudao.module.clock.controller.admin;
 
 import cn.iocoder.yudao.framework.common.biz.system.permission.PermissionCommonApi;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.clock.controller.admin.vo.ClockOrderPageItemVO;
+import cn.iocoder.yudao.module.clock.controller.admin.vo.ClockOrderPageReqVO;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.module.clock.dal.dataobject.*;
 import cn.iocoder.yudao.module.clock.service.ClockBoardService;
@@ -152,6 +155,13 @@ public class ClockController {
     @PreAuthorize("@ss.hasPermission('clock:board:query')")
     public CommonResult<List<ClockOrderDO>> listBySession(@RequestParam("sessionId") Long sessionId) {
         return success(orderService.listBySession(sessionId));
+    }
+
+    @GetMapping("/order/page")
+    @Operation(summary = "钟单分页（当前门店）：按营业日区间 / 技师 / 状态（ACTIVE = 进行中）/ 包房筛选，附技师与房号")
+    @PreAuthorize("@ss.hasAnyPermissions('clock:order:query', 'clock:board:query')")
+    public CommonResult<PageResult<ClockOrderPageItemVO>> page(@Valid ClockOrderPageReqVO req) {
+        return success(boardService.orderPage(req));
     }
 
     @GetMapping("/order/get")

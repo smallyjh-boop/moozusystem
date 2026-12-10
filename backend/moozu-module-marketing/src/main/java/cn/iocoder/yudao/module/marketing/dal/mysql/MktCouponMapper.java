@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.marketing.dal.mysql;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.marketing.dal.dataobject.*;
@@ -34,6 +36,31 @@ public interface MktCouponMapper extends BaseMapperX<MktCouponDO> {
 
     default List<MktCouponDO> selectListByCampaign(Long campaignId) {
         return selectList(MktCouponDO::getCampaignId, campaignId);
+    }
+
+    /**
+     * 券记录分页（品牌级，租户条件由拦截器追加）。status 按"实际状态"过滤：
+     * UNUSED = 未使用且未到期；EXPIRED = 已标记过期，或未使用但已到期（过期任务还没跑）；USED / REVOKED 按列值。
+     */
+    default PageResult<MktCouponDO> selectPage(PageParam page, Long templateId, String status, Long memberId,
+                                               String source, Long campaignId, Long usedStoreId, String couponNo,
+                                               LocalDateTime nowUtc) {
+        LambdaQueryWrapperX<MktCouponDO> query = new LambdaQueryWrapperX<MktCouponDO>();
+        query.eqIfPresent(MktCouponDO::getTemplateId, templateId)
+                .eqIfPresent(MktCouponDO::getMemberId, memberId)
+                .eqIfPresent(MktCouponDO::getSource, source)
+                .eqIfPresent(MktCouponDO::getCampaignId, campaignId)
+                .eqIfPresent(MktCouponDO::getUsedStoreId, usedStoreId)
+                .eqIfPresent(MktCouponDO::getCouponNo, couponNo);
+        if (MktCouponDO.UNUSED.equals(status)) {
+            query.eq(MktCouponDO::getStatus, MktCouponDO.UNUSED).gt(MktCouponDO::getExpiresAtUtc, nowUtc);
+        } else if (MktCouponDO.EXPIRED.equals(status)) {
+            query.and(w -> w.eq(MktCouponDO::getStatus, MktCouponDO.EXPIRED)
+                    .or(x -> x.eq(MktCouponDO::getStatus, MktCouponDO.UNUSED).le(MktCouponDO::getExpiresAtUtc, nowUtc)));
+        } else if (status != null) {
+            query.eq(MktCouponDO::getStatus, status);
+        }
+        return selectPage(page, query.orderByDesc(MktCouponDO::getId));
     }
 
     /** 到期仍未使用（过期任务分批） */

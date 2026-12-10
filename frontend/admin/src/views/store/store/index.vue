@@ -2,7 +2,7 @@
   <ContentWrap>
     <div class="flex items-center mb-12px">
       <span class="font-bold">门店</span>
-      <span class="ml-8px text-12px text-gray-500">列出我可访问的门店；新开门店用开店向导一次建好楼层、包房和客位</span>
+      <span class="ml-8px text-12px text-gray-500">品牌下我可访问的门店；新开门店用开店向导一次建好楼层、包房和客位</span>
       <el-button
         class="ml-auto"
         type="primary"
@@ -13,7 +13,27 @@
         开店向导
       </el-button>
     </div>
-    <el-table v-loading="loading" :data="moozuStore.stores" data-testid="store-table">
+    <div class="flex flex-wrap items-center gap-8px mb-12px">
+      <el-input
+        v-model="query.keyword"
+        clearable
+        placeholder="名称 / 编码"
+        style="width: 180px"
+        data-testid="store-keyword"
+        @keyup.enter="load"
+        @clear="load"
+      />
+      <el-select v-model="query.status" clearable placeholder="全部状态" style="width: 120px" @change="load">
+        <el-option label="营业" :value="0" />
+        <el-option label="停用" :value="1" />
+      </el-select>
+      <el-select v-model="query.legalEntityId" clearable placeholder="全部经营主体" style="width: 200px" @change="load">
+        <el-option v-for="e in entities" :key="e.id" :label="e.name" :value="String(e.id)" />
+      </el-select>
+      <el-button data-testid="store-search" @click="load">查询</el-button>
+      <span class="text-12px text-gray-500">共 {{ list.length }} 家</span>
+    </div>
+    <el-table v-loading="loading" :data="list" data-testid="store-table">
       <el-table-column label="编码" prop="code" width="110" />
       <el-table-column label="名称" min-width="160">
         <template #default="{ row }">
@@ -28,6 +48,13 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="经营主体" prop="legalEntityName" min-width="150" />
+      <el-table-column label="包房" width="90">
+        <template #default="{ row }">
+          {{ row.roomCount }}<span v-if="row.disabledRoomCount" class="text-gray-400">（停 {{ row.disabledRoomCount }}）</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="客位" prop="seatCount" width="70" />
       <el-table-column label="时区" prop="timezone" width="140" />
       <el-table-column label="币种" prop="currency" width="70" />
       <el-table-column label="营业日切换" width="100">
@@ -85,7 +112,13 @@
     <el-form v-show="step === 0" :model="w" label-width="120px">
       <el-form-item label="经营主体" required>
         <el-select v-model="w.legalEntityId" placeholder="选择经营主体" data-testid="wizard-entity" style="width: 320px">
-          <el-option v-for="e in entities" :key="e.id" :label="e.name" :value="String(e.id)" />
+          <el-option
+            v-for="e in entities"
+            :key="e.id"
+            :label="e.status === 1 ? e.name + '（已停用）' : e.name"
+            :value="String(e.id)"
+            :disabled="e.status === 1"
+          />
         </el-select>
         <el-button link type="primary" class="ml-8px" @click="quickEntityVisible = true">新建主体</el-button>
       </el-form-item>
@@ -185,7 +218,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as StoreApi from '@/api/moozu/storeBase'
-import type { LegalEntityVO, StoreSetupReq, StoreUpdateReq } from '@/api/moozu/storeBase'
+import type { LegalEntityVO, StoreBrandVO, StoreSetupReq, StoreUpdateReq } from '@/api/moozu/storeBase'
 import { useMoozuStore } from '@/store/modules/moozuStore'
 import { ROOM_TYPES, FormError, fmtLocalTime, runSafe, sameId } from '@/views/moozu/adminHelpers'
 
@@ -198,13 +231,26 @@ const moozuStore = useMoozuStore()
 const loading = ref(false)
 const saving = ref(false)
 const entities = ref<LegalEntityVO[]>([])
+const list = ref<StoreBrandVO[]>([])
+const query = ref<{ keyword?: string; status?: number; legalEntityId?: string }>({})
 
 const load = async () => {
   loading.value = true
   try {
-    await moozuStore.load(true)
+    // 品牌门店列表（按可访问门店过滤，附包房 / 客位统计）；同时刷新顶栏门店切换
+    const q = query.value
+    const [stores] = await Promise.all([
+      StoreApi.getBrandStoreList({
+        keyword: q.keyword?.trim() || undefined,
+        status: q.status ?? undefined,
+        legalEntityId: q.legalEntityId || undefined
+      }),
+      moozuStore.load(true)
+    ])
+    list.value = stores
   } catch {
     // 无门店权限
+    list.value = []
   } finally {
     loading.value = false
   }
@@ -382,7 +428,10 @@ const submitWizard = async () => {
   if (!moozuStore.currentStoreId || moozuStore.stores.length === 1) moozuStore.select(String(id))
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadEntities()
+})
 </script>
 
 <style scoped>

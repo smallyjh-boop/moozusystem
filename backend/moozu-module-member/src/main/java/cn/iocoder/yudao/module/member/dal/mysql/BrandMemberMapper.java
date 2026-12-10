@@ -21,12 +21,14 @@ public interface BrandMemberMapper extends BaseMapperX<BrandMemberDO> {
     }
 
     /**
-     * 分页：accountId 非空时精确匹配（手机号盲索引查到的全局账号）；ids 非空时限定在其中（按标签筛出的会员）。
+     * 分页：accountId 非空时精确匹配（手机号盲索引查到的全局账号）；ids 非空时限定在其中（按标签筛出的会员）；
+     * nicknameLike 非空时昵称包含匹配（调用方已转义 LIKE 通配符）。
      */
     default PageResult<BrandMemberDO> selectPage(PageParam page, Long accountId, Collection<Long> ids,
-                                                 String levelCode, Integer status) {
+                                                 String levelCode, Integer status, String nicknameLike) {
         return selectPage(page, new LambdaQueryWrapperX<BrandMemberDO>()
                 .eqIfPresent(BrandMemberDO::getAccountId, accountId)
+                .likeIfPresent(BrandMemberDO::getNickname, nicknameLike)
                 .inIfPresent(BrandMemberDO::getId, ids)
                 .eqIfPresent(BrandMemberDO::getLevelCode, levelCode)
                 .eqIfPresent(BrandMemberDO::getStatus, status)

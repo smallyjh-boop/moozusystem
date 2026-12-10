@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.store.controller.admin;
 import cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.store.core.web.StoreAccessChecker;
+import cn.iocoder.yudao.module.store.controller.admin.vo.StoreBrandRespVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.StoreSetupReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.StoreUpdateReqVO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
@@ -60,6 +61,16 @@ public class StoreController {
     @Operation(summary = "我可访问的门店（登录后选择门店用）")
     public CommonResult<List<StoreDO>> myList() {
         return success(storeService.getStoreList(storeAccessChecker.getAccessibleStoreIds(getLoginUserId())));
+    }
+
+    @GetMapping("/list")
+    @Operation(summary = "品牌门店列表：只含我可访问的门店（有 store:store:all 为全部门店），附经营主体名称与包房 / 客位统计")
+    @PreAuthorize("@ss.hasPermission('store:store:query')")
+    public CommonResult<List<StoreBrandRespVO>> list(@RequestParam(value = "keyword", required = false) String keyword,
+                                                     @RequestParam(value = "status", required = false) Integer status,
+                                                     @RequestParam(value = "legalEntityId", required = false) Long legalEntityId) {
+        return success(storeService.getBrandStoreList(storeAccessChecker.getAccessibleStoreIds(getLoginUserId()),
+                keyword, status, legalEntityId));
     }
 
     private void checkAccess(Long storeId) {

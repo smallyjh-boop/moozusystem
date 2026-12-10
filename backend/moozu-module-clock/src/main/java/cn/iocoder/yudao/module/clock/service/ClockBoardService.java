@@ -1,6 +1,11 @@
 package cn.iocoder.yudao.module.clock.service;
 
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
+import cn.iocoder.yudao.module.clock.controller.admin.vo.ClockOrderPageItemVO;
+import cn.iocoder.yudao.module.clock.controller.admin.vo.ClockOrderPageReqVO;
 import cn.iocoder.yudao.module.clock.dal.dataobject.*;
+import cn.iocoder.yudao.module.clock.enums.ClockErrorCodes;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockAuditMapper;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockCommissionMapper;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockExtensionMapper;
@@ -17,6 +22,8 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 
 /** 钟房看板、技师端"我的"查询、业绩与提成（门店级，只读） */
 @Service
@@ -40,6 +47,50 @@ public class ClockBoardService {
     private ClockContext ctx;
     @Resource
     private RoomMapper roomMapper;
+
+    /**
+     * 钟单分页（当前门店）：营业日区间、技师、状态、包房筛选，附技师工号 / 姓名与房号。
+     * status 传 ACTIVE 表示进行中（已派 + 上钟中）。
+     */
+    public PageResult<ClockOrderPageItemVO> orderPage(ClockOrderPageReqVO req) {
+        Collection<String> statuses = null;
+        if (req.getStatus() != null && !req.getStatus().isBlank()) {
+            String s = req.getStatus().trim().toUpperCase(Locale.ROOT);
+            if ("ACTIVE".equals(s)) {
+                statuses = ClockOrderDO.ACTIVE;
+            } else if (Set.of(ClockOrderDO.DISPATCHED, ClockOrderDO.IN_SERVICE, ClockOrderDO.FINISHED,
+                    ClockOrderDO.CANCELLED).contains(s)) {
+                statuses = List.of(s);
+            } else {
+                throw exception(ClockErrorCodes.ORDER_STATUS_FILTER_INVALID, req.getStatus());
+            }
+        }
+        PageResult<ClockOrderDO> page = orderMapper.selectPage(req, req.getBusinessDateFrom(), req.getBusinessDateTo(),
+                req.getTechnicianId(), statuses, req.getRoomId());
+        if (page.getList().isEmpty()) {
+            return new PageResult<>(List.of(), page.getTotal());
+        }
+        Map<Long, TechnicianDO> techs = technicianService.mapByIds(
+                page.getList().stream().map(ClockOrderDO::getTechnicianId).collect(Collectors.toSet()));
+        Map<Long, RoomDO> rooms = roomMapper.selectByIds(
+                        page.getList().stream().map(ClockOrderDO::getRoomId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(RoomDO::getId, Function.identity()));
+        List<ClockOrderPageItemVO> items = new ArrayList<>(page.getList().size());
+        for (ClockOrderDO order : page.getList()) {
+            ClockOrderPageItemVO vo = BeanUtils.toBean(order, ClockOrderPageItemVO.class);
+            TechnicianDO tech = techs.get(order.getTechnicianId());
+            if (tech != null) {
+                vo.setTechNo(tech.getTechNo());
+                vo.setTechnicianName(tech.getName());
+            }
+            RoomDO room = rooms.get(order.getRoomId());
+            if (room != null) {
+                vo.setRoomNo(room.getRoomNo());
+            }
+            items.add(vo);
+        }
+        return new PageResult<>(items, page.getTotal());
+    }
 
     /** 看板上的一个技师 */
     @Data

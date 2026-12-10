@@ -1,6 +1,9 @@
 package cn.iocoder.yudao.module.marketing.controller.admin;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageItemVO;
+import cn.iocoder.yudao.module.marketing.controller.admin.vo.MktCouponPageReqVO;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
@@ -131,6 +134,13 @@ public class MarketingController {
     public CommonResult<Boolean> revokeCoupon(@Valid @RequestBody IdReq req) {
         mktCouponService.revoke(req.getId());
         return success(true);
+    }
+
+    @GetMapping("/coupon/page")
+    @Operation(summary = "券记录分页（全品牌）：按模板 / 状态 / 会员 / 来源 / 活动 / 核销门店 / 券码筛选，附模板名称与会员昵称")
+    @PreAuthorize("@ss.hasPermission('marketing:coupon:query')")
+    public CommonResult<PageResult<MktCouponPageItemVO>> pageCoupons(@Valid MktCouponPageReqVO req) {
+        return success(mktCouponService.page(req, marketingTime.nowUtc()));
     }
 
     @GetMapping("/coupon/list")

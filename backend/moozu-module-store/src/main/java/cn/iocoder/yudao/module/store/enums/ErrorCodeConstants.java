@@ -39,4 +39,14 @@ public interface ErrorCodeConstants {
     ErrorCode FLOOR_MAP_LOCATOR_NOT_EXISTS = new ErrorCode(1_100_007_100, "定位码不存在：{}");
     ErrorCode FLOOR_MAP_LOCATOR_CODE_DUPLICATE = new ErrorCode(1_100_007_101, "定位码编码已存在：{}");
 
+    // ========== B1 补的接口：楼层 / 客位 / 批量新增 / 经营主体停用 1-100-008-xxx ==========
+    ErrorCode FLOOR_HAS_ROOMS = new ErrorCode(1_100_008_000, "楼层下还有 {} 间包房，不能删除（先删除或移走包房）");
+    ErrorCode SEAT_NOT_EXISTS = new ErrorCode(1_100_008_001, "客位不存在");
+    ErrorCode SEAT_IN_USE = new ErrorCode(1_100_008_002, "客位 {} {}，不能删除");
+    ErrorCode SEAT_COUNT_INVALID = new ErrorCode(1_100_008_003, "客位数须在 0–{} 之间");
+    ErrorCode ROOM_BATCH_SIZE_INVALID = new ErrorCode(1_100_008_004, "批量新增一次 1–{} 间");
+    ErrorCode LEGAL_ENTITY_IN_USE = new ErrorCode(1_100_008_005, "经营主体有 {} 家门店在用，不能删除，只能停用");
+    ErrorCode LEGAL_ENTITY_DISABLED = new ErrorCode(1_100_008_006, "经营主体已停用，不能用于开新店");
+    ErrorCode LEGAL_ENTITY_STATUS_INVALID = new ErrorCode(1_100_008_007, "经营主体状态只能是 0 正常 / 1 停用");
+
 }
