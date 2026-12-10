@@ -10,6 +10,11 @@ public final class MoozuChannelModels {
 
     /** 子商户凭据（服务商模式）：secret 为解密后的明文，只在内存里用 */
     public record MerchantCredential(String channel, String subMchId, String subAppId, String secret) {
+        /** 不打印密钥（防止误写进日志） */
+        @Override
+        public String toString() {
+            return "MerchantCredential[channel=" + channel + ", subMchId=" + subMchId + ", subAppId=" + subAppId + ", secret=***]";
+        }
     }
 
     // ==================== 支付 ====================
@@ -41,7 +46,16 @@ public final class MoozuChannelModels {
     public record QueryResult(String status, String channelTradeNo, long amount) {
     }
 
-    public record RefundRequest(String orderNo, String refundNo, long refundAmount, long totalAmount, String reason) {
+    /** @param notifyUrl 退款结果通知地址（真实微信通道用；为空则只靠查询收尾） */
+    public record RefundRequest(String orderNo, String refundNo, long refundAmount, long totalAmount, String reason,
+                                String notifyUrl) {
+        public RefundRequest(String orderNo, String refundNo, long refundAmount, long totalAmount, String reason) {
+            this(orderNo, refundNo, refundAmount, totalAmount, reason, null);
+        }
+    }
+
+    /** 已验签的退款结果通知：status SUCCESS / CLOSED / ABNORMAL */
+    public record RefundNotifyResult(String orderNo, String refundNo, String channelRefundId, String status, long amount) {
     }
 
     /** status：SUCCESS / PROCESSING / FAILED */

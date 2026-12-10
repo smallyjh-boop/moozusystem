@@ -100,3 +100,4 @@ cn.iocoder.yudao.module.pay.service.MoozuPayReconcileService#payDiff 通道对�
 cn.iocoder.yudao.module.pay.service.MoozuPayReconcileService#grouponDiff 团购平台对账单按子商户出，同上：本地取本品牌所有门店的核销按子商户比对
 cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#notify 支付通道回调不带 tenant-id 头（@TenantIgnore 放过租户过滤器）；进入后立即 TenantUtils.execute(路径上的租户) + StoreUtils.execute(路径上的门店)，订单按单号在该租户、门店内查（RLS 生效），用订单下单时的子商户密钥验签，查不到 / 验签不过都不处理
 cn.iocoder.yudao.module.roomsvc.service.ReservationService#noShowStats C1 品牌级爽约次数：按全局账号统计本品牌所有门店的爽约预订数（跨门店），只返回计数、不返回别店明细；仍受租户隔离与行级安全
+cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#refundNotify 微信退款结果回调不带 tenant-id 头（@TenantIgnore 放过租户过滤器）；进入后立即 TenantUtils.execute(路径上的租户) + StoreUtils.execute(路径上的门店)，用本租户子商户凭据解密定位订单（RLS 生效），按订单下单时的子商户验签，查不到 / 验签不过都不处理

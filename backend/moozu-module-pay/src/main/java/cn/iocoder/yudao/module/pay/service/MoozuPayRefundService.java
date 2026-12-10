@@ -237,7 +237,8 @@ public class MoozuPayRefundService {
                     order.getSubMchId());
             moozuPayOrderService.returnProfitShares(order, merchant);
             r = moozuPayChannelRegistry.payClient(order.getChannel()).refund(merchant, new RefundRequest(
-                    order.getOrderNo(), refund.getRefundNo(), refund.getAmount(), order.getAmount(), refund.getReason()));
+                    order.getOrderNo(), refund.getRefundNo(), refund.getAmount(), order.getAmount(), refund.getReason(),
+                    moozuPayOrderService.refundNotifyUrl(order.getChannel())));
         } catch (RuntimeException e) {
             log.warn("[pay] 通道退款异常，保持处理中待查询 refund={}", refund.getRefundNo(), e);
             return;
@@ -248,6 +249,40 @@ public class MoozuPayRefundService {
             fail(refund, r.failReason());
             throw exception(REFUND_CHANNEL_FAILED, r.failReason());
         }
+    }
+
+    /**
+     * 退款结果通知（真实微信通道，已在订单所属租户、门店上下文）：密文定位订单 → 按下单子商户验签解密 → 处理中的退款单收尾。
+     * 重复通知幂等（只处理 PROCESSING）；只认 SUCCESS，其余状态交给补单查询。验签失败抛异常（通道重试）。
+     *
+     * @return 处理结果（UNKNOWN_ORDER / UNKNOWN_REFUND / COMPLETED / DUPLICATE / IGNORED_状态）
+     */
+    public String handleRefundNotify(String channel, Map<String, String> headers, String body) {
+        var client = moozuPayChannelRegistry.payClient(channel);
+        String orderNo = client.peekOrderNo(body, moozuPayMerchantService.credentials(channel));
+        MoozuPayOrderDO order = orderNo == null ? null : moozuPayOrderMapper.selectByOrderNo(orderNo);
+        if (order == null || !order.getChannel().equals(channel)) {
+            return "UNKNOWN_ORDER";
+        }
+        MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(channel, order.getStoreId(), order.getSubMchId());
+        RefundNotifyResult n = client.verifyRefundNotify(merchant, headers, body);
+        if (!orderNo.equals(n.orderNo())) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+        MoozuPayRefundDO refund = moozuPayRefundMapper.selectByRefundNo(n.refundNo());
+        if (refund == null) {
+            // 自动退款（AR 单号）记在订单上，没有退款单：只记日志，由对账核对
+            log.info("[pay] 退款通知 refund={} status={}（无退款单）", n.refundNo(), n.status());
+            return "UNKNOWN_REFUND";
+        }
+        if (!"SUCCESS".equals(n.status())) {
+            return "IGNORED_" + n.status();
+        }
+        if (!"PROCESSING".equals(refund.getStatus())) {
+            return "DUPLICATE";
+        }
+        complete(refund, n.channelRefundId());
+        return "COMPLETED";
     }
 
     /** 处理中的通道退款：查询收尾 */

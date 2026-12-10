@@ -68,7 +68,9 @@ public class MoozuPayMerchantService {
         m.setRemark(remark);
         if (StrUtil.isNotBlank(secret)) {
             m.setSecretCipher(moozuPaySecretCrypto.encrypt(secret, aad(channel, subMchId)));
-            m.setSecretHint(secret.length() <= 4 ? "****" : "****" + secret.substring(secret.length() - 4));
+            m.setSecretHint(secret.trim().startsWith("{") ? "JSON(" + (cn.iocoder.yudao.module.pay.channel.wechat.WechatPayV3Config
+                    .isReal(new MerchantCredential(channel, subMchId, subAppId, secret)) ? "REAL" : "MOCK") + ")"
+                    : secret.length() <= 4 ? "****" : "****" + secret.substring(secret.length() - 4));
         } else if (old != null && Objects.equals(old.getSubMchId(), subMchId)) {
             m.setSecretCipher(old.getSecretCipher());
             m.setSecretHint(old.getSecretHint());
@@ -128,6 +130,13 @@ public class MoozuPayMerchantService {
                 .filter(x -> x.getChannel().equals(channel) && x.getSubMchId().equals(subMchId))
                 .findFirst().map(this::credential)
                 .orElseThrow(() -> exception(MERCHANT_NOT_CONFIGURED, MoozuPayMethods.displayName(channel)));
+    }
+
+    /** 本租户该通道全部启用的子商户凭据（真实微信回调密文定位订单用） */
+    public List<MerchantCredential> credentials(String channel) {
+        return moozuPayMerchantMapper.selectListOrdered().stream()
+                .filter(x -> x.getChannel().equals(channel) && x.getSecretCipher() != null)
+                .map(this::credential).toList();
     }
 
     private MerchantCredential credential(MoozuPayMerchantDO m) {

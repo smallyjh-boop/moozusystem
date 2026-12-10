@@ -90,30 +90,75 @@ public final class WechatPayV3Support {
     /** 解密支付回调 resource → 订单号、微信支付单号、状态（SUCCESS / CLOSED …）、金额 */
     @SuppressWarnings("unchecked")
     public static NotifyResult decryptNotify(String apiV3Key, String body) {
-        Map<String, Object> m = JsonUtils.parseMap(body);
-        Map<String, Object> resource = m == null ? null : (Map<String, Object>) m.get("resource");
-        if (resource == null || !"AEAD_AES_256_GCM".equals(resource.get("algorithm"))) {
-            throw exception(PAY_NOTIFY_BAD_SIGN);
-        }
-        String plain;
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(apiV3Key.getBytes(StandardCharsets.UTF_8), "AES"),
-                    new GCMParameterSpec(128, String.valueOf(resource.get("nonce")).getBytes(StandardCharsets.UTF_8)));
-            Object ad = resource.get("associated_data");
-            if (ad != null) {
-                cipher.updateAAD(String.valueOf(ad).getBytes(StandardCharsets.UTF_8));
-            }
-            plain = new String(cipher.doFinal(Base64.getDecoder().decode(String.valueOf(resource.get("ciphertext")))),
-                    StandardCharsets.UTF_8);
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            throw exception(PAY_NOTIFY_BAD_SIGN);
-        }
-        Map<String, Object> tx = JsonUtils.parseMap(plain);
+        Map<String, Object> tx = decryptResource(apiV3Key, body);
         Map<String, Object> amount = (Map<String, Object>) tx.get("amount");
         String state = String.valueOf(tx.get("trade_state"));
         return new NotifyResult((String) tx.get("out_trade_no"), (String) tx.get("transaction_id"),
                 "SUCCESS".equals(state) ? "SUCCESS" : state, amount == null ? 0 : ((Number) amount.get("total")).longValue());
+    }
+
+    /** 解密回调报文的 resource（AEAD_AES_256_GCM，APIv3 密钥）→ 明文 JSON；格式不对或解不开抛 PAY_NOTIFY_BAD_SIGN */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> decryptResource(String apiV3Key, String body) {
+        Map<String, Object> m;
+        try {
+            m = JsonUtils.parseMap(body);
+        } catch (RuntimeException e) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+        Object r = m == null ? null : m.get("resource");
+        if (!(r instanceof Map) || !"AEAD_AES_256_GCM".equals(((Map<String, Object>) r).get("algorithm"))) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+        Map<String, Object> resource = (Map<String, Object>) r;
+        Object ad = resource.get("associated_data");
+        String plain = aesGcmDecrypt(apiV3Key, String.valueOf(resource.get("nonce")), ad == null ? null : String.valueOf(ad),
+                String.valueOf(resource.get("ciphertext")));
+        Map<String, Object> tx = JsonUtils.parseMap(plain);
+        if (tx == null) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+        return tx;
+    }
+
+    /** AEAD_AES_256_GCM 解密（回调 resource、平台证书下载的 encrypt_certificate 共用） */
+    public static String aesGcmDecrypt(String apiV3Key, String nonce, String associatedData, String ciphertextB64) {
+        if (apiV3Key == null || nonce == null || ciphertextB64 == null) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(apiV3Key.getBytes(StandardCharsets.UTF_8), "AES"),
+                    new GCMParameterSpec(128, nonce.getBytes(StandardCharsets.UTF_8)));
+            if (associatedData != null) {
+                cipher.updateAAD(associatedData.getBytes(StandardCharsets.UTF_8));
+            }
+            return new String(cipher.doFinal(Base64.getDecoder().decode(ciphertextB64)), StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            throw exception(PAY_NOTIFY_BAD_SIGN);
+        }
+    }
+
+    /** 验 SHA256withRSA 签名（应答 / 回调：时间戳\n随机串\n报文\n），不抛异常 */
+    public static boolean verify(PublicKey key, String message, String signatureB64) {
+        try {
+            Signature v = Signature.getInstance("SHA256withRSA");
+            v.initVerify(key);
+            v.update(message.getBytes(StandardCharsets.UTF_8));
+            return v.verify(Base64.getDecoder().decode(signatureB64));
+        } catch (GeneralSecurityException | IllegalArgumentException | NullPointerException e) {
+            return false;
+        }
+    }
+
+    /** 平台证书（X.509 PEM）→ 公钥 */
+    public static PublicKey loadCertificatePublicKey(String pem) {
+        try {
+            java.security.cert.CertificateFactory cf = java.security.cert.CertificateFactory.getInstance("X.509");
+            return cf.generateCertificate(new java.io.ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8))).getPublicKey();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("平台证书格式不对", e);
+        }
     }
 
     public static String sign(PrivateKey key, String message) {

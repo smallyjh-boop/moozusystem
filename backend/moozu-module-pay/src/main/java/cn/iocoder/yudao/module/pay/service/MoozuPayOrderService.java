@@ -206,6 +206,13 @@ public class MoozuPayOrderService {
         return new JsapiOrder(moozuPayOrderMapper.selectById(order.getId()), result.payParams());
     }
 
+    /** 退款结果通知地址（真实微信通道用） */
+    public String refundNotifyUrl(String channel) {
+        String base = moozuPayProperties.getWechat().getRefundNotifyBaseUrl();
+        return StrUtil.blankToDefault(base, moozuPayProperties.getNotifyBaseUrl()) + "/admin-api/pay/notify/" + channel + "/"
+                + TenantContextHolder.getRequiredTenantId() + "/" + moozuPayStoreContext.storeId() + "/refund";
+    }
+
     private String notifyUrl(String channel) {
         return moozuPayProperties.getNotifyBaseUrl() + "/admin-api/pay/notify/" + channel + "/"
                 + TenantContextHolder.getRequiredTenantId() + "/" + moozuPayStoreContext.storeId();
@@ -228,6 +235,10 @@ public class MoozuPayOrderService {
     public NotifyOutcome handleNotify(String channel, Map<String, String> headers, String body) {
         MoozuPayChannelClient client = moozuPayChannelRegistry.payClient(channel);
         String orderNo = client.peekOrderNo(body);
+        if (orderNo == null) {
+            // 真实微信回调订单号在密文里：用本租户该通道的子商户凭据解密定位（之后仍按订单的子商户验签）
+            orderNo = client.peekOrderNo(body, moozuPayMerchantService.credentials(channel));
+        }
         MoozuPayOrderDO order = orderNo == null ? null : moozuPayOrderMapper.selectByOrderNo(orderNo);
         if (order == null || !order.getChannel().equals(channel)) {
             logNotify(channel, orderNo, body, false, "UNKNOWN_ORDER");
@@ -310,7 +321,8 @@ public class MoozuPayOrderService {
             MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(), order.getStoreId(),
                     order.getSubMchId());
             RefundResult r = moozuPayChannelRegistry.payClient(order.getChannel()).refund(merchant,
-                    new RefundRequest(order.getOrderNo(), refundNo, order.getAmount(), order.getAmount(), "账单无法入账自动退款"));
+                    new RefundRequest(order.getOrderNo(), refundNo, order.getAmount(), order.getAmount(), "账单无法入账自动退款",
+                            refundNotifyUrl(order.getChannel())));
             if ("FAILED".equals(r.status())) {
                 log.error("[pay] 订单 {} 无法入账且自动退款失败：{}", order.getOrderNo(), r.failReason());
                 return "PENDING";
