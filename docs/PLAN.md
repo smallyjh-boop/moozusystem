@@ -46,6 +46,9 @@
 - [x] Q：uni-app 顾客端 + 技师端｜`frontend/miniapp`（uni-app + Vue 3 + TS，pnpm；H5 主验收、可编译微信小程序；顾客端/技师端两个分包；接口层 + 模拟数据；zh/en/th）、CI `frontend-ci.yml` 新增 frontend-miniapp 任务｜验收：`pnpm build:h5`、`build:mp-weixin`、`type-check`、`i18n:check` 通过；Playwright 冒烟 `frontend/miniapp/smoke/smoke.cjs`（48088 / moozu_q）走通"扫码进包房 → 地图找房 → 点歌 → 确认加钟；技师登录 → 上班 → 报钟开始 → 发起加钟 → 报钟结束 → 账单 2 个钟"
   - 剩余（需要后端）：顾客扫码会话令牌与 /app-api（目前开发构建用员工令牌桥接 st 参数，生产构建关闭）；加钟令牌预览接口；CurrentClock 带包房号；小程序码短码解析；点单/呼叫/存酒接 L、支付接 M、次卡/积分/券接 N；点歌队列推送；微信登录与会员 /app-api/member/me
 
+- [x] Q2：微信小程序接入 + 顾客侧 app-api｜`backend/moozu-module-app`（Flyway `V3.6.0`，菜单 901400–901420，错误码 1_114）：小程序登录 / 手机号授权 / 小程序码短码 / 订阅消息 / 小程序支付调起（统一接口 + 模拟实现，真实实现按微信官方接口写好默认不启用）、扫码进包房的顾客会话令牌、顾客版地图 / 点歌 / 只读账单 / 加钟预览；`frontend/miniapp` 去掉员工令牌桥接改走真实顾客令牌，mp-weixin 下微信登录、scene 解析、订阅授权、requestPayment｜验收：`app_e2e.py` 53 项、`MiniTokenServiceTest`（越权）+ H2 交叉隔离 + 隔离扫描 / 建表规范 / ArchUnit、`pnpm build:h5` / `build:mp-weixin`、冒烟 12 步（真实顾客令牌 + 模拟支付结清）
+  - 剩余：L/M/N 合入后接顾客点单 / 呼叫 / 存酒、统一支付通道（MiniPayGateway 换成 M 的实现）、次卡 / 积分 / 券、订阅消息并入 N 的触达通道；小程序码真实图片需正式 AppID；订阅消息模板字段按实际选用的模板调整；顾客令牌刷新与"同一包房多人"权限（谁能切歌）待产品确认
+
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

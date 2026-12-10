@@ -26,6 +26,7 @@
 
     <view v-if="clock" class="card" data-testid="current-clock">
       <text class="card-title">{{ t('tech.home.current') }}</text>
+      <view v-if="clock.roomNo" class="room-no" data-testid="clock-room">{{ clock.roomName || clock.roomNo }}</view>
       <view class="row">
         <text>{{ clock.itemName }}</text>
         <text class="tag" data-testid="clock-status">{{ t('tech.clockStatus.' + clock.status) }}</text>
@@ -51,7 +52,12 @@
 
     <view v-if="ext" class="card qr-card" data-testid="ext-qr">
       <text class="card-title">{{ t('tech.home.extQrTitle') }}</text>
+      <!-- #ifdef MP-WEIXIN -->
+      <image v-if="ext.wxacode" class="wxacode" :src="ext.wxacode" mode="aspectFit" />
+      <!-- #endif -->
+      <!-- #ifndef MP-WEIXIN -->
       <QrCode :text="ext.url" :size="220" />
+      <!-- #endif -->
       <text class="muted center">{{ t('tech.home.extQrHint', { m: ext.ttl }) }}</text>
       <text class="ext-url" data-testid="ext-url">{{ ext.url }}</text>
       <view class="btn btn-small btn-ghost" @click="ext = null">{{ t('common.close') }}</view>
@@ -68,14 +74,23 @@ import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
 import QrCode from '@/components/QrCode.vue'
 import { getTech } from '@/api/context'
-import { logout, myStatus, reportFinish, reportStart, requestExtension, setWorkStatus, type MyStatus } from '@/api/tech'
+import {
+  extensionScene,
+  logout,
+  myStatus,
+  reportFinish,
+  reportStart,
+  requestExtension,
+  setWorkStatus,
+  type MyStatus
+} from '@/api/tech'
 import { t } from '@/locale'
 
 const me = ref<MyStatus | null>(null)
 const error = ref('')
 const now = ref(Date.now())
 const loadedAt = ref(Date.now())
-const ext = ref<{ url: string; ttl: number } | null>(null)
+const ext = ref<{ url: string; ttl: number; wxacode?: string } | null>(null)
 const storeName = getTech()?.storeName || ''
 let timer: ReturnType<typeof setInterval> | null = null
 let tick = 0
@@ -148,18 +163,20 @@ function finish() {
   })
 }
 
-/** 加钟确认码内容：H5 是顾客端确认页链接；小程序 TODO 后端生成小程序码（scene = 短码） */
-function confirmUrl(tenantId: string | number, token: string) {
+/** H5 确认页链接（后端配置了 moozu.app.h5-entry-url 时用后端给的，否则按当前页面地址拼） */
+function h5Url(scene: string, fromBackend?: string | null) {
+  if (fromBackend) return fromBackend
   let base = ''
   // #ifdef H5
   base = location.origin + location.pathname + '#/pages/index/index'
   // #endif
-  // #ifndef H5
-  base = 'moozu://pages/index/index'
-  // #endif
-  return `${base}?tenant=${encodeURIComponent(String(tenantId))}&ext=${encodeURIComponent(token)}`
+  return `${base}?scene=${encodeURIComponent(scene)}`
 }
 
+/**
+ * 发起加钟：拿一次性令牌 → 换加钟确认码（小程序码 scene ≤ 32 字符；后端同时给本包房授权过的顾客发"加钟待确认"订阅消息）。
+ * 小程序里显示后端生成的小程序码图片；H5 显示确认页链接的二维码。
+ */
 async function requestExt() {
   if (!clock.value) return
   try {
@@ -167,8 +184,13 @@ async function requestExt() {
     if (r.applied) {
       uni.showToast({ title: t('tech.home.extApplied'), icon: 'none' })
     } else if (r.token) {
-      const ttl = r.extension.expiresAtUtc ? Math.max(1, Math.round((r.extension.expiresAtUtc - Date.now()) / 60000)) : 10
-      ext.value = { url: confirmUrl(getTech()!.tenantId, r.token), ttl }
+      const s = await extensionScene(r.token)
+      const ttl = s.expiresAtUtc ? Math.max(1, Math.round((s.expiresAtUtc - Date.now()) / 60000)) : 10
+      ext.value = {
+        url: h5Url(s.scene, s.h5Url),
+        ttl,
+        wxacode: s.wxacodeBase64 ? 'data:image/png;base64,' + s.wxacodeBase64 : undefined
+      }
     }
     await load()
   } catch (e) {
@@ -226,5 +248,17 @@ function doLogout() {
 }
 .logout {
   margin-top: 16px;
+}
+.room-no {
+  font-size: 18px;
+  font-weight: 700;
+  color: #3b2a63;
+  margin-bottom: 4px;
+}
+.wxacode {
+  width: 220px;
+  height: 220px;
+  display: block;
+  margin: 0 auto;
 }
 </style>

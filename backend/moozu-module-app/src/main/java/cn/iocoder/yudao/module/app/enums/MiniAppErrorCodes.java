@@ -1,0 +1,45 @@
+package cn.iocoder.yudao.module.app.enums;
+
+import cn.iocoder.yudao.framework.common.exception.ErrorCode;
+
+/**
+ * 顾客侧 app-api 错误码，区间 1-114-000-000 ~ 1-114-999-999
+ */
+public interface MiniAppErrorCodes {
+
+    // ========== 顾客令牌 1-114-000-xxx ==========
+    ErrorCode ROOM_TOKEN_MISSING = new ErrorCode(1_114_000_000, "请先扫描包房二维码");
+    ErrorCode ROOM_TOKEN_INVALID = new ErrorCode(1_114_000_001, "包房令牌无效或已过期，请重新扫码");
+    ErrorCode ROOM_TOKEN_SESSION_ENDED = new ErrorCode(1_114_000_002, "本次消费已结束，请重新扫码");
+    ErrorCode MEMBER_TOKEN_MISSING = new ErrorCode(1_114_000_003, "请先登录");
+    ErrorCode MEMBER_TOKEN_INVALID = new ErrorCode(1_114_000_004, "登录已过期，请重新登录");
+    ErrorCode TOKEN_TENANT_MISMATCH = new ErrorCode(1_114_000_005, "令牌与品牌不匹配");
+    ErrorCode ROOM_NOT_OPEN = new ErrorCode(1_114_000_006, "包房尚未开台，请联系服务员");
+    ErrorCode NOT_MY_SESSION = new ErrorCode(1_114_000_007, "只能操作本包房当前消费");
+
+    // ========== 小程序码短码 1-114-001-xxx ==========
+    ErrorCode SCENE_INVALID = new ErrorCode(1_114_001_000, "二维码无效");
+    ErrorCode SCENE_EXPIRED = new ErrorCode(1_114_001_001, "二维码已过期");
+    ErrorCode SCENE_REVOKED = new ErrorCode(1_114_001_002, "二维码已作废");
+    ErrorCode SCENE_TYPE_MISMATCH = new ErrorCode(1_114_001_003, "二维码类型不对：{}");
+    ErrorCode SCENE_ROOM_NOT_EXISTS = new ErrorCode(1_114_001_004, "包房不存在");
+    ErrorCode SCENE_EXTENSION_INVALID = new ErrorCode(1_114_001_005, "加钟请求不存在、不属于本门店或已处理");
+
+    // ========== 微信 1-114-002-xxx ==========
+    ErrorCode WX_LOGIN_FAILED = new ErrorCode(1_114_002_000, "微信登录失败：{}");
+    ErrorCode WX_PHONE_FAILED = new ErrorCode(1_114_002_001, "获取手机号失败：{}");
+    ErrorCode WX_NOT_CONFIGURED = new ErrorCode(1_114_002_002, "小程序未配置：{}");
+    ErrorCode WX_TEMPLATE_UNKNOWN = new ErrorCode(1_114_002_003, "未知的订阅消息模板：{}");
+    ErrorCode WX_API_ERROR = new ErrorCode(1_114_002_004, "微信接口错误：{}");
+    ErrorCode MEMBER_NOT_REGISTERED = new ErrorCode(1_114_002_005, "还不是本品牌会员，请授权手机号开通");
+
+    // ========== 小程序支付 1-114-003-xxx ==========
+    ErrorCode PAY_BILL_NOT_SETTLING = new ErrorCode(1_114_003_000, "账单尚未开始结账，请联系服务员");
+    ErrorCode PAY_NOTHING_DUE = new ErrorCode(1_114_003_001, "账单已付清");
+    ErrorCode PAY_ORDER_NOT_EXISTS = new ErrorCode(1_114_003_002, "支付单不存在");
+    ErrorCode PAY_NOTIFY_INVALID = new ErrorCode(1_114_003_003, "支付回调校验失败：{}");
+    ErrorCode PAY_AMOUNT_MISMATCH = new ErrorCode(1_114_003_004, "支付金额与支付单不一致");
+    ErrorCode PAY_NEED_OPENID = new ErrorCode(1_114_003_005, "小程序支付需要先微信登录");
+    ErrorCode PAY_IDEMPOTENCY_CONFLICT = new ErrorCode(1_114_003_006, "幂等键已用于其他支付");
+
+}

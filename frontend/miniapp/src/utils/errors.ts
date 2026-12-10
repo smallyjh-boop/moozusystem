@@ -1,0 +1,31 @@
+/** 后端错误码 → 顾客看得懂的多语言文案（未列出的用后端消息） */
+import { ApiError } from '@/api/request'
+import { t } from '@/locale'
+
+const CODES: Record<number, string> = {
+  1_114_000_000: 'errors.roomTokenMissing',
+  1_114_000_001: 'errors.roomTokenInvalid',
+  1_114_000_002: 'errors.sessionEnded',
+  1_114_000_003: 'errors.loginRequired',
+  1_114_000_004: 'errors.loginExpired',
+  1_114_000_005: 'errors.sceneInvalid',
+  1_114_000_006: 'errors.roomNotOpen',
+  1_114_001_000: 'errors.sceneInvalid',
+  1_114_001_001: 'errors.sceneExpired',
+  1_114_001_002: 'errors.sceneRevoked',
+  1_114_002_005: 'errors.notMember',
+  1_114_003_000: 'errors.billNotSettling',
+  1_114_003_001: 'errors.nothingDue',
+  1_103_003_000: 'extension.notExists',
+  1_103_003_001: 'extension.expired'
+}
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError && CODES[e.code]) return t(CODES[e.code])
+  return (e as Error)?.message || String(e)
+}
+
+/** 会话令牌失效（会话结束 / 过期）：需要重新扫码 */
+export function isRoomTokenGone(e: unknown): boolean {
+  return e instanceof ApiError && [1_114_000_000, 1_114_000_001, 1_114_000_002].includes(e.code)
+}

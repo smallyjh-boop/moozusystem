@@ -6,21 +6,32 @@
       <text class="muted block">{{ t('extension.explain') }}</text>
     </view>
 
-    <view v-if="!token" class="error">{{ t('extension.noToken') }}</view>
+    <view v-if="loading" class="card muted">{{ t('common.loading') }}</view>
+    <view v-if="error" class="error" data-testid="ext-error">{{ error }}</view>
 
-    <view v-else-if="!result" class="card">
-      <view v-if="error" class="error" data-testid="ext-error">{{ error }}</view>
-      <view
-        :class="['btn', { 'btn-disabled': busy }]"
-        data-testid="ext-confirm"
-        @click="confirm"
-      >
-        {{ busy ? t('common.loading') : t('extension.confirm') }}
+    <view v-if="preview && !result" class="card" data-testid="ext-preview">
+      <view class="row"><text class="muted">{{ t('extension.item') }}</text><text>{{ preview.itemName }}</text></view>
+      <view v-if="preview.techNo" class="row">
+        <text class="muted">{{ t('extension.tech') }}</text><text>{{ t('extension.techNo', { no: preview.techNo }) }}</text>
       </view>
-      <text class="muted block">{{ t('extension.ignoreHint') }}</text>
+      <view class="row">
+        <text class="muted">{{ t('extension.units') }}</text>
+        <text>{{ t('extension.unitsValue', { n: preview.units, m: preview.minutes }) }}</text>
+      </view>
+      <view class="row">
+        <text class="muted">{{ t('extension.amount') }}</text>
+        <text data-testid="ext-amount">{{ money(preview.amount, preview.currency) }}</text>
+      </view>
+      <view v-if="preview.status === 'PENDING'">
+        <view :class="['btn', { 'btn-disabled': busy }]" data-testid="ext-confirm" @click="confirm">
+          {{ busy ? t('common.loading') : t('extension.confirm') }}
+        </view>
+        <text class="muted block">{{ t('extension.ignoreHint') }}</text>
+      </view>
+      <view v-else class="muted">{{ t('extension.status.' + preview.status) }}</view>
     </view>
 
-    <view v-else class="card" data-testid="ext-result">
+    <view v-if="result" class="card" data-testid="ext-result">
       <text class="ok">✓ {{ t('extension.confirmed') }}</text>
       <view class="row"><text class="muted">{{ t('extension.item') }}</text><text>{{ result.itemName }}</text></view>
       <view class="row">
@@ -41,24 +52,47 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
-import { confirmExtension, type ConfirmResult } from '@/api/customer'
-import { ApiError } from '@/api/request'
+import {
+  confirmExtension,
+  previewExtension,
+  resolveScene,
+  type ConfirmResult,
+  type ExtensionPreview
+} from '@/api/customer'
+import { sceneTenant } from '@/api/request'
 import { money, t } from '@/locale'
+import { errorText } from '@/utils/errors'
 
 const tenant = ref('')
 const token = ref('')
+const preview = ref<ExtensionPreview | null>(null)
 const result = ref<ConfirmResult | null>(null)
 const error = ref('')
 const busy = ref(false)
+const loading = ref(true)
 
-// 钟房错误码（backend clock ErrorCodeConstants）
-const EXT_NOT_EXISTS = 1_103_003_000
-const EXT_EXPIRED = 1_103_003_001
-
-onLoad((q) => {
+/** 入口：scene（加钟确认码，后端解出一次性令牌 + 预览）；或 tenant + token（旧版直接带令牌的码） */
+onLoad(async (q) => {
   const query = (q || {}) as Record<string, string>
-  tenant.value = query.tenant || ''
-  token.value = query.token || query.ext || ''
+  try {
+    if (query.scene) {
+      const scene = decodeURIComponent(query.scene)
+      tenant.value = sceneTenant(scene) || ''
+      const r = await resolveScene(scene)
+      token.value = r.extToken || ''
+      preview.value = r.extension || null
+    } else if (query.tenant && query.token) {
+      tenant.value = query.tenant
+      token.value = query.token
+      preview.value = await previewExtension(tenant.value, token.value)
+    } else {
+      error.value = t('extension.noToken')
+    }
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    loading.value = false
+  }
 })
 
 const endAt = computed(() => {
@@ -75,10 +109,7 @@ async function confirm() {
   try {
     result.value = await confirmExtension(tenant.value, token.value)
   } catch (e) {
-    const err = e as ApiError
-    if (err.code === EXT_NOT_EXISTS) error.value = t('extension.notExists')
-    else if (err.code === EXT_EXPIRED) error.value = t('extension.expired')
-    else error.value = err.message
+    error.value = errorText(e)
   } finally {
     busy.value = false
   }

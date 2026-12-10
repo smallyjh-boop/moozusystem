@@ -1,29 +1,37 @@
 {
-  "name": "moozu",
-  "appid": "",
-  "description": "K歌沐足融合店 顾客端 + 技师端",
-  "versionName": "0.1.0",
-  "versionCode": "1",
-  "transformPx": false,
-  "h5": {
-    "title": "moozu",
-    "router": {
-      "mode": "hash",
-      "base": "./"
-    }
-  },
-  "mp-weixin": {
-    "appid": "",
-    "setting": {
-      "urlCheck": false
+    "name" : "moozu",
+    "appid" : "",
+    "description" : "K歌沐足融合店 顾客端 + 技师端",
+    "versionName" : "0.1.0",
+    "versionCode" : "1",
+    "transformPx" : false,
+    "h5" : {
+        "title" : "moozu",
+        "router" : {
+            "mode" : "hash",
+            "base" : "./"
+        }
     },
-    "usingComponents": true,
-    "optimization": {
-      "subPackages": true
-    }
-  },
-  "uniStatistics": {
-    "enable": false
-  },
-  "vueVersion": "3"
+    /*
+     * 微信小程序 AppID：上线前替换占位符 wxMOOZU_APPID_PLACEHOLDER。
+     * 去哪里拿：微信公众平台（mp.weixin.qq.com）→ 用小程序管理员账号登录 → 开发 → 开发管理 → 开发设置 → 开发者 ID → AppID。
+     * 同一个 AppID 还要配到后端：环境变量 MOOZU_WX_APP_ID（moozu.app.wechat.app-id）；AppSecret 只给后端（环境变量 MOOZU_WX_APP_SECRET），不得写在前端。
+     * 同页"服务器域名"里把后端 https 域名加进 request 合法域名；前端构建时 .env.production 的 VITE_API_BASE 填同一个域名。
+     */
+    "mp-weixin" : {
+        "appid" : "wxMOOZU_APPID_PLACEHOLDER",
+        "setting" : {
+            "urlCheck" : true,
+            "es6" : true,
+            "minified" : true
+        },
+        "usingComponents" : true,
+        "optimization" : {
+            "subPackages" : true
+        }
+    },
+    "uniStatistics" : {
+        "enable" : false
+    },
+    "vueVersion" : "3"
 }

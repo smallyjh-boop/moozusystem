@@ -37,7 +37,11 @@ export default {
     callWaiter: '呼叫服务',
     member: '会员中心',
     bill: '账单',
-    extensionTip: '加钟请扫技师出示的确认码，确认后才计费'
+    extensionTip: '加钟请扫技师出示的确认码，确认后才计费',
+    loginHint: '登录会员，点歌记录与消费累计到会员',
+    subscribe: '接收加钟、账单通知',
+    subscribed: '已订阅通知',
+    subscribeDenied: '未开启通知'
   },
   map: {
     myRoom: '我的包房',
@@ -119,10 +123,17 @@ export default {
     amount: '金额',
     plannedEnd: '预计结束',
     notExists: '确认码无效或已使用',
-    expired: '确认码已过期，请让技师重新发起'
+    expired: '确认码已过期，请让技师重新发起',
+    tech: '技师',
+    techNo: '{no} 号',
+    status: {
+      PENDING: '待确认',
+      CONFIRMED: '已确认',
+      EXPIRED: '已过期，请让技师重新发起',
+      CANCELLED: '已作废'
+    }
   },
   member: {
-    demoProfile: '本次消费未绑定会员，以下为演示数据',
     noNickname: '会员',
     visits: '到店 {n} 次',
     spent: '累计消费 {amount}',
@@ -130,7 +141,20 @@ export default {
     points: '积分',
     coupons: '优惠券',
     timesCards: '次卡',
-    remain: '剩 {n}/{total} 次，{date} 到期'
+    remain: '剩 {n}/{total} 次，{date} 到期',
+    login: '微信登录',
+    loginTitle: '登录会员',
+    loginHint: '登录后可查看会员等级、到店记录与权益',
+    useMiniProgram: '请在微信小程序中登录',
+    phoneTitle: '授权手机号',
+    phoneHint: '首次登录需要授权手机号开通会员（手机号加密保存，界面脱敏显示）',
+    phoneAuth: '授权手机号',
+    mockPhone: '开发环境：模拟手机号授权',
+    mobile: '手机号',
+    notMember: '已登录，但本品牌还不是会员，请到前台开卡',
+    phoneDenied: '未授权手机号',
+    mobileInvalid: '手机号格式不正确',
+    logout: '退出登录'
   },
   bill: {
     title: '我的账单',
@@ -143,7 +167,25 @@ export default {
     payTitle: '在线支付',
     channel: { WXPAY: '微信支付', ALIPAY: '支付宝', PROMPTPAY: 'PromptPay', CARD: '银行卡' },
     pay: '支付 {amount}',
-    paySuccess: '支付成功'
+    paySuccess: '支付成功',
+    amountDue: '应付',
+    mockPay: '开发环境：模拟支付（不扣款）',
+    payPending: '支付结果确认中，请稍后刷新',
+    payNeedRefund: '支付成功但账单已由其他方式结清，将原路退款，请联系服务员'
+  },
+  errors: {
+    roomTokenMissing: '请先扫描包房内的二维码',
+    roomTokenInvalid: '包房二维码已失效，请重新扫码',
+    sessionEnded: '本次消费已结束，请重新扫码',
+    loginRequired: '请先登录',
+    loginExpired: '登录已过期，请重新登录',
+    sceneInvalid: '二维码无效',
+    sceneExpired: '二维码已过期',
+    sceneRevoked: '二维码已作废，请联系服务员',
+    roomNotOpen: '包房尚未开台，请联系服务员',
+    notMember: '还不是会员，请授权手机号开通',
+    billNotSettling: '请先让服务员结账，再在线支付',
+    nothingDue: '账单已付清'
   },
   tech: {
     login: {

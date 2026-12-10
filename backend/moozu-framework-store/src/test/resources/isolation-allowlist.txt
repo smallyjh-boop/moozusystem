@@ -74,6 +74,8 @@ cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountWechatDO#* 平台级�
 cn.iocoder.yudao.module.store.dal.dataobject.AccountLinkDO#* 平台级全局账号与品牌身份的关联表（列名 link_tenant_id，无 tenant_id）；按品牌查询时必须显式带 link_tenant_id
 cn.iocoder.yudao.module.store.service.staff.StoreAccessCheckerImpl#getAccessibleStoreIds 品牌级跨店查"我在哪些门店任职"，仍受租户隔离；结果按有效员工过滤
 cn.iocoder.yudao.module.clock.service.ClockOrderService#confirmByToken 顾客扫码确认加钟时不知道门店：按令牌摘要（192 位随机令牌的 SHA-256，租户内唯一索引）跨门店定位加钟请求，仍受租户隔离（必须带 tenant-id）；定位后立即用 StoreUtils.execute(该请求的门店) 处理
+cn.iocoder.yudao.module.clock.service.ClockOrderService#previewByToken 顾客确认加钟前预览（moozu-module-app 调用）：与 confirmByToken 相同，按令牌摘要跨门店定位加钟请求，仍受租户隔离；定位后用 StoreUtils.execute(该请求的门店) 读钟单，只读
+cn.iocoder.yudao.module.app.controller.app.CustomerPayController#notify 微信支付回调不带租户头：租户编号在回调地址里（/app-api/wx-pay/notify/{租户}），验签解密通过后用 TenantUtils.execute(该租户) 处理，商户单号里的门店再用 StoreUtils.execute 切换；伪造租户编号时验签不过或按单号查不到
 
 # ===================== moozu 平台运营（moozu-module-platform） =====================
 cn.iocoder.yudao.module.platform.dal.dataobject.PlanDO#* 平台级表（无 tenant_id）：套餐权益；品牌侧接口按 brand_tenant_id = 当前租户显式过滤

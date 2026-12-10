@@ -1,7 +1,8 @@
 /**
  * 接口层（uni.request 封装，H5 与小程序通用）。约定与管理后台 frontend/admin 一致：
  * - 芋道 CommonResult：{ code, msg, data }，code = 0 成功；
- * - 请求头 tenant-id（租户）、store-id（门店级接口）、Authorization: Bearer <令牌>；
+ * - 请求头 tenant-id（租户）、store-id（门店级接口）、Authorization: Bearer <令牌>（技师端芋道账号）；
+ *   顾客端不用芋道账号：room-token（扫包房码换取的顾客会话令牌）、member-token（小程序登录令牌），见 context.ts；
  * - 资金 / 写操作带幂等键 idempotencyKey（请求体字段，见 newIdempotencyKey）；
  * - 编号类型 Id：芋道把超出 JS 安全整数的 Long 序列化为字符串，小的仍是数字；比较一律 String(id)。
  */
@@ -26,6 +27,7 @@ export interface RequestAuth {
   tenantId?: Id
   storeId?: Id
   token?: string
+  headers?: Record<string, string>
 }
 
 export interface RequestOptions {
@@ -33,12 +35,12 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined | null>
   body?: unknown
   auth?: RequestAuth
+  /** admin：/admin-api（技师端、免登录的钟房确认）；app：/app-api（顾客端） */
+  api?: 'admin' | 'app'
 }
 
-const API_PREFIX = '/admin-api'
-
-export function apiBase(): string {
-  return (import.meta.env.VITE_API_BASE || '') + API_PREFIX
+export function apiBase(api: 'admin' | 'app' = 'admin'): string {
+  return (import.meta.env.VITE_API_BASE || '') + (api === 'app' ? '/app-api' : '/admin-api')
 }
 
 function buildQuery(query?: RequestOptions['query']): string {
@@ -58,9 +60,10 @@ export function request<T>(url: string, opts: RequestOptions = {}): Promise<T> {
   if (auth.tenantId) header['tenant-id'] = String(auth.tenantId)
   if (auth.storeId) header['store-id'] = String(auth.storeId)
   if (auth.token) header['Authorization'] = 'Bearer ' + auth.token
+  if (auth.headers) Object.assign(header, auth.headers)
   return new Promise<T>((resolve, reject) => {
     uni.request({
-      url: apiBase() + url + buildQuery(opts.query),
+      url: apiBase(opts.api) + url + buildQuery(opts.query),
       method: opts.method || 'GET',
       header,
       data: opts.body as UniApp.RequestOptions['data'],
@@ -87,6 +90,21 @@ export function request<T>(url: string, opts: RequestOptions = {}): Promise<T> {
 export function newIdempotencyKey(prefix = 'mp'): string {
   const rnd = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10)
   return `${prefix}-${Date.now().toString(36)}-${rnd}`
+}
+
+const B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+/** 小程序码 scene = <租户 base62>.<门店 base62>.<随机串>：取出租户编号（请求头 tenant-id 用）；格式不对返回 null */
+export function sceneTenant(scene: string): string | null {
+  const parts = (scene || '').split('.')
+  if (parts.length !== 3 || !parts[0] || parts[0].length > 6) return null
+  let v = 0
+  for (const c of parts[0]) {
+    const d = B62.indexOf(c)
+    if (d < 0) return null
+    v = v * 62 + d
+  }
+  return String(v)
 }
 
 /** 后端尚未提供、以本地模拟数据代替的接口：统一标记，便于联调时搜索替换 */

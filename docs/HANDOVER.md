@@ -72,12 +72,34 @@
   - 子任务 Q（2026-12-10）：uni-app 顾客端 + 技师端 `frontend/miniapp`（未改后端）
     - 工程：uni-app vue3 `3.0.0-5030920261208003` + Vite 5.2.8 + TS（pnpm，`pnpm-workspace.yaml` 只放行 esbuild 构建脚本）；manifest H5 hash 路由；分包 `pages-customer/`、`pages-tech/`，入口 `pages/index/index` 解析扫码参数（包房码 tenant/store/room/code[/st/loc/lang]；加钟确认码 tenant/ext → 确认页）
     - 接口层 `src/api/request.ts`（uni.request，tenant-id / store-id / Bearer 头，CommonResult 解包，幂等键 newIdempotencyKey，Id = string | number 比较一律 String()）、`context.ts`（顾客 / 技师上下文存 uni 存储）、`customer.ts`、`tech.ts`；未上线接口在 `api/mock/customer.ts`，每个函数上方写了要的后端接口
-    - 顾客令牌：后端没有，开发构建 `VITE_CUSTOMER_STAFF_BRIDGE=true`（`.env.development`）时扫码 URL 带 `st=员工令牌` 代调员工接口（房态、顾客版地图、定位码、点歌、会话账单、会员档案）；生产构建关闭，走演示数据。**上线前必须换成顾客令牌**
+    - （Q2 已替换为真实顾客令牌，以下为 Q 当时的做法）顾客令牌：后端没有，开发构建 `VITE_CUSTOMER_STAFF_BRIDGE=true`（`.env.development`）时扫码 URL 带 `st=员工令牌` 代调员工接口（房态、顾客版地图、定位码、点歌、会话账单、会员档案）；生产构建关闭，走演示数据。**上线前必须换成顾客令牌**
     - 已接真实接口：房态 `/store/room-status/list`（取包房与会话）、`/store/floor-map/published-list?audience=CUSTOMER`、`locator/resolve`、`/karaoke/room/capabilities|song/search|queue/*`（按能力显示按钮，3 秒轮询）、`/clock/customer/extension/confirm`（免登录）、`/trade/session/get`（账单）、`/member/get`（会话绑定会员时）、技师 `/system/tenant/get-id-by-name` + `/system/auth/login` + `/store/store/my-list` + `/clock/tech/my|performance|work-status|report-start|report-finish|request-extension`
     - 模拟：点单 / 呼叫 / 存取酒（L）、支付（M）、次卡 / 积分 / 券 / 储值余额（N）、未绑定会员时的会员档案
     - 地图用 view 绝对定位渲染（不依赖 canvas，小程序可用），我的包房高亮、找房高亮 + 文字指引、定位码"你在这里"带朝向；加钟确认码用 qrcode-generator 纯 JS 生成 GIF data URL（H5 内容是确认页链接；小程序 TODO 小程序码）
     - 多语言不用 vue-i18n（小程序禁 eval），`src/locale/index.ts` 自写 t() + money()；`scripts/check-i18n.mjs` 校验代码用到的键与三语结构一致
     - 验收：`pnpm install --frozen-lockfile && pnpm i18n:check && pnpm type-check && pnpm build:h5 && pnpm build:mp-weixin` 通过；冒烟 `smoke/smoke.cjs` 在 48088 / moozu_q / Redis 12（用 `start_platform_server.sh` 覆盖 PLATFORM_DB=moozu_q 启动）+ vite 48098 上 12 步全过；CI `frontend-ci.yml` 新增 `frontend-miniapp` 任务
+  - 子任务 Q2（2026-12-10）：微信小程序接入 + 顾客侧 app-api（`backend/moozu-module-app`，Flyway `V3.6.0__moozu_app.sql`，菜单 901400–901420，错误码 1_114）
+    - 表（全部开 RLS）：`moozu_app_member_token`（品牌级，登录令牌）、`moozu_app_room_token`（门店级，顾客会话令牌）、`moozu_app_scene`（门店级，小程序码短码）、`moozu_app_pay_order`（门店级，小程序支付单）、`moozu_app_wx_subscribe`（品牌级，订阅额度）、`moozu_app_wx_message`（品牌级，发送记录，按业务键幂等）。令牌 / 短码一律只存 SHA-256
+    - 顾客会话令牌（请求头 room-token）：`r.<门店 base62>.<32 位随机>`，校验时切到令牌里的门店上下文按摘要查（无需跨门店查询）；只能操作签发时的会话（会话编号、包房一律取自令牌，接口不收）；会话不再是 OPEN / SETTLING（结清、误开台取消、并房）即失效并吊销；最长 12 小时。登录令牌（member-token）：`m.<40 位随机>`，7 天
+    - 小程序码 scene：`<租户 base62>.<门店 base62>.<随机>`，固定 32 字符（微信上限）；租户、门店都从 scene 取（扫码时没有租户头）；可过期、可吊销；加钟确认码把加钟一次性令牌用 scene 派生的密钥 AES-GCM 封进库里（库泄露也解不开）。H5 用同一 scene 的链接 `?scene=`
+    - 微信统一接口 `wechat/WxMiniClient`（code2Session、getPhoneNumber、getwxacodeunlimit、订阅消息）：`MockWxMiniClient`（默认；code "u:xxx" 当同一个人，"phone:138..." 当手机号）/ `HttpWxMiniClient`（mode=REAL，stable_token）。支付 `wechat/MiniPayGateway`：`MockMiniPayGateway`（默认，mock 调起参数，回调走调试接口 `/app-api/wx-pay/mock/notify`，仅 `moozu.debug.app-pay-enabled=true` 加载）/ `WechatPayV3Gateway`（JSAPI 下单 + RSA 签名、回调验签 + AEAD 解密，单测用本地密钥对验证）
+    - 登录：code → openid / unionid → 全局账号（先 appId+openid，再按 unionid）→ 本品牌会员（配置 `app.member.autoRegister` 默认 true 自动建档，来源 MINI_APP）；新用户先发只带 openid 的令牌（needPhone），手机号授权后找 / 建全局账号（仍是密文 + 盲索引）并绑定微信身份。直接用了 member 的 `BrandMemberService.open / findByMobile / findByWechat / detail`，member 模块未改
+    - 支付：账单 SETTLING 后才能下单，金额后端算（应收 − 已付）；回调 CREATED→PAID 条件更新 → `BillService.pay(方法 WXPAY，幂等键 wxpay:<商户单号>)`；写收款失败（如店员同时收了现金导致超付）记 apply_error 待人工退款。**改了交易模块一处**：`BillService` 加常量 `PAY_WXPAY` 并放行该方法（合并时并入 M 的支付通道）
+    - 订阅消息：`MiniMessageService`（最小接口，合并时与 N 的触达统一）：授权额度 +1 / 发送扣 1、无额度记 NO_QUOTA；加钟确认码生成时自动发"加钟待确认"，店员 `POST /admin-api/app/notify/bill-due` 发"账单待付"，预订提醒留给 L 调 `send`
+    - **改了钟房模块两处（只追加）**：`ClockOrderService.previewByToken`（凭令牌只读预览，已登记隔离白名单）；`ClockBoardService.CurrentClock` 加 `roomNo / roomName`
+    - 接口：`/app-api/wx/config|login|phone|logout|member/me|subscribe/accept`、`/app-api/customer/room/enter|room/info|floor-map/list|floor-map/locator/resolve|scene/resolve|clock/extension/preview|clock/extension/confirm`、`/app-api/karaoke/*`、`/app-api/trade/bill/my`、`/app-api/wx-pay/prepay|order|notify/{租户}`；后台 `/admin-api/app/scene/room|clock-extension|list|revoke`、`/app/notify/bill-due`、`/app/message/list`、`/app/pay/list`
+    - 前端 `frontend/miniapp`：去掉员工令牌桥接；入口按 scene 解析（小程序 query.scene / H5 ?scene=）→ 包房码换会话令牌 / 加钟码进确认页（先预览再确认）；`src/api/wx.ts` 条件编译：小程序 uni.login / getPhoneNumber 按钮 / requestSubscribeMessage / requestPayment，H5 在后端模拟时用模拟 code；技师端加钟后换确认码（小程序显示后端小程序码图片，H5 显示链接二维码），当前钟显示包房号；manifest 小程序 appid 为占位符 `wxMOOZU_APPID_PLACEHOLDER`（注释写了去哪里填）
+    - 验收：`app_e2e.py` 53 项（48088 / moozu_q / Redis 12，连跑两次）+ 同实例 `clock_e2e.py` 72 项、`karaoke_e2e.py` 51 项回归；单元 `MiniCodesTest`、`WechatPayV3GatewayTest`、`MockWxMiniClientTest`、`MiniTokenServiceTest`（越权：伪造门店 / 换租户 / 过期 / 吊销 / 会话结账·并房后失效 / 结账中仍有效）、H2 `MiniAppCrossTenantIsolationTest`（已加进 CI 隔离测试列表）；隔离扫描、建表规范、ArchUnit 通过；trade / clock 模块测试回归通过；前端 build:h5、build:mp-weixin、type-check、i18n:check 通过，冒烟 12 步（扫码 → 会员登录 + 手机号 → 地图 → 点歌 → 加钟预览确认 → 报钟结束 → 在线支付结清）
+    - **上线需要用户提供的微信资料**：
+      1. 小程序 AppID（公众平台 → 开发管理 → 开发设置）→ 后端 `MOOZU_WX_APP_ID`、前端 manifest `mp-weixin.appid`
+      2. 小程序 AppSecret → 只给后端，环境变量 / 密钥管理 `MOOZU_WX_APP_SECRET`，并在同页配置"IP 白名单"（后端出口 IP）
+      3. 服务器域名：request 合法域名填后端 https 域名（ICP 备案、TLS 证书）；前端 `.env.production` 的 `VITE_API_BASE` 同域名
+      4. 小程序"用户隐私保护指引"里声明手机号、位置等用途；手机号快速验证组件为付费能力，需开通并充值
+      5. 订阅消息：在小程序后台"订阅消息"里选用 3 个一次性模板（加钟待确认、账单待付、预订提醒），把模板 ID 与字段名给我们（`moozu.app.wechat.templates` 与发送代码里的 data 键要对上）
+      6. 微信支付商户号（服务商模式时还要子商户号 / 服务商 AppID，届时由 M 的通道统一）、商户 API 证书序列号、商户 API 私钥（PKCS#8 PEM 文件，密钥管理挂载路径 `MOOZU_WXPAY_PRIVATE_KEY_PATH`）、APIv3 密钥（`MOOZU_WXPAY_API_V3_KEY`）、微信支付公钥 ID 与公钥文件（`MOOZU_WXPAY_PUBLIC_KEY_ID / _PATH`）；商户号与小程序 AppID 完成关联（商户平台 → 产品中心 → AppID 账号管理）
+      7. 支付回调公网 https 地址前缀（`MOOZU_WXPAY_NOTIFY_BASE_URL`，实际回调 `/app-api/wx-pay/notify/{租户编号}`）
+      8. 开放平台账号（可选，要 unionid 打通公众号 / 多个小程序时）；生成小程序码所需的已发布版本（`env-version` release / trial）与入口页 `pages/index/index`
+      9. 生产配置：`moozu.app.wechat.mode=REAL`、`pay.mode=WXPAY_V3`、`moozu.debug.app-pay-enabled` 不得开启、`moozu.app.h5-entry-url` 填 H5 正式地址
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -186,6 +208,7 @@
 - 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
 
 ## 本次改动的文件
+- Q2 微信小程序 + 顾客 app-api：`backend/moozu-module-app/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`、Flyway `postgresql/V3.6.0__moozu_app.sql`、`application-local.yaml`（moozu.app、moozu.debug.app-pay-enabled）、`moozu-module-trade` BillService（PAY_WXPAY）、`moozu-module-clock`（previewByToken、CurrentClock 包房号）、隔离白名单 2 条、`scripts/e2e/app_e2e.py`、`.github/workflows/backend-ci.yml`、`frontend/miniapp/`、CLAUDE.md、PLAN.md、BUILD-ROADMAP.md
 - Q 顾客端/技师端：`frontend/miniapp/`（新工程）、`.github/workflows/frontend-ci.yml`（frontend-miniapp 任务）、CLAUDE.md、PLAN.md、HANDOVER.md
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`

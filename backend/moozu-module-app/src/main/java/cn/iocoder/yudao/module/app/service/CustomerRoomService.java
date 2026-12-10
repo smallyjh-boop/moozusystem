@@ -1,0 +1,133 @@
+package cn.iocoder.yudao.module.app.service;
+
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
+import cn.iocoder.yudao.module.app.dal.dataobject.MiniSceneDO;
+import cn.iocoder.yudao.module.app.service.MiniTokenService.MemberPrincipal;
+import cn.iocoder.yudao.module.app.service.MiniTokenService.RoomPrincipal;
+import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
+import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
+import cn.iocoder.yudao.module.store.dal.dataobject.StoreFloorDO;
+import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
+import cn.iocoder.yudao.module.store.dal.mysql.StoreFloorMapper;
+import cn.iocoder.yudao.module.store.service.store.StoreService;
+import cn.iocoder.yudao.module.trade.dal.dataobject.RoomOccupancyDO;
+import cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO;
+import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
+import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
+import jakarta.annotation.Resource;
+import lombok.Data;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.*;
+
+/**
+ * 扫码进包房：包房码 scene → 包房 → 当前开台会话 → 签发顾客会话令牌。
+ * 包房没开台时不签发（返回"未开台"），顾客只能操作签发时的那个会话。
+ */
+@Service
+public class CustomerRoomService {
+
+    @Resource
+    private MiniSceneService miniSceneService;
+    @Resource
+    private MiniTokenService miniTokenService;
+    @Resource
+    private RoomMapper roomMapper;
+    @Resource
+    private StoreFloorMapper storeFloorMapper;
+    @Resource
+    private RoomOccupancyMapper roomOccupancyMapper;
+    @Resource
+    private RoomSessionMapper roomSessionMapper;
+    @Resource
+    private StoreService storeService;
+
+    @Data
+    public static class RoomInfo {
+        private Long storeId;
+        private String storeName;
+        private String currency;
+        private String timezone;
+        private Long roomId;
+        private String roomNo;
+        private String roomName;
+        private Long floorId;
+        private Integer floorNo;
+        private String floorName;
+        private Long sessionId;
+        private Long openMinutes;
+        /** 是否已关联会员（登录后扫码） */
+        private boolean member;
+    }
+
+    @Data
+    public static class EnterResult {
+        private String roomToken;
+        private LocalDateTime expiresAtUtc;
+        private RoomInfo room;
+    }
+
+    public EnterResult enter(String scene, MemberPrincipal member) {
+        MiniSceneService.Resolved r = miniSceneService.resolve(scene);
+        if (!MiniSceneDO.TYPE_ROOM.equals(r.sceneType())) {
+            throw exception(SCENE_TYPE_MISMATCH, r.sceneType());
+        }
+        return StoreUtils.execute(r.storeId(), () -> {
+            RoomDO room = roomMapper.selectById(r.roomId());
+            if (room == null) {
+                throw exception(SCENE_ROOM_NOT_EXISTS);
+            }
+            RoomOccupancyDO active = roomOccupancyMapper.selectOne(new LambdaQueryWrapperX<RoomOccupancyDO>()
+                    .eq(RoomOccupancyDO::getActiveRoomId, room.getId()));
+            RoomSessionDO session = active == null ? null : roomSessionMapper.selectById(active.getSessionId());
+            if (session == null || !MiniTokenService.isActive(session)) {
+                throw exception(ROOM_NOT_OPEN);
+            }
+            MiniTokenService.Issued issued = miniTokenService.issueRoomToken(r.storeId(), room.getId(), session.getId(),
+                    r.sceneId(), member);
+            EnterResult result = new EnterResult();
+            result.setRoomToken(issued.token());
+            result.setExpiresAtUtc(issued.expiresAtUtc());
+            result.setRoom(info(r.storeId(), room, session, member != null && member.memberId() != null));
+            return result;
+        });
+    }
+
+    /** 当前包房信息（令牌已校验） */
+    public RoomInfo info(RoomPrincipal p) {
+        return p.inStore(() -> info(p.storeId(), roomMapper.selectById(p.roomId()),
+                roomSessionMapper.selectById(p.sessionId()), p.memberId() != null));
+    }
+
+    private RoomInfo info(Long storeId, RoomDO room, RoomSessionDO session, boolean member) {
+        RoomInfo info = new RoomInfo();
+        StoreDO store = storeService.getStore(storeId);
+        info.setStoreId(storeId);
+        if (store != null) {
+            info.setStoreName(store.getName());
+            info.setCurrency(store.getCurrency());
+            info.setTimezone(store.getTimezone());
+        }
+        info.setRoomId(room.getId());
+        info.setRoomNo(room.getRoomNo());
+        info.setRoomName(room.getName());
+        info.setFloorId(room.getFloorId());
+        StoreFloorDO floor = room.getFloorId() == null ? null : storeFloorMapper.selectById(room.getFloorId());
+        if (floor != null) {
+            info.setFloorNo(floor.getFloorNo());
+            info.setFloorName(floor.getName());
+        }
+        info.setSessionId(session.getId());
+        if (session.getOpenedAtUtc() != null) {
+            info.setOpenMinutes(Math.max(0, Duration.between(session.getOpenedAtUtc(), miniTokenService.nowUtc()).toMinutes()));
+        }
+        info.setMember(member);
+        return info;
+    }
+
+}

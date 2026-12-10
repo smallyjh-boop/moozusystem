@@ -37,7 +37,11 @@ export default {
     callWaiter: 'Call staff',
     member: 'Membership',
     bill: 'Bill',
-    extensionTip: "To extend a session, scan the therapist's code. You are charged only after you confirm"
+    extensionTip: "To extend a session, scan the therapist's code. You are charged only after you confirm",
+    loginHint: 'Sign in to earn member credit for this visit',
+    subscribe: 'Get extension & bill notifications',
+    subscribed: 'Notifications on',
+    subscribeDenied: 'Notifications not enabled'
   },
   map: {
     myRoom: 'My room',
@@ -119,10 +123,17 @@ export default {
     amount: 'Amount',
     plannedEnd: 'Ends at',
     notExists: 'Invalid or already used code',
-    expired: 'Code expired, please ask the therapist to request again'
+    expired: 'Code expired, please ask the therapist to request again',
+    tech: 'Therapist',
+    techNo: '#{no}',
+    status: {
+      PENDING: 'Awaiting confirmation',
+      CONFIRMED: 'Confirmed',
+      EXPIRED: 'Expired, ask the therapist to request again',
+      CANCELLED: 'Cancelled'
+    }
   },
   member: {
-    demoProfile: 'No member linked to this visit — demo data below',
     noNickname: 'Member',
     visits: '{n} visits',
     spent: 'Total spent {amount}',
@@ -130,7 +141,20 @@ export default {
     points: 'Points',
     coupons: 'Coupons',
     timesCards: 'Session cards',
-    remain: '{n}/{total} left, expires {date}'
+    remain: '{n}/{total} left, expires {date}',
+    login: 'Sign in with WeChat',
+    loginTitle: 'Member sign-in',
+    loginHint: 'Sign in to see your level, visits and benefits',
+    useMiniProgram: 'Please sign in from the WeChat Mini Program',
+    phoneTitle: 'Authorize phone number',
+    phoneHint: 'First sign-in requires your phone number to join (stored encrypted, shown masked)',
+    phoneAuth: 'Authorize phone',
+    mockPhone: 'Dev only: simulated phone authorization',
+    mobile: 'Phone number',
+    notMember: 'Signed in, but not a member of this brand yet. Please register at the front desk',
+    phoneDenied: 'Phone not authorized',
+    mobileInvalid: 'Invalid phone number',
+    logout: 'Sign out'
   },
   bill: {
     title: 'My bill',
@@ -143,7 +167,25 @@ export default {
     payTitle: 'Pay online',
     channel: { WXPAY: 'WeChat Pay', ALIPAY: 'Alipay', PROMPTPAY: 'PromptPay', CARD: 'Card' },
     pay: 'Pay {amount}',
-    paySuccess: 'Payment successful'
+    paySuccess: 'Payment successful',
+    amountDue: 'Amount due',
+    mockPay: 'Dev only: simulated payment (no charge)',
+    payPending: 'Confirming payment, please refresh shortly',
+    payNeedRefund: 'Paid, but the bill was already settled another way. You will be refunded; please contact our staff'
+  },
+  errors: {
+    roomTokenMissing: 'Please scan the QR code in your room',
+    roomTokenInvalid: 'Room code expired, please scan again',
+    sessionEnded: 'This visit has ended, please scan again',
+    loginRequired: 'Please sign in first',
+    loginExpired: 'Session expired, please sign in again',
+    sceneInvalid: 'Invalid QR code',
+    sceneExpired: 'QR code expired',
+    sceneRevoked: 'QR code revoked, please ask our staff',
+    roomNotOpen: 'This room is not open yet, please ask our staff',
+    notMember: 'Not a member yet, authorize your phone to join',
+    billNotSettling: 'Please ask our staff to start checkout before paying online',
+    nothingDue: 'Bill already paid'
   },
   tech: {
     login: {

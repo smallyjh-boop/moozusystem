@@ -6,7 +6,12 @@ const keys = new Set()
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
   const p = d + '/' + e.name
   if (e.isDirectory()) walk(p)
-  else if (/\.(vue|ts)$/.test(e.name)) for (const m of fs.readFileSync(p, 'utf8').matchAll(/\bt\('([a-zA-Z.]+)'/g)) keys.add(m[1])
+  else if (/\.(vue|ts)$/.test(e.name)) {
+    const src = fs.readFileSync(p, 'utf8')
+    for (const m of src.matchAll(/\bt\('([a-zA-Z.]+)'/g)) keys.add(m[1])
+    // 错误码映射表（utils/errors.ts）里以字符串给出的键
+    for (const m of src.matchAll(/: '((?:errors|extension)\.[a-zA-Z]+)'/g)) keys.add(m[1])
+  }
 })
 walk(root.slice(0, -1))
 const flat = (o, p = '') => Object.entries(o).flatMap(([k, v]) => (typeof v === 'string' ? [p + k] : flat(v, p + k + '.')))

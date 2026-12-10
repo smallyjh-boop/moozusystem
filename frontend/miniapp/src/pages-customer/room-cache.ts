@@ -1,13 +1,22 @@
-/** 顾客端分包内共享：最近一次进入的包房信息（首页加载后写入，子页面读取，过期就重新拉） */
-import { enterRoom, type RoomInfo } from '@/api/customer'
+/** 顾客端分包内共享：当前包房信息（凭会话令牌拉取，缓存到下次刷新）。令牌失效时回到入口页提示重新扫码 */
+import { roomInfo, type RoomInfo } from '@/api/customer'
+import { setCustomer, getCustomer } from '@/api/context'
+import { isRoomTokenGone } from '@/utils/errors'
 
 let cached: RoomInfo | null = null
 
-export function setRoom(r: RoomInfo) {
-  cached = r
-}
-
 export async function currentRoom(refresh = false): Promise<RoomInfo> {
-  if (!cached || refresh) cached = await enterRoom()
+  if (!cached || refresh) {
+    try {
+      cached = await roomInfo()
+    } catch (e) {
+      if (isRoomTokenGone(e)) {
+        const c = getCustomer()
+        if (c) setCustomer({ tenantId: c.tenantId })
+        cached = null
+      }
+      throw e
+    }
+  }
   return cached
 }

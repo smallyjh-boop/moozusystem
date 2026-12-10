@@ -313,6 +313,37 @@ public class ClockOrderService {
     public record ConfirmResult(Long extensionId, Long orderId, String itemName, int units, int minutes, long amount,
                                 String status, LocalDateTime plannedEndAtUtc) {}
 
+    /** 加钟确认前给顾客看的预览（moozu-module-app 追加） */
+    public record ExtensionPreview(Long extensionId, Long orderId, Long storeId, Long sessionId, Long roomId,
+                                   String itemName, String techNo, int units, int minutes, long amount, String currency,
+                                   String status, LocalDateTime expiresAtUtc, LocalDateTime plannedEndAtUtc) {}
+
+    /**
+     * 凭一次性令牌预览加钟（不改状态、不消耗令牌）：项目、加几个钟、金额、技师工号、有效期。定位方式与 {@link #confirmByToken} 相同。
+     */
+    public ExtensionPreview previewByToken(String token) {
+        if (StrUtil.isBlank(token)) {
+            throw exception(EXTENSION_NOT_EXISTS);
+        }
+        String hash = sha256(token.trim());
+        ClockExtensionDO ext = StoreUtils.executeIgnore(() -> extensionMapper.selectByTokenHashAcrossStores(hash));
+        if (ext == null) {
+            throw exception(EXTENSION_NOT_EXISTS);
+        }
+        return StoreUtils.execute(ext.getStoreId(), () -> {
+            ClockOrderDO order = orderMapper.selectById(ext.getOrderId());
+            TechnicianDO tech = technicianService.mapByIds(List.of(order.getTechnicianId())).get(order.getTechnicianId());
+            String status = ext.getStatus();
+            if (ClockExtensionDO.PENDING.equals(status) && !ctx.nowUtc().isBefore(ext.getExpiresAtUtc())) {
+                status = ClockExtensionDO.EXPIRED; // 只读：不在预览里写库，确认时再作废
+            }
+            return new ExtensionPreview(ext.getId(), order.getId(), ext.getStoreId(), order.getSessionId(),
+                    order.getRoomId(), order.getItemName(), tech == null ? null : tech.getTechNo(), ext.getUnits(),
+                    ext.getMinutes(), ext.getAmount(), order.getCurrency(), status, ext.getExpiresAtUtc(),
+                    order.getPlannedEndAtUtc());
+        });
+    }
+
     /**
      * 顾客扫码确认加钟（不需要登录，凭一次性令牌）。令牌只存摘要；按摘要跨门店定位（仍受租户隔离），再进入该门店上下文处理。
      */

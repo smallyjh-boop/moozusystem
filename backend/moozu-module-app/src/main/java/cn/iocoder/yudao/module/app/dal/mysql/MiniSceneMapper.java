@@ -1,0 +1,35 @@
+package cn.iocoder.yudao.module.app.dal.mysql;
+
+import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.app.dal.dataobject.MiniSceneDO;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** 小程序码短码（门店级） */
+@Mapper
+public interface MiniSceneMapper extends BaseMapperX<MiniSceneDO> {
+
+    default MiniSceneDO selectByCodeHash(String codeHash) {
+        return selectOne(MiniSceneDO::getCodeHash, codeHash);
+    }
+
+    default List<MiniSceneDO> selectListByType(String sceneType, Long roomId) {
+        return selectList(new LambdaQueryWrapperX<MiniSceneDO>()
+                .eq(MiniSceneDO::getSceneType, sceneType)
+                .eqIfPresent(MiniSceneDO::getRoomId, roomId)
+                .orderByDesc(MiniSceneDO::getId)
+                .last("LIMIT 500"));
+    }
+
+    @Update("UPDATE moozu_app_scene SET use_count = use_count + 1, last_used_at_utc = #{now} WHERE id = #{id}")
+    int markUsed(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    @Update("UPDATE moozu_app_scene SET revoked = 1, revoked_at_utc = #{now} WHERE id = #{id} AND revoked = 0")
+    int revoke(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+}

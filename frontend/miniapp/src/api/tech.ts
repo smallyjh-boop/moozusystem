@@ -49,6 +49,8 @@ export interface CurrentClock {
   orderId: Id
   sessionId: Id
   roomId: Id
+  roomNo?: string
+  roomName?: string
   seatId?: Id
   itemName: string
   status: string // DISPATCHED / IN_SERVICE / ...
@@ -109,3 +111,17 @@ export const requestExtension = (orderId: Id, units: number, idempotencyKey = ne
     body: { orderId, units, idempotencyKey },
     auth: techAuth()
   })
+
+export interface ExtensionScene {
+  sceneType: string
+  /** 小程序码 scene（≤32 字符）：小程序码打开入口页 ?scene=...；H5 用 h5Url */
+  scene: string
+  h5Url?: string | null
+  /** 小程序码 PNG（base64；后端模拟实现为占位图） */
+  wxacodeBase64?: string
+  expiresAtUtc?: number
+}
+
+/** 用加钟一次性令牌换确认码（后端同时给本包房授权过的顾客发"加钟待确认"订阅消息） */
+export const extensionScene = (extToken: string) =>
+  request<ExtensionScene>('/app/scene/clock-extension', { method: 'POST', body: { extToken }, auth: techAuth() })

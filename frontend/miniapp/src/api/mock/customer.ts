@@ -1,9 +1,7 @@
 /**
  * 顾客端本地模拟数据（后端接口未上线的部分）。金额一律最小货币单位（分）+ 币种。
- * 联调时按 ../customer.ts 里的 TODO 换成真实接口后，删除对应的模拟。
+ * 只剩并行任务 L（点单 / 呼叫 / 存酒）、N（次卡 / 积分 / 券）的部分；联调时按 ../customer.ts 里的 TODO 换成真实接口后删除。
  */
-import type { Id } from '../request'
-
 export interface MenuItem {
   productId: string
   category: string
@@ -78,18 +76,6 @@ export function retrieveWine(depositId: string, qty: number) {
   return { depositId, qty, status: 'PENDING_STAFF_CONFIRM' }
 }
 
-export const member = {
-  id: 'demo',
-  nickname: '演示会员',
-  mobileMasked: '138****0000',
-  levelName: '金卡',
-  levelCode: 'GOLD',
-  visitCount: 12,
-  totalSpent: 368000,
-  currency: 'CNY',
-  demo: true
-}
-
 export const assets = {
   storedValue: 120000,
   points: 2860,
@@ -102,63 +88,4 @@ export const assets = {
     { id: 'CP1', name: '满 300 减 50', desc: '包房消费满 300 可用', expireDate: '2027-01-31' },
     { id: 'CP2', name: '生日果盘', desc: '生日当月到店赠送', expireDate: '2027-12-31' }
   ]
-}
-
-export const bill = {
-  sessionId: 'demo',
-  billId: 'demo',
-  status: 'OPEN',
-  currency: 'CNY',
-  items: [
-    { id: 'i1', itemType: 'ROOM', name: '中包 房费（预估）', quantity: 1, unitPrice: 19800, amount: 19800 },
-    { id: 'i2', itemType: 'GOODS', name: '青岛啤酒（打）', quantity: 1, unitPrice: 12000, amount: 12000 },
-    { id: 'i3', itemType: 'SERVICE', name: '足疗 60 分钟', quantity: 1, unitPrice: 19800, amount: 19800 }
-  ],
-  totalAmount: 51600,
-  paidAmount: 0,
-  demo: true
-}
-
-export function pay(billId: Id, amount: number, channel: string, key: string) {
-  return { billId, amount, channel, payNo: key, status: 'SUCCESS' }
-}
-
-export function demoRoom(roomId: Id) {
-  return {
-    roomId,
-    roomNo: 'V101',
-    roomName: 'V101 中包',
-    floorId: 'demo-floor',
-    floorNo: 1,
-    floorName: '1F',
-    baseStatus: 'KTV',
-    sessionId: undefined,
-    demo: true
-  }
-}
-
-export function demoFloorMap() {
-  return {
-    audience: 'CUSTOMER',
-    floorId: 'demo-floor',
-    floorNo: 1,
-    floorName: '1F',
-    version: 1,
-    canvas: { width: 800, height: 500 },
-    elements: [
-      { id: 'room-V101', type: 'ROOM', x: 40, y: 40, width: 160, height: 120, roomId: 'demo', roomNo: 'V101', roomName: 'V101 中包' },
-      { id: 'room-V102', type: 'ROOM', x: 240, y: 40, width: 160, height: 120, roomNo: 'V102', roomName: 'V102' },
-      { id: 'room-S101', type: 'ROOM', x: 440, y: 40, width: 160, height: 120, roomNo: 'S101', roomName: 'S101 足疗' },
-      { id: 'corridor', type: 'CORRIDOR', x: 40, y: 200, width: 720, height: 80, label: '走廊' },
-      { id: 'wc', type: 'RESTROOM', x: 640, y: 40, width: 120, height: 120, label: '洗手间' },
-      { id: 'exit', type: 'EXIT', x: 40, y: 320, width: 120, height: 80, label: '出口' },
-      { id: 'cashier', type: 'FRONT_DESK', x: 240, y: 320, width: 160, height: 80, label: '前台' }
-    ],
-    locators: [{ code: 'L1-01', name: '电梯口', x: 400, y: 240, headingDeg: 90 }]
-  }
-}
-
-export function demoLocator(code: string) {
-  const map = demoFloorMap()
-  return { locator: { ...map.locators[0], code, floorId: map.floorId }, map }
 }
