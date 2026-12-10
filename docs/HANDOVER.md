@@ -160,6 +160,7 @@
     - **废弃表（保留待删，代码不再读写，已在 V3.6.1 加表注释、在 `schema-conventions.txt` 登记）**：`moozu_app_pay_order`、`moozu_svc_room_qr`、`moozu_svc_guest_token`。确认线上无数据后用新脚本删除
     - 验收（48088 / moozu_q / Redis 12）：`app_e2e.py` 59 项（含用券、JSAPI 支付单、并发模拟付款只入账一次、现金先结清后自动退款）、`service_e2e.py` 63 项（改为小程序码 + room-token，含换码即失效）、`pay_e2e.py` 87 项、`marketing_e2e.py` 74 项；单元 / 隔离：app（含新 `WxSubscribeTouchChannelTest`、换码只吊销本店的交叉测试）、pay（含 `WechatPayV3SupportTest`）、service、trade、clock 通过，隔离扫描 / 建表规范 / ArchUnit 通过；`MarketingCrossTenantTest.concurrentIssueRespectsQuotaAndPerMemberLimit` 偶发失败一次（N 的并发发券测试，未改该模块，单独重跑 3 次均通过，疑似测试本身不稳）；前端 build:h5、build:mp-weixin、type-check、i18n:check 通过，冒烟 15 步（扫码 → 会员登录 + 绑定 → 点单 → 呼叫 → 地图 → 点歌 → 加钟 → 报钟结束 → 发券 / 用券 → 小程序支付 JSAPI → 结清）
     - 上线微信资料清单（Q2 第 6、7、9 条）相应调整：商户号 / 证书 / APIv3 密钥配到收银模块的子商户（`/admin-api/pay/merchant/save`，密钥加密存库），回调地址为收银的 `/admin-api/pay/notify/WECHAT/{租户}/{门店}`（`moozu.pay.notify-base-url`），不再有 `moozu.app.wechat.pay.*`；订阅消息模板再加一个"营销通知"（`MARKETING_NOTICE`）
+- 全量验收（2026-12-10，主线 dab0310）：全部单元测试；端到端 store_isolation 15 / trade_concurrency 33 / store_migration 24 / rule_pricing 18 / config_cancel 42 / member 74 / karaoke 51 / clock 72 / floor_map 56 / pay 87 / service 63 / marketing 74 / app 59 / platform 73 / device 72 / audit 59；全链路仿真（start_simulation_server.sh，48084 / moozu_s）种子 1、7、20261210 各 84 项、3×3 种子 99 共 136 项，全部通过；小程序 h5 / mp-weixin / type-check / i18n:check 通过。待产品确认规则汇总见 docs/PRODUCT-DECISIONS.md
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
