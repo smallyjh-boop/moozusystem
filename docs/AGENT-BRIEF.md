@@ -25,3 +25,4 @@
    - 改交易模块（BillService 等）尽量只加扩展点 / 新类，少改已有方法；交易不得依赖你的新模块（反过来依赖，或用扩展点接口）。
    - 本地开发配置 `moozu.platform.entitlement.unsubscribed-policy: ALLOW`；新功能如属于套餐功能键（marketing、ai-report 等），控制器加 `@RequireFeature`。
 12. 界面语言（用户决定，2026-12-10）：**所有界面**（管理后台、小程序顾客端 / 技师端、手表、外壳 App、以后新增的）只做中文，需要时加英文；**不做泰语**。已有的泰语文案保留不删、不再补全（小程序泰文缺键运行时回退英文，`pnpm i18n:check` 只检查中英）。
+13. 新增 moozu 菜单（id >= 900000）的 Flyway 脚本，末尾必须加 `SELECT moozu_grant_new_menus_to_packages();`（V3.9.2）：否则已开通品牌的套餐和品牌管理员看不到新页面 / 新按钮。
