@@ -21,6 +21,12 @@
             <artifactId>moozu-module-trade</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- E4：代理商门户登记设备（校验代理商名下品牌与实施权限）；平台模块不依赖设备模块 -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-platform</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>yudao-spring-boot-starter-redis</artifactId>

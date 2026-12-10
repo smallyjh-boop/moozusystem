@@ -227,6 +227,10 @@ export interface StatementReportVO {
     platformAmount?: number
     localAmount?: number
   }[]
+  /** 拉取的通道账单自然日（营业日跨零点时为相邻两天） */
+  statementDates?: string[]
+  /** 通道账单里属于相邻营业日（跨零点）而不计入本营业日的行数 */
+  crossDayExcluded?: number
 }
 
 export const getPayStatement = (

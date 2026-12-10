@@ -24,6 +24,8 @@ public class ClockAuditDO extends StoreBaseDO {
     public static final String ORDER_CANCELLED_OVERRIDE = "ORDER_CANCELLED_OVERRIDE";
     public static final String OVERTIME_UNCONFIRMED = "OVERTIME_UNCONFIRMED";
     public static final String EARLY_FINISH = "EARLY_FINISH";
+    /** 超时未下钟，系统向顾客发起"是否加钟"（E4，clock.overtime.offerExtension） */
+    public static final String OVERTIME_OFFERED = "OVERTIME_OFFERED";
 
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;

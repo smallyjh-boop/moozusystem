@@ -125,6 +125,23 @@ public class MoozuPayDebugController {
                 req.getBusinessDate(), true).success());
     }
 
+    @Data
+    public static class StatementDateReq {
+        @NotBlank private String channel;
+        @NotBlank private String subMchId;
+        @NotBlank private String orderNo;
+        @NotNull private LocalDate statementDate;
+    }
+
+    @PostMapping("/statement-date")
+    @Operation(summary = "模拟跨零点：把支付单放到另一个自然日的通道对账单里（E4）")
+    @PreAuthorize("@ss.hasRole('super_admin')")
+    public CommonResult<Boolean> statementDate(@Valid @RequestBody StatementDateReq req) {
+        checkPlatform();
+        return success(platform().setStatementDate(req.getChannel(), req.getSubMchId(), req.getOrderNo(),
+                req.getStatementDate()));
+    }
+
     @GetMapping("/statement")
     @Operation(summary = "模拟平台的原始对账单")
     @PreAuthorize("@ss.hasRole('super_admin')")

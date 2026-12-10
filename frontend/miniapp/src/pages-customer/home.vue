@@ -15,6 +15,22 @@
       </view>
     </view>
 
+    <view v-for="o in offers" :key="o.extensionId" class="card overtime" data-testid="overtime-offer">
+      <text class="card-title">{{ t('home.overtimeTitle') }}</text>
+      <text class="muted">{{
+        t('home.overtimeDetail', {
+          item: o.itemName,
+          tech: o.techNo || '-',
+          units: o.units,
+          amount: money(o.amount, o.currency),
+          expires: hhmmInZone(o.expiresAtUtc, o.timezone)
+        })
+      }}</text>
+      <view :class="['btn', { 'btn-disabled': confirming }]" data-testid="overtime-confirm" @click="confirmOffer(o.extensionId)">
+        {{ t('home.overtimeConfirm') }}
+      </view>
+    </view>
+
     <view class="grid">
       <view class="tile" data-testid="tile-map" @click="go('map')">
         <text class="tile-icon">🗺️</text>
@@ -52,17 +68,37 @@
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
-import { callService, isLoggedIn, type RoomInfo } from '@/api/customer'
+import { callService, confirmOvertime, isLoggedIn, overtimeOffers, type OvertimeOffer, type RoomInfo } from '@/api/customer'
+import type { Id } from '@/api/request'
 import { getCustomer } from '@/api/context'
 import { canLogin, subscribe } from '@/api/wx'
-import { t } from '@/locale'
+import { money, t } from '@/locale'
 import { errorText } from '@/utils/errors'
+import { hhmmInZone } from '@/utils/time'
 import { currentRoom } from './room-cache'
 
 const room = ref<RoomInfo | null>(null)
 const error = ref('')
 const loginable = ref(false)
 const isMember = ref(isLoggedIn())
+/** 系统发起的超时加钟邀请（技师超时未下钟、门店开启了 clock.overtime.offerExtension） */
+const offers = ref<OvertimeOffer[]>([])
+const confirming = ref(false)
+
+async function confirmOffer(id: Id) {
+  if (confirming.value) return
+  confirming.value = true
+  error.value = ''
+  try {
+    await confirmOvertime(id)
+    uni.showToast({ title: t('home.overtimeConfirmed'), icon: 'success' })
+    offers.value = await overtimeOffers().catch(() => [])
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    confirming.value = false
+  }
+}
 
 async function load() {
   error.value = ''
@@ -72,6 +108,7 @@ async function load() {
     const c = getCustomer()
     if (c) loginable.value = await canLogin(c.tenantId)
     isMember.value = isLoggedIn()
+    offers.value = await overtimeOffers().catch(() => [])
   } catch (e) {
     error.value = errorText(e)
   }
@@ -104,6 +141,9 @@ async function doSubscribe() {
 </script>
 
 <style scoped>
+.overtime {
+  border: 1px solid #f5a623;
+}
 .room-name {
   font-size: 22px;
   font-weight: 700;

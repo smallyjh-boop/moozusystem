@@ -38,6 +38,12 @@ public interface ClockOrderMapper extends BaseMapperX<ClockOrderDO> {
         return selectList(new LambdaQueryWrapperX<ClockOrderDO>().in(ClockOrderDO::getStatus, ClockOrderDO.ACTIVE));
     }
 
+    /** 上钟中且计划下钟时间不晚于 before 的钟（超时转加钟扫描，E4） */
+    default List<ClockOrderDO> selectInServiceEndedBefore(LocalDateTime before) {
+        return selectList(new LambdaQueryWrapperX<ClockOrderDO>().eq(ClockOrderDO::getStatus, ClockOrderDO.IN_SERVICE)
+                .le(ClockOrderDO::getPlannedEndAtUtc, before));
+    }
+
     default ClockOrderDO selectActiveByTechnicianId(Long technicianId) {
         return selectFirstOne(new LambdaQueryWrapperX<ClockOrderDO>().eq(ClockOrderDO::getTechnicianId, technicianId)
                 .in(ClockOrderDO::getStatus, ClockOrderDO.ACTIVE).orderByDesc(ClockOrderDO::getDispatchedAtUtc));

@@ -112,6 +112,13 @@ public class MiniSceneService {
      * 同时给本会话扫过码、授权过订阅的顾客发"加钟待确认"订阅消息。
      */
     public SceneView createClockExtensionScene(String extensionToken) {
+        return createClockExtensionScene(extensionToken, null);
+    }
+
+    /**
+     * 同上；note 为订阅消息第 4 栏文字（为空时"技师 X 号请您确认加钟"）。超时转加钟（E4）由系统发起时传"服务已超时，是否加钟？"。
+     */
+    public SceneView createClockExtensionScene(String extensionToken, String note) {
         ClockOrderService.ExtensionPreview p = clockOrderService.previewByToken(extensionToken);
         Long storeId = StoreContextHolder.getRequiredStoreId();
         if (!storeId.equals(p.storeId()) || !"PENDING".equals(p.status())) {
@@ -134,7 +141,8 @@ public class MiniSceneService {
         data.put("thing1", StrUtil.maxLength(p.itemName(), 20));
         data.put("number2", String.valueOf(p.units()));
         data.put("amount3", String.format("%.2f", p.amount() / 100.0));
-        data.put("thing4", "技师 " + StrUtil.nullToEmpty(p.techNo()) + " 号请您确认加钟");
+        data.put("thing4", StrUtil.isNotBlank(note) ? StrUtil.maxLength(note, 20)
+                : "技师 " + StrUtil.nullToEmpty(p.techNo()) + " 号请您确认加钟");
         v.setNotified(miniMessageService.sendToSession(p.sessionId(), MiniMessageService.CLOCK_EXTENSION_PENDING,
                 entryPage(scene), data, "ext:" + p.extensionId()));
         return v;

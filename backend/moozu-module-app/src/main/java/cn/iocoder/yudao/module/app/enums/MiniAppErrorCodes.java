@@ -46,4 +46,11 @@ public interface MiniAppErrorCodes {
     ErrorCode PAY_NEED_OPENID = new ErrorCode(1_114_003_005, "小程序支付需要先微信登录");
     ErrorCode PAY_IDEMPOTENCY_CONFLICT = new ErrorCode(1_114_003_006, "幂等键已用于其他支付");
 
+    // ========== 顾客自助结账 1-114-005-xxx（E4） ==========
+    ErrorCode SELF_CHECKOUT_DISABLED = new ErrorCode(1_114_005_000, "本店未开通自助结账，请联系服务员结账");
+    ErrorCode SELF_CHECKOUT_CLOCK_ACTIVE = new ErrorCode(1_114_005_001, "还有进行中的钟（{}），请技师下钟后再结账");
+    ErrorCode SELF_CHECKOUT_EXTENSION_PENDING = new ErrorCode(1_114_005_002, "还有待确认的加钟，请先确认或等待作废后再结账");
+    ErrorCode SELF_CHECKOUT_ORDER_UNDELIVERED = new ErrorCode(1_114_005_003, "还有 {} 张点单未出品，请等待上齐或联系服务员");
+    ErrorCode SELF_CHECKOUT_BILL_CLOSED = new ErrorCode(1_114_005_004, "账单已结清或已关闭");
+
 }

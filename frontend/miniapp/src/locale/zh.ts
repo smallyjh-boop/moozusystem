@@ -40,7 +40,11 @@ export default {
     loginHint: '登录会员，点歌记录与消费累计到会员',
     subscribe: '接收加钟、账单通知',
     subscribed: '已订阅通知',
-    subscribeDenied: '未开启通知'
+    subscribeDenied: '未开启通知',
+    overtimeTitle: '服务已超时，是否加钟？',
+    overtimeDetail: '{item}（技师 {tech} 号）加 {units} 个钟，{amount}，{expires} 前确认有效；不确认超时部分不收费',
+    overtimeConfirm: '确认加钟',
+    overtimeConfirmed: '已加钟'
   },
   map: {
     myRoom: '我的包房',
@@ -184,7 +188,11 @@ export default {
     amountDue: '应付',
     mockPay: '开发环境：模拟支付（不扣款）',
     payPending: '支付结果确认中，请稍后刷新',
-    payRefunded: '账单已由其他方式结清，您的付款已原路退回'
+    payRefunded: '账单已由其他方式结清，您的付款已原路退回',
+    selfCheckout: '自助结账',
+    selfCheckoutHint: '确认后按门店规则计算房费并冻结账单，之后不能再点单；未付款前可请服务员取消结账',
+    selfCheckoutConfirm: '确认现在结账吗？结账后不能再点单、点钟。',
+    selfCheckoutStarted: '已开始结账，请支付'
   },
   errors: {
     roomTokenMissing: '请先扫描包房内的二维码',
@@ -205,7 +213,11 @@ export default {
     soldOut: '商品已售罄',
     unavailable: '商品已下架',
     couponNotMine: '这张券不属于本单绑定的会员',
-    couponMinSpend: '未达到用券门槛'
+    couponMinSpend: '未达到用券门槛',
+    selfCheckoutDisabled: '本店未开通自助结账，请联系服务员',
+    selfCheckoutClock: '还有进行中的钟，请技师下钟后再结账',
+    selfCheckoutExtension: '还有待确认的加钟，请先确认或等待作废后再结账',
+    selfCheckoutOrder: '还有点单未上齐，请稍候或联系服务员'
   },
   tech: {
     login: {

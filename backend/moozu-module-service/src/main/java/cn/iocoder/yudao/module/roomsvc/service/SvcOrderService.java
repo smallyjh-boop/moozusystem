@@ -291,6 +291,20 @@ public class SvcOrderService {
         }).toList();
     }
 
+    /**
+     * 这些会话的点单里还没出品完成（PENDING / PRINTED）的出品单数（E4 顾客自助结账前检查：未出品不能自助结账）。
+     */
+    public long countUndeliveredTickets(Collection<Long> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) {
+            return 0;
+        }
+        List<Long> orderIds = svcOrderMapper.selectListBySessionIds(sessionIds).stream().map(SvcOrderDO::getId).toList();
+        if (orderIds.isEmpty()) {
+            return 0;
+        }
+        return svcTicketMapper.selectCountUndeliveredByOrderIds(orderIds);
+    }
+
     // ==================== 出品 ====================
 
     public List<SvcTicketDO> tickets(String station, boolean includeDone) {

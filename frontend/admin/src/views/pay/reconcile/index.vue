@@ -41,7 +41,19 @@
         <el-descriptions-item label="本地笔数 / 金额"
           >{{ report.localLines }} / {{ fmtMoney(report.localAmount) }}</el-descriptions-item
         >
+        <el-descriptions-item label="通道账单自然日" :span="2">
+          <span data-testid="reconcile-statement-dates">{{
+            (report.statementDates || []).join('、') || '-'
+          }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="跨零点归入相邻营业日" :span="2"
+          >{{ report.crossDayExcluded || 0 }} 笔</el-descriptions-item
+        >
       </el-descriptions>
+      <el-text type="info" size="small" class="mb-8px" style="display: block"
+        >通道 / 平台账单按自然日出，本地按营业日：自动拉取营业日覆盖的相邻自然日账单合并比对，
+        属于前一 / 后一营业日的单据不计入本日，不再误报跨零点差异。</el-text
+      >
       <el-table :data="report.diffs" size="small" empty-text="没有差异">
         <el-table-column label="差异" width="160">
           <template #default="{ row }">{{ DIFF_TYPES[row.type] || row.type }}</template>

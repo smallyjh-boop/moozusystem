@@ -412,7 +412,7 @@ public class ClockOrderService {
         return confirmInStore(ext.getId(), ClockExtensionDO.CHANNEL_GATEWAY, null);
     }
 
-    private ConfirmResult confirmInStore(Long extensionId, String channel, Long operator) {
+    ConfirmResult confirmInStore(Long extensionId, String channel, Long operator) {
         ClockExtensionDO ext = extensionMapper.selectById(extensionId);
         if (ext == null) {
             throw exception(EXTENSION_NOT_EXISTS);
@@ -482,7 +482,7 @@ public class ClockOrderService {
     }
 
     /** 超时作废（单独事务，写审计） */
-    private void expire(ClockExtensionDO ext) {
+    void expire(ClockExtensionDO ext) {
         transactionTemplate.executeWithoutResult(status -> resolveUnconfirmed(ext, ctx.nowUtc(), null));
     }
 

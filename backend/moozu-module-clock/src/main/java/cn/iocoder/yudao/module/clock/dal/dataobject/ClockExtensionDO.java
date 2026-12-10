@@ -24,6 +24,10 @@ public class ClockExtensionDO extends StoreBaseDO {
     public static final String CHANNEL_AUTO = "AUTO";
     /** 店内网关离线期间凭网关本地确认码确认，恢复后重放 */
     public static final String CHANNEL_GATEWAY = "GATEWAY";
+    /** 顾客在小程序包房页确认（凭顾客会话令牌，仅限超时转加钟邀请；E4） */
+    public static final String CHANNEL_ROOM = "ROOM";
+    /** 超时转加钟邀请的幂等键前缀：overtime:&lt;钟单&gt;:&lt;发起时已确认加钟数&gt;（每个超时区间只邀请一次） */
+    public static final String OVERTIME_KEY_PREFIX = "overtime:";
 
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;

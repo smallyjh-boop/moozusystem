@@ -95,6 +95,8 @@ public class CustomerQueryService {
         private List<BillItemView> items = new ArrayList<>();
         /** 已付款笔数（不返回付款方式细节） */
         private int paymentCount;
+        /** 门店是否开启顾客自助结账（trade.selfCheckout.enabled；E4） */
+        private boolean selfCheckoutEnabled;
     }
 
     /** 本会话账单：明细只追加（冲销为负数行）；不返回计价过程、规则版本、收款方式 */
