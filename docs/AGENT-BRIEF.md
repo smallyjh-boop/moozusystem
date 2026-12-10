@@ -15,3 +15,12 @@
    - 本机 4 核，有多个任务并行：不要开超过 1 个后端进程，压测规模适中。
 9. 完成后更新 docs/HANDOVER.md、docs/PLAN.md（新增条目）、CLAUDE.md 目录说明（新模块一行、新命令）。
 10. 最后简洁中文汇报：做了什么、测试与端到端结果、关键设计、需要主线注意的合并点、待产品确认的规则、未完成项。
+11. 前几批踩过的坑（必须避开）：
+   - `@Resource` 按字段名先匹配 bean：字段名不要和其他模块的 bean 同名（如 deviceMapper、billMapper、reconcileService 都撞过，导致整个服务起不来）；新模块字段名加模块前缀，合并前全局 grep。
+   - 临时文件、jar 副本放 scratchpad 时用你任务字母做前缀（多个任务共用一个 scratchpad，会互相覆盖）。
+   - 新库要 `CREATE EXTENSION IF NOT EXISTS btree_gist;`（钟房排他约束需要，用 postgres 超级用户在库内执行）。
+   - 建表列名不要以 key / index / unique / check 开头（隔离扫描器会误判为索引）。
+   - 多个任务共用 ~/.m2：打服务包用 `mvn -q -B package -pl yudao-server -am -DskipTests`，别依赖 ~/.m2 里别人装的 moozu 模块。
+   - 错误码区间：门店 1_100、交易 1_101、edge 1_102、钟房 1_103、会员 1_106、点歌 1_108、平台 1_130、设备 1_131；第 3 批：L 1_110、M 1_111、N 1_112、O 1_113。
+   - 改交易模块（BillService 等）尽量只加扩展点 / 新类，少改已有方法；交易不得依赖你的新模块（反过来依赖，或用扩展点接口）。
+   - 本地开发配置 `moozu.platform.entitlement.unsubscribed-policy: ALLOW`；新功能如属于套餐功能键（marketing、ai-report 等），控制器加 `@RequireFeature`。
