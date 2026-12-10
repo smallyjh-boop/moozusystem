@@ -45,7 +45,7 @@
   - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
   - `moozu-module-pay`：收银补全：支付通道统一接口（服务商子商户、下单主扫/被扫、回调验签、掉单查询、退款、分账；模拟微信/支付宝）、团购核销（模拟美团/抖音：券码、核销、撤销、对账单）、退款（原路、只追加、可退余额防超退）、交班对账、小票打印（经设备通道）；交易只加扩展点（`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal/reversePayment`），交易不依赖它
   - `moozu-module-device`：云端设备通道：设备注册（一机一密钥 HMAC，预留证书列）、吊销、设备影子 + 对账重发、下发通道（HTTP 长轮询 / NATS MQTT）、在线检测、继电器通电控制（监听交易 `RoomSessionEvent`）+ 通电区间、升级批次（晚高峰禁止）
-  - `moozu-module-audit`：防飞单与经营分析：经理授权（一次性授权码只存摘要 / 远程审批，交易扩展点 `SensitiveOperationGuard`，请求头 `X-Moozu-Auth-Code` / `X-Moozu-Auth-Grant`）、敏感操作审计、账实核对异常事件（通电 vs 开台、钟单 vs 账单、点歌 vs 开台）、营业日报汇总表（日终定时生成、幂等重跑）、多门店汇总、AI 日报（`AiReportGenerator` 规则模板 + 预留大模型，模拟触达通道，`@RequireFeature("ai-report")`）
+  - `moozu-module-audit`：防飞单与经营分析：经理授权（一次性授权码只存摘要 / 远程审批，交易扩展点 `SensitiveOperationGuard`，请求头 `X-Moozu-Auth-Code` / `X-Moozu-Auth-Grant`）、敏感操作审计、账实核对异常事件（通电 vs 开台、钟单 vs 账单、点歌 vs 开台）、营业日报汇总表（日终定时生成、幂等重跑）、多门店汇总、AI 日报（`AiReportGenerator` 规则模板（默认）/ `ClaudeAiReportGenerator`（`moozu.audit.ai-generator=claude` + 环境变量 `MOOZU_ANTHROPIC_API_KEY`，数字校验不过 / 失败回退模板），模拟触达通道，`@RequireFeature("ai-report")`）
 - `backend/yudao-server/src/main/resources/db/migration/postgresql/`：Flyway 脚本（只写 PostgreSQL；MySQL 版已删除）
 - `gateway/`：Go 门店网关正式版（租约与离线收银、设备通道代管继电器 / 打印机、SQLite、命令日志哈希链；`go test ./...`、`make linux-amd64 linux-arm64`）
 - `watch-shell/`：技师手表外壳 App（Android / Kotlin，全屏打开技师端手表版页面 `/#/pages-tech/watch`，JS 桥 `MoozuWatch.vibrate/keepScreenOn`、开机自启、前台服务保活）；编译 `cd watch-shell && ANDROID_HOME=<SDK> JAVA_HOME=<JDK17+> ./gradlew testDebugUnitTest assembleDebug`，批量装机 `scripts/provision.sh <地址>`，见 `watch-shell/README.md`

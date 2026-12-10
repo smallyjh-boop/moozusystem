@@ -29,7 +29,45 @@ public class AuditProperties {
     /** 日终任务向前补生成的天数（含上一个营业日） */
     private int dayEndCatchUpDays = 3;
 
-    /** AI 日报生成器：template（默认）/ llm（预留，未接入外部大模型时回退模板） */
+    /**
+     * AI 日报生成器：template（默认，规则模板）/ claude（Anthropic Messages API 写文字，校验不过、无密钥、
+     * 失败、超时、超出每日上限时自动回退模板）。旧值 llm 视同 claude。
+     */
     private String aiGenerator = "template";
+
+    /** claude 生成器配置（moozu.audit.claude.*） */
+    private Claude claude = new Claude();
+
+    @Data
+    public static class Claude {
+
+        /** 模型 ID */
+        private String model = "claude-opus-5-5";
+
+        /** Messages API 地址前缀（测试指向本地假服务） */
+        private String baseUrl = "https://api.anthropic.com";
+
+        /** API 密钥所在的<b>环境变量名</b>（密钥只从环境变量读取，不进配置文件） */
+        private String apiKeyEnv = "MOOZU_ANTHROPIC_API_KEY";
+
+        /** anthropic-version 请求头 */
+        private String apiVersion = "2026-10-21";
+
+        /** 单次调用超时（秒，含读完响应），超时回退模板 */
+        private int timeoutSeconds = 60;
+
+        /** 单次输出上限（token） */
+        private int maxTokens = 4000;
+
+        /** 思考深度 output_config.effort（low / medium / high），日报用 low 即可 */
+        private String effort = "low";
+
+        /** 每门店每天（UTC 日）最多调用次数，超出直接用模板；<= 0 不限 */
+        private int dailyCallLimitPerStore = 3;
+
+        /** 拒答时由服务端换模型重试（server-side fallbacks "default"，beta 头 server-side-fallback-2026-07-01） */
+        private boolean refusalFallback = true;
+
+    }
 
 }

@@ -10,7 +10,7 @@ import java.util.List;
  * AI 日报生成器。约定：<b>数字全部来自营业日报汇总表（已由报表算好）</b>，生成器只负责把数字组织成文字
  * （亮点、异常、建议），不得自行计算或编造数字。
  *
- * 实现：{@link TemplateAiReportGenerator}（规则模板，默认）；{@link LlmAiReportGenerator}（预留大模型，未接入时回退模板）。
+ * 实现：{@link TemplateAiReportGenerator}（规则模板，默认）；{@link ClaudeAiReportGenerator}（Anthropic Messages API 写文字，生成后校验数字，不合格 / 失败回退模板）。
  */
 public interface AiReportGenerator {
 

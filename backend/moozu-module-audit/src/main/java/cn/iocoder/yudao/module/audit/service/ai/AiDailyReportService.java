@@ -47,7 +47,7 @@ public class AiDailyReportService {
     @Resource
     private TemplateAiReportGenerator templateAiReportGenerator;
     @Resource
-    private LlmAiReportGenerator llmAiReportGenerator;
+    private ClaudeAiReportGenerator claudeAiReportGenerator;
     @Resource
     private List<ReportPushChannel> reportPushChannels;
     @Resource
@@ -59,8 +59,9 @@ public class AiDailyReportService {
     @Resource
     private StoreStaffMapper auditStoreStaffMapper;
 
-    AiReportGenerator generator() {
-        return "llm".equalsIgnoreCase(auditProperties.getAiGenerator()) ? llmAiReportGenerator : templateAiReportGenerator;
+    boolean claudeEnabled() {
+        String g = auditProperties.getAiGenerator();
+        return "claude".equalsIgnoreCase(g) || "llm".equalsIgnoreCase(g);
     }
 
     /** 生成（或重跑）并推送；日报汇总不存在时报错 */
@@ -70,12 +71,23 @@ public class AiDailyReportService {
             throw exception(REPORT_NOT_EXISTS, businessDate);
         }
         StoreDO store = auditClock.store();
-        AiReportGenerator.AiReport report = generator().generate(new AiReportGenerator.Context(store.getName(), today,
+        AiReportGenerator.Context ctx = new AiReportGenerator.Context(store.getName(), today,
                 storeDailyDimMapper.selectListByBusinessDate(businessDate, null),
                 anomalyEventMapper.selectListByBusinessDate(businessDate, null, null),
-                storeDailyReportMapper.selectByBusinessDate(businessDate.minusDays(1))));
-        String hash = DigestUtil.sha256Hex(report.content());
+                storeDailyReportMapper.selectByBusinessDate(businessDate.minusDays(1)));
+        // 去重哈希按"规则模板正文"算（数字与事实不变 → 哈希不变）：大模型每次措辞不同也不会重复推送
+        AiReportGenerator.AiReport facts = templateAiReportGenerator.generate(ctx);
+        String hash = DigestUtil.sha256Hex(facts.content());
         AiDailyReportDO existing = aiDailyReportMapper.selectByBusinessDate(businessDate);
+        if (claudeEnabled() && existing != null && ClaudeAiReportGenerator.CODE.equals(existing.getGenerator())
+                && hash.equals(existing.getContentHash())) {
+            // 事实没变且已有大模型版本：不再调用（省调用次数），只补推送
+            if (!AiDailyReportDO.PUSH_SENT.equals(existing.getPushStatus())) {
+                push(existing);
+            }
+            return aiDailyReportMapper.selectById(existing.getId());
+        }
+        AiReportGenerator.AiReport report = claudeEnabled() ? claudeAiReportGenerator.generate(ctx) : facts;
         AiDailyReportDO row = existing != null ? existing : new AiDailyReportDO();
         boolean changed = existing == null || !hash.equals(existing.getContentHash());
         row.setBusinessDate(businessDate);
