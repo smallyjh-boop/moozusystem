@@ -15,6 +15,9 @@
         <!-- 各种 module 拓展 -->
         <module>yudao-module-system</module>
         <module>yudao-module-infra</module>
+        <!-- moozu 自有模块 -->
+        <module>moozu-framework-store</module>
+        <module>moozu-module-store</module>
     </modules>
 
     <name>${project.artifactId}</name>

@@ -19,17 +19,22 @@
 - 构建：`cd backend && mvn -q -B install -DskipTests`
 - 启动：`cd backend/yudao-server && java -jar target/yudao-server.jar`（端口 48080，启动时 Flyway 自动建表）
 - 测试：`cd backend && mvn -q -B test`
+- 端到端验收（服务启动后）：`python3 -I backend/scripts/e2e/store_isolation_e2e.py`
 - 规则原型：`cd rules-poc/java && mvn -q test`；`cd rules-poc/go && go test ./...`
 
 ## 目录结构
 - `backend/`：芋道 fork（只保留 system、infra 模块），上游信息见 `backend/UPSTREAM.md`
+- `backend/moozu-*`：我们自己的模块（artifactId 以 moozu- 开头，Java 包仍用 `cn.iocoder.yudao.*` 以便芋道扫描）
+  - `moozu-framework-store`：门店上下文、store_id 拦截器、`@StoreRequired`、`@StoreIgnore`、`StoreUtils`
+  - `moozu-module-store`：经营主体、门店、楼层、包房、客位、门店员工、全局身份
 - `backend/yudao-server/src/main/resources/db/migration/{mysql,postgresql}/`：Flyway 脚本
 - `rules-poc/`、`realtime-poc/`：验证原型，不是正式代码
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
 ## 规范（详见架构方案第 3、6、9、12 节）
 - 业务代码放我们自己的 `yudao-module-*` 模块；改芋道核心代码要记入 `backend/UPSTREAM.md` 补丁清单
-- 门店级表必须带 `tenant_id` + `store_id`；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
+- 门店级实体继承 `StoreBaseDO`（store_id 由上下文自动填充，禁止手写）；门店级接口类加 `@StoreRequired`；跨店查询只能用 `StoreUtils.executeIgnore` / `@StoreIgnore` 并按可访问门店过滤
+- 门店级表必须带 `tenant_id` + `store_id`；主键用雪花（`IdType.ASSIGN_ID`）；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
 - 金额：最小货币单位 long + 币种，绝不用浮点；时间存 UTC，门店带时区；营业日写入时算好存列
 - 账单明细只追加；储值用条件原子扣减 + 流水 + 幂等键；领域事件走发件箱表
 - 表结构变更只能新增 Flyway 脚本（`V<版本>__<说明>.sql`），先扩后缩，不改已发布脚本

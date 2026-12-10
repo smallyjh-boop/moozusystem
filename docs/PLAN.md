@@ -7,7 +7,8 @@
 - [x] T1a：导入芋道 `master-jdk25`（Spring Boot 4.1.2）并裁剪到 system + infra｜`backend/`｜验收：编译通过
 - [x] T1b：接入 Flyway，芋道建表脚本作为 V1 基线｜`backend/yudao-server`｜验收：空库启动自动建表
 - [x] T1c：启动服务，管理员登录接口可用｜验收：`/admin-api/system/auth/login` 返回 token
-- [ ] T1d：新建 `yudao-module-store`：经营主体、门店、区域、楼层、包房、客位；`store_id` 强制上下文；全局身份表｜验收："平台开通品牌 → 品牌建门店 → 店长只看本店"跑通
+- [x] T1d：新建 `moozu-framework-store` + `moozu-module-store`：经营主体、门店、区域、楼层、包房、客位；`store_id` 强制上下文；全局身份表｜验收："平台开通品牌 → 品牌建门店 → 店长只看本店"跑通
+  - 剩余：全局身份的登录接入（小程序登录时查目录 → 找到全局账号 → 进入品牌）；PG 版 V2 脚本（等 T1e 结论）
 - [ ] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜验收：结论写入架构方案
 - [ ] T2：租户、门店隔离测试框架 + Mapper SQL 静态扫描，接入 CI｜验收：故意漏租户条件的用例被拦下
 - [ ] T3：交易核心：开台会话、转房并房、追加明细账单、储值条件扣减、幂等重放、每日对账｜验收：并发测试通过
