@@ -20,6 +20,8 @@ public class ReservationDO extends StoreBaseDO {
     public static final String ARRIVED = "ARRIVED";
     public static final String CANCELLED = "CANCELLED";
     public static final String NO_SHOW = "NO_SHOW";
+    /** 已到店且已离店（会话结清 / 取消）：时段释放 */
+    public static final String COMPLETED = "COMPLETED";
     public static final String DEPOSIT_NONE = "NONE";
     public static final String DEPOSIT_PENDING = "PENDING";
     public static final String DEPOSIT_PAID = "PAID";

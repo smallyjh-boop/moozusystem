@@ -1273,13 +1273,17 @@ def main():
     bad = psql(f"""SELECT r.id FROM moozu_svc_reservation r LEFT JOIN moozu_room_session s
           ON s.tenant_id=r.tenant_id AND s.id=r.session_id
         WHERE r.tenant_id IN ({tenants}) AND r.deleted=0 AND (
-          (r.status='ARRIVED' AND (s.id IS NULL OR NOT EXISTS (SELECT 1 FROM moozu_room_occupancy o
+          (r.status IN ('ARRIVED','COMPLETED') AND (s.id IS NULL OR NOT EXISTS (SELECT 1 FROM moozu_room_occupancy o
              WHERE o.tenant_id=s.tenant_id AND o.session_id=s.id AND o.room_id=r.room_id AND o.deleted=0)))
           OR (r.status='NO_SHOW' AND r.deposit_amount>0 AND r.deposit_status<>'FORFEITED')
           OR (r.deposit_status='APPLIED' AND NOT EXISTS (SELECT 1 FROM moozu_bill_payment p JOIN moozu_bill b
                 ON b.tenant_id=p.tenant_id AND b.id=p.bill_id WHERE p.tenant_id=r.tenant_id AND b.session_id=r.session_id
                 AND p.method='RSV_DEPOSIT' AND p.amount=r.deposit_amount AND p.status='SUCCESS')))""")
     check("15b. 到店的预订都有对应包房的会话；爽约的定金已没收；抵扣的定金都有等额收款", not bad, str(bad[:5]))
+    stale = scalar(f"""SELECT count(*) FROM moozu_svc_reservation r JOIN moozu_room_session s
+          ON s.tenant_id=r.tenant_id AND s.id=r.session_id
+        WHERE r.tenant_id IN ({tenants}) AND r.deleted=0 AND r.status='ARRIVED' AND s.status IN ('CLOSED','CANCELLED')""")
+    check("15c. 会话结清 / 取消后预订都已完成（不再占用预订时段）", stale == "0", stale)
 
     # 16. 授权码
     bad = psql(f"""SELECT g.id, g.status, g.max_amount, g.used_amount, (SELECT count(*) FROM moozu_audit_sensitive_op o
@@ -1301,18 +1305,11 @@ def main():
             report = st.api("GET", f"/trade/reconcile/daily?businessDate={bd}")
             check(f"6. 门店 {st.id} 营业日 {bd} 对账平衡", report["balanced"] and not report["mismatches"],
                   str(report["mismatches"])[:300])
-        # 已知问题（见汇报）：品牌默认子商户被多店共用时，门店对账单把兄弟门店的支付单报成"通道有本地无"；
-        # 这里把这类差异单独剔除并计数，其余差异必须为 0
-        siblings = {r[0] for r in psql(f"SELECT order_no FROM moozu_pay_order WHERE tenant_id={st.brand.tenant} "
-                                       f"AND store_id<>{st.id} UNION SELECT refund_no FROM moozu_pay_refund "
-                                       f"WHERE tenant_id={st.brand.tenant} AND store_id<>{st.id}")}
+        # 品牌默认子商户被多店共用：对账按子商户比对本品牌所有门店的单据（F2 已修），差异必须为 0
         for ch in ("WECHAT", "ALIPAY"):
             d = st.api("GET", f"/pay/reconcile/statement?channel={ch}&businessDate={biz}")
-            other = [x for x in d["diffs"] if x["type"] == "PLATFORM_ONLY" and x["refNo"] in siblings]
-            rest = [x for x in d["diffs"] if x not in other]
-            stat("stmt_sibling_diff", len(other))
-            check(f"12d. 门店 {st.id} {ch} 通道对账单与本地一致（含补单、退款；兄弟门店共用子商户的 {len(other)} 条除外）",
-                  rest == [], str(rest)[:300])
+            check(f"12d. 门店 {st.id} {ch} 通道对账单与本地一致（含补单、退款、兄弟门店共用子商户）",
+                  d["diffs"] == [], str(d["diffs"])[:300])
 
     print("== 跨租户探测")
     a, b = brands[0], brands[-1]

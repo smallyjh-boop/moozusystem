@@ -78,4 +78,9 @@ public interface ReservationMapper extends BaseMapperX<ReservationDO> {
             + "AND status = 'ARRIVED' AND deleted = 0")
     int applyDeposit(@Param("id") Long id);
 
+    /** 离店（会话结清关台 / 误开台取消）：ARRIVED → COMPLETED，释放排他约束里的预订时段 */
+    @Update("UPDATE moozu_svc_reservation SET status = 'COMPLETED', released_at_utc = #{now}, release_reason = #{reason} "
+            + "WHERE session_id = #{sessionId} AND status = 'ARRIVED' AND deleted = 0")
+    int completeBySession(@Param("sessionId") Long sessionId, @Param("now") LocalDateTime now, @Param("reason") String reason);
+
 }

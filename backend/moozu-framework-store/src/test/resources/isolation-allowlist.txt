@@ -97,4 +97,6 @@ cn.iocoder.yudao.module.platform.service.dashboard.PlatformDashboardService#<ini
 # ===================== moozu 防飞单与报表（moozu-module-audit） =====================
 cn.iocoder.yudao.module.audit.service.report.BrandReportService#summary 多门店汇总：一次跨门店读营业日报汇总表（仍受租户隔离与行级安全），SQL 按 store_id IN（当前用户可访问门店，StoreAccessChecker）过滤，结果再按可访问门店过滤一次
 # ===================== moozu 收银（moozu-module-pay） =====================
+cn.iocoder.yudao.module.pay.service.MoozuPayReconcileService#payDiff 通道对账单按子商户出，品牌默认子商户被多家门店共用：本地按子商户取本品牌所有门店的支付单与退款比对（仍受租户隔离与行级安全；差异只列单号与金额）
+cn.iocoder.yudao.module.pay.service.MoozuPayReconcileService#grouponDiff 团购平台对账单按子商户出，同上：本地取本品牌所有门店的核销按子商户比对
 cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#notify 支付通道回调不带 tenant-id 头（@TenantIgnore 放过租户过滤器）；进入后立即 TenantUtils.execute(路径上的租户) + StoreUtils.execute(路径上的门店)，订单按单号在该租户、门店内查（RLS 生效），用订单下单时的子商户密钥验签，查不到 / 验签不过都不处理

@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.pay.service;
 
+import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
+
 import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.MerchantCredential;
 import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.StatementLine;
 import cn.iocoder.yudao.module.pay.dal.dataobject.*;
@@ -146,10 +148,12 @@ public class MoozuPayReconcileService implements ReconcileCheck {
     private StatementReport payDiff(String channel, LocalDate date) {
         MerchantCredential m = moozuPayMerchantService.resolve(channel, moozuPayStoreContext.storeId());
         List<StatementLine> lines = moozuPayChannelRegistry.payClient(channel).statement(m, date);
-        // 本地：本营业日、本通道、本子商户已支付的单；退款 = 这些单的成功退款 + 无法入账的自动退款
+        // 本地：本营业日、本通道、本子商户已支付的单；退款 = 这些单的成功退款 + 无法入账的自动退款。
+        // 品牌默认子商户可能被多家门店共用：通道账单按子商户出，所以本地也要取本品牌所有门店的单据（按子商户过滤）
         Map<String, Long> localPay = new TreeMap<>();
         Map<String, Long> localRefund = new TreeMap<>();
-        for (MoozuPayOrderDO o : moozuPayOrderMapper.selectListByBusinessDate(date)) {
+        List<MoozuPayOrderDO> brandOrders = StoreUtils.executeIgnore(() -> moozuPayOrderMapper.selectListByBusinessDate(date));
+        for (MoozuPayOrderDO o : brandOrders) {
             if (!o.getChannel().equals(channel) || !o.getSubMchId().equals(m.subMchId()) || !"SUCCESS".equals(o.getStatus())) {
                 continue;
             }
@@ -158,7 +162,7 @@ public class MoozuPayReconcileService implements ReconcileCheck {
                 localRefund.put(o.getAutoRefundNo(), o.getAmount());
             }
             if (o.getBillPaymentId() != null) {
-                for (MoozuPayRefundDO r : moozuPayRefundMapper.selectListByPaymentId(o.getBillPaymentId())) {
+                for (MoozuPayRefundDO r : StoreUtils.executeIgnore(() -> moozuPayRefundMapper.selectListByPaymentId(o.getBillPaymentId()))) {
                     if ("SUCCESS".equals(r.getStatus())) {
                         localRefund.put(r.getRefundNo(), r.getAmount());
                     }
@@ -203,7 +207,8 @@ public class MoozuPayReconcileService implements ReconcileCheck {
         }
         platCancelled.forEach(platVerify::remove);
         Map<String, Long> local = new TreeMap<>();
-        for (MoozuPayGrouponDO g : moozuPayGrouponMapper.selectListByBusinessDateAndPlatform(date, platform)) {
+        // 同支付通道：共用的品牌默认子商户要比对本品牌所有门店的核销
+        for (MoozuPayGrouponDO g : StoreUtils.executeIgnore(() -> moozuPayGrouponMapper.selectListByBusinessDateAndPlatform(date, platform))) {
             if ("REDEEMED".equals(g.getStatus()) && g.getSubMchId().equals(m.subMchId())) {
                 local.put(g.getPlatformVerifyId(), g.getAmount());
                 codeByVerify.putIfAbsent(g.getPlatformVerifyId(), g.getCouponCode());

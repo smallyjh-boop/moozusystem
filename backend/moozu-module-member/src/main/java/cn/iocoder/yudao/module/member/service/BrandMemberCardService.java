@@ -242,6 +242,19 @@ public class BrandMemberCardService {
     // ==================== 核销 / 归还 ====================
 
     /**
+     * 明细名称去掉末尾的全角括号说明：钟房写账的服务明细是"项目名（工号 号，点钟）"，卡种登记的是项目名。
+     * 以后账单明细带上商品 / 项目编码后改为按编码匹配（见 docs/PRODUCT-DECISIONS.md 第 49 条）。
+     */
+    static String baseItemName(String itemName) {
+        if (itemName == null) {
+            return null;
+        }
+        String s = itemName.strip();
+        int i = s.lastIndexOf('（');
+        return i > 0 && s.endsWith("）") ? s.substring(0, i).strip() : s;
+    }
+
+    /**
      * 核销前校验（只读）：卡属于该会员、可用、未过期、适用本店，且有覆盖该明细名称、剩余次数足够的次数池（多个时取剩余最少的先用）。
      */
     public Match match(Long cardId, Long memberId, Long storeId, String itemName, int times, LocalDateTime nowUtc) {
@@ -254,7 +267,7 @@ public class BrandMemberCardService {
         boolean applicable = false;
         for (BrandMemberCardBalanceDO b : cardBalanceMapper.selectListByCard(cardId)) {
             List<String> items = JsonUtils.parseArray(b.getItems(), String.class);
-            if (!items.contains(ANY_ITEM) && !items.contains(itemName)) {
+            if (!items.contains(ANY_ITEM) && !items.contains(itemName) && !items.contains(baseItemName(itemName))) {
                 continue;
             }
             applicable = true;
