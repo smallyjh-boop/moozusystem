@@ -8,3 +8,5 @@ target/
 realtime-poc/bin/
 realtime-poc/results/**/raw/
 .flattened-pom.xml
+dump.rdb
+.claude/worktrees/
