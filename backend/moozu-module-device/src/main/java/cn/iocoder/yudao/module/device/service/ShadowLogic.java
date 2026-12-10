@@ -72,6 +72,14 @@ public final class ShadowLogic {
         return true;
     }
 
+    /**
+     * 是否需要（重）下发：按实际可下发的内容判断（晚高峰被过滤掉的升级不算未收敛，避免整晚空转重发）
+     */
+    public static boolean needsDelivery(Map<String, Object> desired, long desiredVersion, Map<String, Object> reported,
+                                        long reportedVersion, boolean upgradeBlackout) {
+        return !inSync(deliverable(desired, upgradeBlackout), desiredVersion, reported, reportedVersion);
+    }
+
     /** 上报里的固件版本（firmwareVersion 或 firmware.version） */
     public static String firmwareVersion(Map<String, Object> reported) {
         if (reported == null) {

@@ -80,6 +80,11 @@ public class DeviceReconcileService {
                 offline++;
                 continue;
             }
+            boolean blackout = clock.inUpgradeBlackout(store);
+            if (!ShadowLogic.needsDelivery(DeviceShadowService.parse(s.getDesiredJson()), s.getDesiredVersion(),
+                    DeviceShadowService.parse(s.getReportedJson()), s.getReportedVersion(), blackout)) {
+                continue; // 只差晚高峰暂缓的升级：不重发
+            }
             if (s.getLastSentAtUtc() == null
                     || s.getLastSentAtUtc().plusNanos(deviceProperties.getResendAfterMs() * 1_000_000).isBefore(now)) {
                 shadowService.deliver(d, s.getDesiredVersion(), DeviceShadowService.parse(s.getDesiredJson()), store);

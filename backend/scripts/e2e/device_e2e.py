@@ -393,6 +393,12 @@ def main():
 
 # ==================== Go 网关 ====================
 
+def power_synced(v, power):
+    """通电状态已收敛（不看升级：晚高峰时升级暂缓，影子整体可能仍不一致）"""
+    return v["desired"].get("power") is power and v["reported"].get("power") is power \
+        and v["reportedVersion"] == v["desiredVersion"]
+
+
 def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
     gdir = os.path.join(ROOT, "gateway")
     work = tempfile.mkdtemp(prefix="r-gateway-")
@@ -442,7 +448,7 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
         opened = lpost("/pos/open", {"roomId": room_b, "guestCount": 3})
         check("经网关开台（在线转发）", opened["mode"] == "ONLINE" and opened.get("cloudId"), str(opened))
         wait_until("网关代管的继电器执行通电并上报（云端收敛）",
-                   lambda: view(r2["id"])["inSync"] and view(r2["id"])["reported"].get("power") is True, timeout=15)
+                   lambda: power_synced(view(r2["id"]), True), timeout=15)
         check("网关本地继电器状态为通电", lget("/status")["relays"]["relay-b"]["power"] is True)
         # 打印事件经网关
         api("POST", "/device/event/send", {"id": pr["id"], "msgId": "print-" + SUFFIX, "type": "printer.print",
@@ -453,18 +459,21 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
         wait_until("网关断网后云端判定网关离线", lambda: not view(gw["id"])["online"], timeout=OFFLINE_AFTER_S + 10)
         check("代管的继电器同时显示离线", not view(r2["id"])["online"])
         time.sleep(2)
+        added = lpost("/pos/add-item", {"sessionRef": opened["sessionRef"], "itemType": "PRODUCT", "name": "啤酒",
+                                        "quantity": 2, "unitPrice": 1500})
+        check("网关离线加单", added["mode"] == "OFFLINE")
         settled = lpost("/pos/settle-cash", {"sessionRef": opened["sessionRef"]})
         check("网关离线结账（现金）", settled["settleMode"] == "OFFLINE" and settled["status"] == "CLOSED", str(settled))
         st = lget("/status")
         check("离线结账后网关本地立即断电（本地权威）", st["relays"]["relay-b"]["power"] is False)
-        check("离线命令与上报在本地排队", st["pending"] >= 2 and st["channel"]["bufferedReports"] >= 1, str(st))
+        check("离线命令（加单、结账、收款）与上报在本地排队", st["pending"] == 3 and st["channel"]["bufferedReports"] >= 1, str(st))
         off_local_ms = st["relays"]["relay-b"]["changedAtMs"]
         check("云端在离线期间仍认为通电（期望未变）", view(r2["id"])["desired"]["power"] is True)
 
         lpost("/debug/network", {"up": True})
         wait_until("恢复后离线命令全部重放", lambda: lget("/status")["pending"] == 0, timeout=30)
         wait_until("云端会话已关闭 → 期望断电，影子收敛",
-                   lambda: view(r2["id"])["desired"]["power"] is False and view(r2["id"])["inSync"], timeout=20)
+                   lambda: power_synced(view(r2["id"]), False), timeout=20)
         check("网关恢复在线", view(gw["id"])["online"])
         ivs = api("GET", f"/device/power/intervals?businessDate={biz_date}&roomId={room_b}")
         last = ivs[-1]

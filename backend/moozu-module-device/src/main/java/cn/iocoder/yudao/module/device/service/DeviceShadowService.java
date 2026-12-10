@@ -176,7 +176,10 @@ public class DeviceShadowService {
             }
             long knownVersion = known == null ? 0 : known.getOrDefault(d.getDeviceCode(), 0L);
             boolean newer = s.getDesiredVersion() > knownVersion;
-            boolean resend = !Boolean.TRUE.equals(s.getInSync()) && (s.getLastSentAtUtc() == null
+            boolean resend = !Boolean.TRUE.equals(s.getInSync())
+                    && ShadowLogic.needsDelivery(parse(s.getDesiredJson()), s.getDesiredVersion(),
+                    parse(s.getReportedJson()), s.getReportedVersion(), blackout)
+                    && (s.getLastSentAtUtc() == null
                     || s.getLastSentAtUtc().plusNanos(deviceProperties.getResendAfterMs() * 1_000_000).isBefore(now));
             if (newer || resend) {
                 shadowMapper.markSent(s.getId(), s.getDesiredVersion(), now);

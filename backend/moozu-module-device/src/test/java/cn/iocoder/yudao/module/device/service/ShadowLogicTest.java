@@ -49,6 +49,15 @@ class ShadowLogicTest {
     }
 
     @Test
+    void blackoutDeferredUpgradeIsNotResent() {
+        Map<String, Object> desired = Map.of("power", true, "firmware", Map.of("version", "2.0.0"));
+        Map<String, Object> reported = Map.of("power", true, "firmwareVersion", "1.0.0");
+        assertFalse(ShadowLogic.inSync(desired, 3, reported, 3), "升级未完成就不算收敛");
+        assertFalse(ShadowLogic.needsDelivery(desired, 3, reported, 3, true), "晚高峰暂缓的升级不重发");
+        assertTrue(ShadowLogic.needsDelivery(desired, 3, reported, 3, false), "非高峰要重发");
+    }
+
+    @Test
     void blackoutWindowAcrossMidnight() {
         LocalTime s = LocalTime.of(18, 0);
         LocalTime e = LocalTime.of(4, 0);
