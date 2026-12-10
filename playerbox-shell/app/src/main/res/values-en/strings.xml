@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">moozu Karaoke Box</string>
+    <string name="channel_name">Player box service</string>
+    <string name="service_running">Connected to karaoke cloud, playing the queue</string>
+    <string name="starting">Starting…</string>
+    <string name="room">Room %1$s</string>
+    <string name="online">● Online</string>
+    <string name="offline">○ Offline – still playing locally, reconnecting</string>
+    <string name="idle">Room is idle. Songs can be requested after check-in</string>
+    <string name="empty_queue">No songs yet – scan the QR code on the table to request</string>
+    <string name="now_playing">Now playing: %1$s – %2$s</string>
+    <string name="next">Next: %1$s – %2$s</string>
+    <string name="no_next">Next: none</string>
+    <string name="queued">%1$d queued</string>
+    <string name="paused">Paused</string>
+    <string name="vocal_original">Original vocal</string>
+    <string name="vocal_accompaniment">Accompaniment</string>
+    <string name="pitch">Key %1$s</string>
+    <string name="key_hint">Remote: OK pause/resume · Right next · Left replay · Down vocal · CH± key</string>
+    <string name="settings_title">Player box settings</string>
+    <string name="scan">Scan binding QR code</string>
+    <string name="bind_invalid">QR code not recognized</string>
+    <string name="base_label">Cloud address</string>
+    <string name="base_hint">e.g. http://192.168.1.10:48080</string>
+    <string name="tenant_label">Tenant ID</string>
+    <string name="tenant_hint">Brand tenant ID</string>
+    <string name="store_label">Store ID</string>
+    <string name="store_hint">Store ID</string>
+    <string name="device_label">Device code</string>
+    <string name="device_hint">Device code used when registering, e.g. BOX-V301</string>
+    <string name="secret_label">Device secret</string>
+    <string name="secret_hint">64-char secret returned at registration</string>
+    <string name="secret_saved_hint">Saved (hidden); leave empty to keep</string>
+    <string name="room_label">Room name (shown on screen)</string>
+    <string name="room_hint">e.g. V301</string>
+    <string name="media_label">Media URL template (optional)</string>
+    <string name="media_hint">e.g. http://192.168.1.20/songs/{provider}/{songId}.mp4; empty = placeholder screen</string>
+    <string name="placeholder_label">Placeholder length (seconds)</string>
+    <string name="placeholder_hint">Seconds per song without real media (5–1800)</string>
+    <string name="invalid">Invalid value</string>
+    <string name="save">Save and start</string>
+    <string name="battery">Ignore battery optimization</string>
+    <string name="overlay">Allow auto-open at boot (display over other apps)</string>
+    <string name="manual">Please enable it in system settings</string>
+    <string name="status">Battery whitelist: %1$s; auto-open at boot: %2$s</string>
+    <string name="yes">on</string>
+    <string name="no">off</string>
+</resources>

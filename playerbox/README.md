@@ -1,6 +1,6 @@
 # moozu 播放盒核心（Kotlin/JVM）+ 命令行模拟器
 
-播放盒是 Android 设备；本机没有 Android SDK，所以先做**纯 Kotlin/JVM 核心库**（字节码 17，Android 直接复用）+ 命令行模拟器，Android App 外壳见 `android/README.md`（TODO）。协议见 `docs/device-protocol.md` 第 2 节（点歌层设备接口，以并行任务 J 的实现为准）。
+播放盒是 Android 设备；本机没有 Android SDK，所以先做**纯 Kotlin/JVM 核心库**（字节码 17，Android 直接复用）+ 命令行模拟器，Android App 外壳已做在 `playerbox-shell/`（`android/README.md` 为当初的计划）。协议见 `docs/device-protocol.md` 第 2 节（点歌层设备接口，以并行任务 J 的实现为准）。
 
 | 包 | 内容 |
 |---|---|

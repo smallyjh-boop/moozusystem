@@ -1,4 +1,4 @@
-# 播放盒 Android App 外壳（TODO，本机没有 Android SDK）
+# 播放盒 Android App 外壳（已实现：见仓库根目录 `playerbox-shell/`，以下为当初的计划，留作对照）
 
 计划结构（Gradle，Android Gradle Plugin，minSdk 26）：
 
