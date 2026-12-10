@@ -70,6 +70,22 @@ class RoomStatusAndGridTest {
     }
 
     @Test
+    void extraOverlaysFromOtherModules() {
+        // 预订将至：空闲包房基础状态显示为预订；使用中的包房只加标记
+        RoomStatusVOs.RoomStatus idle = build(room(1, "KTV_SMALL", 0), null);
+        RoomStatusService.applyExtraOverlays(idle, List.of("RESERVATION_SOON"));
+        assertEquals("RESERVED", idle.getBaseStatus());
+        assertEquals(List.of("RESERVATION_SOON"), idle.getOverlays());
+        RoomStatusVOs.RoomStatus using = build(room(1, "KTV_SMALL", 0), activity(1, 5, 5, "OPEN", 360, null));
+        RoomStatusService.applyExtraOverlays(using, List.of("CALL", "CALL_TIMEOUT", "RESERVATION_SOON", "CALL"));
+        assertEquals("KTV", using.getBaseStatus());
+        assertEquals(List.of("OVERTIME", "CALL", "CALL_TIMEOUT", "RESERVATION_SOON"), using.getOverlays(), "去重、保留原有标记");
+        RoomStatusVOs.RoomStatus none = build(room(1, "KTV_SMALL", 0), null);
+        RoomStatusService.applyExtraOverlays(none, null);
+        assertEquals("IDLE", none.getBaseStatus());
+    }
+
+    @Test
     void gridPlacesEveryRoomWithoutOverlapInsideCanvas() {
         StoreFloorDO floor = new StoreFloorDO();
         floor.setId(1L);

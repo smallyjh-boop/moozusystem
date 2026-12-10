@@ -24,8 +24,8 @@ import java.util.stream.Collectors;
  *
  * 基础状态目前按已有数据推导：维修停用（moozu_room.status = 1）优先；有活动会话 = 使用中，房型 SPA 为足疗中、
  * KTV_SPA 为 K歌+足疗，其余为 K歌中；否则空闲。
- * TODO 待清洁（结账后清洁任务，钟房 / 服务模块）、预订（预订模块）；叠加标记 呼叫、即将到钟、预订将至、设备离线
- * 由对应模块提供；实时推送（WebSocket）做好后前端改为订阅，轮询只做兜底。
+ * TODO 待清洁（结账后清洁任务）；叠加标记 即将到钟、设备离线由对应模块提供。呼叫、预订将至由包房服务模块经 RoomOverlayProvider 提供
+ * （预订将至时空闲包房基础状态显示为 RESERVED）；实时推送（WebSocket）做好后前端改为订阅，轮询只做兜底。
  */
 @Service
 public class RoomStatusService {
@@ -50,6 +50,12 @@ public class RoomStatusService {
     public static final String OVERLAY_OVERTIME = "OVERTIME";
     /** 并房：这间包房的消费并到了别的会话 */
     public static final String OVERLAY_MERGED = "MERGED";
+    /** 有未处理的顾客呼叫（包房服务模块，经 RoomOverlayProvider） */
+    public static final String OVERLAY_CALL = "CALL";
+    /** 呼叫超时未接单 */
+    public static final String OVERLAY_CALL_TIMEOUT = "CALL_TIMEOUT";
+    /** 预订将至（包房服务模块）；包房空闲时基础状态显示为 RESERVED */
+    public static final String OVERLAY_RESERVATION_SOON = "RESERVATION_SOON";
 
     @Resource
     private RoomMapper roomMapper;
@@ -59,6 +65,8 @@ public class RoomStatusService {
     private MoozuConfigService configService;
     @Resource
     private ObjectProvider<RoomActivityProvider> activityProvider;
+    @Resource
+    private ObjectProvider<RoomOverlayProvider> overlayProviders;
 
     public RoomStatusVOs.StoreRoomStatus list() {
         RoomActivityProvider provider = activityProvider.getIfAvailable();
@@ -81,9 +89,11 @@ public class RoomStatusService {
             StoreFloorDO f = floors.get(r.getFloorId());
             return f == null || f.getSort() == null ? Integer.MAX_VALUE : f.getSort();
         }).thenComparing(r -> r.getSort() == null ? 0 : r.getSort()).thenComparing(RoomDO::getRoomNo));
+        Map<Long, List<String>> extra = extraOverlays(now);
         for (RoomDO room : rooms) {
             RoomStatusVOs.RoomStatus s = build(room, floors.get(room.getFloorId()), activities.get(room.getId()), now,
                     overtime, settleStale);
+            applyExtraOverlays(s, extra.get(room.getId()));
             result.getRooms().add(s);
             result.getSummary().merge(s.getBaseStatus(), 1, Integer::sum);
         }
@@ -138,6 +148,33 @@ public class RoomStatusService {
             s.setBaseStatus(BASE_MAINTENANCE);
         }
         return s;
+    }
+
+    /** 其他模块提供的叠加标记（呼叫、预订将至）；某个提供方失败不影响房态 */
+    private Map<Long, List<String>> extraOverlays(Instant now) {
+        Map<Long, List<String>> result = new HashMap<>();
+        overlayProviders.orderedStream().forEach(p -> {
+            try {
+                p.roomOverlays(now).forEach((roomId, list) -> result.computeIfAbsent(roomId, k -> new ArrayList<>()).addAll(list));
+            } catch (RuntimeException ignored) {
+                // 叠加标记只是提示，提供方异常时忽略
+            }
+        });
+        return result;
+    }
+
+    static void applyExtraOverlays(RoomStatusVOs.RoomStatus s, List<String> overlays) {
+        if (overlays == null) {
+            return;
+        }
+        for (String o : overlays) {
+            if (!s.getOverlays().contains(o)) {
+                s.getOverlays().add(o);
+            }
+        }
+        if (overlays.contains(OVERLAY_RESERVATION_SOON) && BASE_IDLE.equals(s.getBaseStatus())) {
+            s.setBaseStatus(BASE_RESERVED);
+        }
     }
 
     static String usingStatus(String roomType) {

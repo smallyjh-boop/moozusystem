@@ -103,6 +103,17 @@
     - 交易模块改动全部是新增：`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal / reversePayment / getPayment / getBill`、`BillMapper.subtractPaid`、`BillPaymentMapper.selectListByPaidAtBetween / selectListByBusinessDate`、`StoredValueService.refundInTransaction / getLedgerByIdempotencyKey`、`ReconcileService` 调用扩展检查（2 行）；已有方法未改
     - 测试：`MoozuPayUnitTest`（模板对齐、金额、储值退款拆分、密钥加密 AAD、模拟通道验签 / 幂等 / 分账后退款 / 团购撤销与对账单）、`MoozuPayConcurrencyTest`（H2 真实 Mapper：回调 + 重放 + 查询并发只入账一次、自动退款、被扫与额度、并发部分退款不超退、同幂等键只退一次、并发交班只一次、现金差额）、H2 `PayCrossStoreIsolationTest`（2 租户 × 2 门店，全部 Mapper 含手写 UPDATE；已加入 CI 隔离测试列表）；隔离扫描、建表规范、ArchUnit 通过
     - 端到端 `backend/scripts/e2e/pay_e2e.py` 87 项（`start_pay_server.sh`：48085、库 moozu_m、Redis 9；`PAY_E2E_DB=moozu_m` 时多一项用 psql 核对库里是密文）连跑两次通过；同实例回归 trade_concurrency 33、store_isolation 15、config_cancel 42、member 74、rule_pricing 18、clock 72 全过
+  - 子任务 L（2026-12-10）：包房服务 + 预订 + 企业挂账 `moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`，类名前缀 Svc / Wine / Reservation / Corp，@Resource 字段名带前缀）
+    - Flyway 只写 PG `postgresql/V3.2.0__moozu_service.sql`：20 张表全部 RLS（品牌级：菜单分类 / 商品 / 规格、挂账单位 / 签单人 / 挂账记录 / 月结对账单 / 还款 / 核销明细；门店级：门店菜单设置、包房二维码、顾客令牌、点单 / 明细、出品单、呼叫、存酒 / 台账、预订 / 预订锁行），菜单 901000–901054，错误码 1_110
+    - 扫码点单：包房二维码 = `v1.租户.门店.包房.版本.HMAC`（密钥 `moozu.service.qr-secret`，为空则不可用），轮换版本 +1 旧码失效；`/service/guest/scan`（免登录、带 tenant-id）包房已开台才签发 192 位会话令牌（只存 SHA-256，`service.guest.tokenTtlMinutes`），之后带 `Guest-Token` 头访问 menu / order / orders / call / calls（按摘要跨门店定位，已登记白名单；会话结账 / 进入结账即失效）；顾客端控制器 `@RequireFeature(self-service)`
+    - 点单：门店可售菜单 = 品牌启用 ∩ 门店上架（门店只存差异，没记录 = 上架、品牌价），门店价优先，售罄拒绝；同一事务先插点单（幂等键唯一，顾客键加 `g:会话:` 前缀）→ 每行 `BillService.addItem(PRODUCT, 幂等键 svc:点单号:行号)`（账单头锁，与结账互斥）→ 按档口（BAR / KITCHEN / NONE）拆出品单；提交后调打印扩展点 `SvcTicketPrinter`（无实现时只进档口列表 `/service/ticket/list`）；员工代下单 `/service/order/place` 同一路径
+    - 呼叫：WATER / BILL / WAITER / TECHNICIAN / OTHER；同会话同类型未完成只一条（部分唯一索引）；接单 / 完成 / 顾客撤回；超时（`service.call.timeoutMinutes` 默认 5）惰性打标记；房态叠加 CALL / CALL_TIMEOUT
+    - 存取酒（门店级，存哪取哪）：按会员或手机号（全局账号，表里只有 account_id，接口返回脱敏号）；取酒条件原子扣减；过期（查询 / `/service/wine/process-expired` 收敛）→ 延期或处理（DISPOSED）；台账只追加（DEPOSIT / TAKE / EXTEND / EXPIRE / DISPOSE）
+    - 预订：指定包房或只订房型；排他约束 `EXCLUDE USING gist (tenant, store, room, tsrange)` 仅 BOOKED / ARRIVED；建预订先锁门店预订锁行再做房型容量检查（重叠即占一间，保守）；`hold_until = 开始 + service.reservation.holdMinutes`（15），过后惰性释放为 NO_SHOW，按 `service.reservation.forfeitDepositOnNoShow`（默认 true）没收已收定金；房态 `service.reservation.soonMinutes`（60）内显示 RESERVATION_SOON，空闲包房基础状态变 RESERVED；到店：先 `RoomSessionService.open`（幂等键 rsv:预订编号）再条件更新 ARRIVED；定金：现金直接记已收 / 线上经 `DepositPaymentGateway`（本期 `MockDepositPaymentGateway` + 模拟回调 `/service/debug/mock-pay/callback`，仅 `moozu.debug.mock-payment-enabled=true` 加载，HMAC 签名密钥 `moozu.service.mock-pay-secret`）；结账时 `/service/reservation/deposit/apply` 以 `RSV_DEPOSIT` 方式收款（金额 = 定金，只能一次）
+    - 企业挂账：`/service/corp/charge-bill`（门店级）→ `BillService.payExternal(CORPORATE_CREDIT)` → 收款事务内校验单位 / 币种 / 签单人 / 逾期（`service.corp.blockWhenOverdue`，仅品牌层）→ `used + 金额 <= 额度` 条件原子更新 → 挂账记录（按 payment_id 唯一）；月结 `/service/corp/statement/generate?period=yyyy-MM`（按营业日归月，重复生成只并入新挂账）；还款按挂账先后核销、释放额度（不能超还），对账单结清 SETTLED；额度不能调到低于已用
+    - 改动其他模块（都是新增扩展点，原逻辑不变）：交易 `service/bill/ExternalPaymentMethod`（新接口）+ `BillService.payExternal`（原 `pay` 主体抽成私有 `doPay`，扩展在插入收款后、结清判断前回调）；门店 `service/map/RoomOverlayProvider`（新 SPI）+ `RoomStatusService` 叠加 CALL / CALL_TIMEOUT / RESERVATION_SOON；`application-local.yaml` 加 `moozu.debug.mock-payment-enabled`、`moozu.service.qr-secret / mock-pay-secret`（开发值）
+    - 测试：`SvcRulesTest`（二维码签名验签、令牌、脱敏、出品单、排他约束翻译、模拟回调验签）、H2 `SvcCrossTenantIsolationTest`（11 张门店级表 CRUD + 全部手写 @Update + 跨门店查找仍在租户内 + 品牌级表 + 挂账额度 / 取酒并发），`RoomStatusAndGridTest` 加叠加标记用例；隔离扫描 / 建表规范 / ArchUnit 通过；CI 两条 -pl 加 moozu-module-service、隔离测试加 SvcCrossTenantIsolationTest、postgres-e2e 加 service_e2e（SERVICE_E2E_DB=moozu）
+    - 端到端 `backend/scripts/e2e/service_e2e.py` 63 项在 PG 16（库 moozu_l、48084、Redis 8）连跑两次通过；同实例回归 trade_concurrency 33、clock 72、floor_map 56、config_cancel 42 通过（service_e2e 会把调试时钟拨一个多月，结束时复位）
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -195,6 +206,15 @@
 - 代登录签发令牌要包 `DataPermissionUtils.executeIgnore`：芋道签发时读被代登录账号，会套用平台客服在品牌租户里的数据权限（查不到）
 - 芋道自带"切换租户"（system:tenant:visit）可绕开代登录审批，品牌套餐不要给这个权限，平台侧应收紧（未改）
 
+- 包房服务（L）：
+  - 本地跑：`DRILL_PORT=48084 DRILL_DB=moozu_l DRILL_REDIS_DB=8 start_offline_drill_server.sh`，`BASE_URL=http://127.0.0.1:48084 SERVICE_E2E_DB=moozu_l python3 -I backend/scripts/e2e/service_e2e.py`
+  - `moozu_bill_payment.method` 是 varchar(16)：扩展收款方式编码不能超过 16 个字符（所以定金抵扣叫 RSV_DEPOSIT）
+  - `/admin-api/service/` 不在门店租约守卫范围（守卫只管 `/admin-api/trade/` 的 POST），点单 / 挂账 / 定金抵扣经 BillService 写账，网关持有租约时云端仍可写；离线方案定了再纳入（同钟房）
+  - 预订超时释放、呼叫超时、存酒过期都是惰性收敛（房态轮询、列表查询、建预订时执行条件更新），没有定时任务；没人打开房态 / 列表时状态会滞后，但任何读到它的地方都会先收敛
+  - 顾客端幂等键服务端加 `g:会话编号:` 前缀（别的包房撞不到也猜不到）；员工端不能用 `g:` 前缀
+  - 预订"预订将至"只对指定了包房的预订生效（只订房型的不知道是哪间）
+  - 待产品确认：①门店菜单默认"没设置 = 上架"（新品牌商品自动在所有门店上架）；②房型容量按"时段重叠即占一间"保守计算；③爽约默认没收定金、取消默认退定金；④定金抵扣必须整额（不支持部分抵扣 / 差额退款）；⑤挂账逾期暂停按"有过了到期日未结清的对账单"判断，到期日 = 月末 + 账期天数；⑥还款按挂账先后核销（不支持指定核销某张对账单）；⑦存酒到期日含当天，过期后可延期；⑧呼叫超时只打标记不升级通知；⑨爽约次数按门店统计
+
 ## 重要决定（以及原因）
 - 收银（M）：通道收款"标记成功"与"入账"分两步、都幂等，而不是放在一个事务里：`BillService.payExternal` 撞幂等键要重读，在外层事务里 PG 事务已中止无法重读；分两步后崩溃也只会停在 PENDING，由任何一次回调 / 查询重试
 - 收银（M）：退款不改原收款行。结账中退款用"负数收款行 + 已收减回"（交易对账公式不变，顾客可改用别的方式付）；已结账退款账单不动，退款单本身是冲销记录，可退额度靠 `moozu_pay_refundable` 条件累加。待产品确认：已结账退款是否要同时追加账单冲销明细 / 调整营业额口径
@@ -228,6 +248,7 @@
 ## 本次改动的文件
 - Q 顾客端/技师端：`frontend/miniapp/`（新工程）、`.github/workflows/frontend-ci.yml`（frontend-miniapp 任务）、CLAUDE.md、PLAN.md、HANDOVER.md
 - M 收银：新模块 `backend/moozu-module-pay/`；Flyway `postgresql/V3.3.0__moozu_pay.sql`；`moozu-module-trade`（新增 `PaymentMethodProvider`、`ReconcileCheck`，BillService / BillMapper / BillPaymentMapper / StoredValueService / ReconcileService 只加方法或扩展点调用）；`backend/pom.xml`、`yudao-server/pom.xml`、`application-local.yaml`（moozu.pay.*、moozu.debug.pay-mock-enabled）；隔离白名单（MoozuPayNotifyController#notify）；CI（-pl、PayCrossStoreIsolationTest、pay_e2e）；`scripts/e2e/pay_e2e.py`、`start_pay_server.sh`；CLAUDE.md、PLAN.md
+- L 包房服务：新模块 `backend/moozu-module-service/`、Flyway `postgresql/V3.2.0__moozu_service.sql`、`moozu-module-trade`（ExternalPaymentMethod、BillService.payExternal）、`moozu-module-store`（RoomOverlayProvider、RoomStatusService、RoomStatusAndGridTest）、`backend/pom.xml`、`yudao-server/pom.xml`、`application-local.yaml`、隔离白名单（SvcGuestService#withGuest、ReservationService#onDepositPaid）、CI、`scripts/e2e/service_e2e.py`、CLAUDE.md、PLAN.md
 - T10 会员：`backend/moozu-module-member/`（新模块）、`moozu-module-trade`（pom、RoomSessionDO/BillPaymentDO 新字段、RoomSessionMapper.updateMember、RoomSessionService 开台带会员/bindMember/并房带会员、RoomPricingService 会员入参、BillService 计价会员 + 储值归属/代付 + 到店统计、StoredValueService 充值范围校验、TradeController）、Flyway `postgresql/V2.7.0__moozu_member.sql`、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl 加 moozu-module-member，端到端加 member_e2e）、`backend/scripts/e2e/member_e2e.py`、`CLAUDE.md`、`docs/PLAN.md`
 - K1 点歌层：`backend/moozu-module-karaoke/`（新模块）、`backend/pom.xml`、`yudao-server/pom.xml`（及 .flattened-pom.xml）、`application-local.yaml`（moozu.karaoke）、Flyway `postgresql/V2.8.0__moozu_karaoke.sql`、`backend/scripts/e2e/karaoke_e2e.py`、`karaoke_player_box.py`、CI（-pl 加 moozu-module-karaoke、端到端加 karaoke_e2e）、`CLAUDE.md`、`docs/PLAN.md`
 - 钟房（T11）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md
