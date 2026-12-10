@@ -66,14 +66,16 @@
 
 - [x] W：技师手表（简化方案 `docs/watch-app-plan.md`，后端不改）｜`frontend/miniapp` 技师分包新增手表版页面 `pages-tech/watch`（一屏、长按开始 / 结束、加钟二维码、轮询 + 振动去重、圆屏安全区、只显示钟数）、技师令牌自动续期；新目录 `watch-shell/`（Android 外壳：全屏 WebView、JS 桥振动 / 常亮、开机自启、前台服务保活、断网重连、批量装机脚本）｜验收：miniapp type-check / i18n:check / test:watch / build:h5 / build:mp-weixin，Playwright `smoke/watch-smoke.cjs` 四个手表视口全过；`watch-shell` `./gradlew testDebugUnitTest assembleDebug` 出 debug APK｜待样机：熄屏振动、续航、湿手操作、开机自启（清单见 HANDOVER）
 - [x] A1：管理后台页面（门店基础 / 钟房 / 会员 / 营销）｜`frontend/admin/src/views/{store,clock,member,marketing}`、`src/api/moozu/{storeBase,clock,member,marketing}.ts`、Flyway `V3.7.0`（只改菜单 900405 的 component_name）｜验收：`pnpm build`、冒烟 `frontend/admin/smoke/admin-a1-smoke.cjs` 21 步（开店向导 → 员工 → 配置 → 项目 / 技师 → 看板 → 派钟下钟 → 开卡 → 等级 → 售次卡 → 导入 3 行 → 券 → 人群预览 → 活动执行），控制台无错误
-  - 剩余：技师端页面 `clock/tech`（后端接口缺口已由 B1 补齐；`.env` 问题主线已解决）
+  - 剩余：~~技师端页面 `clock/tech`~~（D4 已补）
 - [x] B1：补 A1 缺的后端接口并接到管理后台｜门店：楼层增删改（有包房不能删）、客位列表与增删改 + 修改包房增减客位（有进行中的钟 / 包房开台中的客位不能删，SPI `RoomSeatUsageChecker` 由钟房实现，派钟锁客位行）、包房批量新增（一次事务、冲突整体失败）、品牌门店列表（按可访问门店过滤、executeIgnore 统计包房 / 客位并登记白名单）、经营主体停用 / 删除（在用不能删、停用不能开新店）；钟房：钟单按营业日 / 技师 / 状态分页；营销：券记录全品牌分页（实际状态）；会员：昵称模糊查（通配符转义、只给脱敏手机号）；Flyway `V3.9.0`（菜单 901650–901660、钟单营业日索引）；前端 A1 页面换成新接口 + 新券记录页｜验收：H2 `ApiGapsB1StoreTest` 等隔离测试、相关模块全部单元测试、`api_gaps_b1_e2e.py` 63 项 + 回归 store_isolation / clock / member / marketing / floor_map，`pnpm build`、冒烟 `admin-a1-smoke.cjs` 29 步（48085 / moozu_b1 / Redis 9）
   - 剩余：已开通品牌的套餐需在平台补勾新按钮 901650–901660；会员昵称模糊查是 `LIKE '%x%'`（无索引），会员量很大时再上 pg_trgm；删除包房（`/store/room/delete`）本身仍不检查开台 / 钟单（不在本次范围）；删除楼层不清理该楼层的地图草稿 / 已发布地图
 
 - [x] A2：管理后台页面第二部分｜收银（支付单、团购、退款、交班、打印、对账、子商户、审计；收银台加微信支付宝扫码 / 团购券 / 企业挂账 / 次卡券积分抵扣）、包房服务（菜单、点单出品、呼叫、存取酒、预订时间轴、企业挂账月结还款）、报表与防飞单（授权码 / 远程审批 / 敏感操作审计、异常、日报、多店汇总、AI 日报）、设备（列表注册吊销轮换、通电核对、升级批次）、平台运营（套餐、订阅、账单、代理商、代登录、看板、代理商门户、品牌订阅）｜验收：`pnpm build`、`frontend/admin/smoke/admin-a2-smoke.cjs` 21 步（48087 / moozu_a2）
-  - 剩余（需要后端）：按营业日列账单 / 支付单 / 退款 / 团购的列表接口；手动标记爽约；代理商门户开店界面
+  - 剩余（需要后端）：按营业日列账单 / 支付单 / 退款 / 团购的列表接口；手动标记爽约（B2 已做）；~~代理商门户开店界面~~（D4 已补）
 
 - [x] B2：补后端接口并接到前端｜交易 `/trade/bill/page`（按营业日列账单，只读）；收银支付单 / 退款 / 团购按营业日分页；可退余额按收款即时计算（未退过款也能查，防超退不变）；预订手动标记爽约（权限 + 原因 + 经理强制、定金按配置没收 / 退回、审计表）；隐藏芋道基线支付订单 / 退款订单菜单；顾客端点歌权限（无权限隐藏控制按钮，绑定本单后令牌补记会员）；管理后台按营业日选账单、日期框默认门店营业日、预订标记爽约｜Flyway `V3.9.1`（菜单 901700–901701）｜验收：`api_gaps_b2_e2e.py` 53 项 + pay / service / app / rule_confirm 回归，admin-a2 冒烟 24 步、小程序冒烟含点歌权限
+
+- [x] D4：零散缺口｜管理后台 `clock/tech`（技师自助：状态、排队位置、上下班 / 休息、我的钟报钟开始 / 结束、发起加钟、今日 / 本月业绩）；代理商门户"为名下品牌开店"（选 / 登记经营主体 + 开店表单，新增只读接口 `/platform/agent-portal/legal-entities`）；AI 日报生成方式 / 回退原因 / token 用量落库（存档表加列 + 只追加用量表 `moozu_report_ai_usage`，品牌级 `/report/ai-usage/summary`，门店级 `/report/ai/usage-list`，report/ai 页显示）；次卡按商品 / 服务项目编号匹配（点单写账 SVC_PRODUCT、下钟写账 CLOCK_ITEM，卡种 entries.refs，次数池 item_refs，编号优先、名称兼容，后台卡种页可选商品 / 服务项目）；网关真实驱动 `relay.ModbusTCP`、`printer.TCP`（9100）｜Flyway `V4.2.0`、`V4.2.1`（无新菜单）
 
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）

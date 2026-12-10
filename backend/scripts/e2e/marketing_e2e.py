@@ -56,6 +56,9 @@ STORE_MENUS = [900000, 900001, 900002, 900003, 900010, 900011, 900012, 900013, 9
 TRADE_MENUS = [900100, 900101, 900102, 900103, 900104, 900110, 900111, 900120, 900130, 900131, 900140, 900141, 900142]
 MEMBER_MENUS = [900400, 900401, 900402, 900403, 900404, 900405, 900406, 900407]
 BENEFIT_MENUS = list(range(901200, 901212))
+# 包房服务菜单（7b 按商品编号核销次卡：建商品、代下单），同 service_e2e.py
+SERVICE_MENUS = [901000, 901001, 901002, 901003, 901010, 901011, 901012, 901020, 901021, 901030, 901031,
+                 901032, 901040, 901041, 901042, 901050, 901051, 901052, 901053, 901054]
 MARKETING_MENUS = [901220, 901221, 901222, 901223, 901224, 901230, 901231, 901240, 901241, 901242, 901250, 901251,
                    901260, 901270]
 # 店员：营业 + 会员查询 / 开卡 + 次卡查询与核销，没有导入（901209 / 901210）
@@ -131,7 +134,7 @@ def main():
     package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
         "name": f"营销-{SUFFIX}", "status": 0,
         "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MEMBER_MENUS)
-                          | set(BENEFIT_MENUS) | set(MARKETING_MENUS))})
+                          | set(BENEFIT_MENUS) | set(MARKETING_MENUS) | set(SERVICE_MENUS))})
 
     def new_brand(tag, stores):
         tenant = call("POST", "/system/tenant/create", platform, 1, body={
@@ -280,6 +283,7 @@ def main():
                                               "idempotencyKey": key()}, expect_code=CARD_ITEM_NOT_APPLICABLE)
     check("卡不适用的明细被拒", True)
     pay_cash(bill_of(sid_x)["bill"]["id"], 3800)
+
 
     print("== 2b. 取消结账归还次数；撤销抵扣")
     sid, (svc, _) = session(m1, [("SERVICE", "足疗60分钟", 1, 12800), ("PRODUCT", "果盘", 1, 1000)])
@@ -683,6 +687,47 @@ def main():
     check("过期任务幂等：再跑一次不再处理", res2["couponsExpired"] == 0 and res2["pointsExpired"] == 0 and res2["cardsExpired"] == 0,
           str(res2))
     call("POST", "/trade/debug/clock/reset", platform, 1)
+
+    print("== 7b. 次卡按商品编号匹配（包房服务点单写账带 SVC_PRODUCT + 商品编号）")
+    cat = a("POST", "/service/menu/category/save", {"name": "小吃", "sort": 1, "status": 0}, store=None)
+    platter = a("POST", "/service/menu/product/save", {
+        "categoryId": cat["id"], "code": "PLATTER", "name": "水果拼盘", "station": "NONE", "currency": "CNY",
+        "specs": [{"specName": "大份", "price": 8800}]}, store=None)
+    pid = platter["product"]["id"]
+    a("POST", "/member/card-type/save", {"code": "BADREF", "name": "x", "entries": [
+        {"refs": [{"refType": "ROOM", "refId": "1"}], "times": 1}], "validDays": 30, "price": 1, "currency": "CNY"},
+      store=None, expect_code=1_112_001_001)
+    check("适用项类型只能是商品 / 服务项目", True)
+    by_ref = a("POST", "/member/card-type/save", {"code": "PLATTER2", "name": "拼盘 2 次卡", "entries": [
+        {"refs": [{"refType": "SVC_PRODUCT", "refId": str(pid), "code": "PLATTER", "name": "水果拼盘"}], "times": 2}],
+        "validDays": 30, "price": 10000, "currency": "CNY"}, store=None)
+    entries = json.loads(by_ref["entries"]) if isinstance(by_ref["entries"], str) else by_ref["entries"]
+    check("卡种按编号登记（只有 refs 也可以）", entries[0]["refs"][0]["refType"] == "SVC_PRODUCT"
+          and same(entries[0]["refs"][0]["refId"], pid), str(entries))
+    by_name = a("POST", "/member/card-type/save", {"code": "FRUITNAME", "name": "果盘名称卡", "entries": [
+        {"items": ["果盘"], "times": 2}], "validDays": 30, "price": 10000, "currency": "CNY"}, store=None)
+    m_ref = open_member("王五")
+    cr = a("POST", "/member/benefit/card/sell", {"memberId": m_ref, "cardTypeId": by_ref["id"], "payMethod": "CASH",
+                                                 "idempotencyKey": key()})
+    cn = a("POST", "/member/benefit/card/sell", {"memberId": m_ref, "cardTypeId": by_name["id"], "payMethod": "CASH",
+                                                 "idempotencyKey": key()})
+    sid_p, _ = session(m_ref, [])
+    order = a("POST", "/service/order/place", {"sessionId": sid_p, "lines": [
+        {"skuId": platter["skus"][0]["id"], "quantity": 1}], "idempotencyKey": key()})
+    pitem = next(i for i in bill_of(sid_p)["items"] if same(i["id"], order["lines"][0]["billItemId"]))
+    check("点单明细带商品编号，名称是“商品（规格）”", pitem["refType"] == "SVC_PRODUCT" and same(pitem["refId"], pid)
+          and pitem["name"] == "水果拼盘（大份）", str(pitem))
+    settle(sid_p)
+    a("POST", "/member/benefit/redeem-card", {"sessionId": sid_p, "cardId": cn["id"], "billItemId": pitem["id"],
+                                              "idempotencyKey": key()}, expect_code=CARD_ITEM_NOT_APPLICABLE)
+    check("名称不同（果盘 ≠ 水果拼盘）的名称卡不适用", True)
+    it_p = a("POST", "/member/benefit/redeem-card", {"sessionId": sid_p, "cardId": cr["id"], "billItemId": pitem["id"],
+                                                     "idempotencyKey": key()})
+    dp = bill_of(sid_p)
+    check("按编号核销：抵扣 8800、次数 2 → 1、应收 0 自动结清", it_p["amount"] == -8800
+          and a("GET", f"/member/card/get?id={cr['id']}", store=None)["remainingTimes"] == 1
+          and dp["bill"]["status"] == "PAID", str(dp["bill"]))
+    business_dates.add(as_date(dp["bill"]["businessDate"]))
 
     # ======================================================================
     print("== 8. 跨品牌隔离与对账")

@@ -1,4 +1,5 @@
 import request from '@/config/axios'
+import type { StoreSetupReq } from './storeBase'
 import type { Id } from './index'
 
 // 平台运营（moozu-module-platform）：套餐权益、品牌订阅与账单、代理商与分成、代登录、平台看板；品牌侧订阅与权益、代理商门户。
@@ -324,6 +325,22 @@ export const listAgentPortalBrands = (): Promise<any[]> =>
 
 export const listAgentPortalCommissions = (): Promise<AgentCommissionVO[]> =>
   request.get({ url: '/platform/agent-portal/commissions', headers: noStore })
+
+/** 实施：名下品牌的经营主体（需 platform:agent-portal:implement） */
+export const listAgentPortalLegalEntities = (
+  brandTenantId: Id
+): Promise<{ id: Id; name: string; countryCode?: string; status?: number }[]> =>
+  request.get({ url: '/platform/agent-portal/legal-entities', params: { brandTenantId }, headers: noStore })
+
+/** 实施：为名下品牌登记经营主体，返回主体编号 */
+export const agentPortalSaveLegalEntity = (data: {
+  brandTenantId: Id
+  entity: { name: string; entityType: number; creditCode?: string; countryCode?: string; merchantNo?: string }
+}): Promise<Id> => request.post({ url: '/platform/agent-portal/legal-entity', data, headers: noStore })
+
+/** 实施：为名下品牌开店（开店向导，品牌门店配额照常生效），返回门店编号 */
+export const agentPortalSetupStore = (data: { brandTenantId: Id; setup: StoreSetupReq }): Promise<Id> =>
+  request.post({ url: '/platform/agent-portal/store-setup', data, headers: noStore })
 
 /** 租户（品牌）列表（芋道系统接口，平台超管用来选品牌） */
 export const getTenantList = async (): Promise<{ id: Id; name: string }[]> => {

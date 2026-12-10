@@ -23,6 +23,8 @@ public class BrandMemberCardBalanceDO extends TenantBaseDO {
     private Integer entryNo;
     /** 适用明细名称 JSON 数组 */
     private String items;
+    /** 适用项编号 JSON 数组（"SVC_PRODUCT:商品编号" / "CLOCK_ITEM:服务项目编号"），购卡时按卡种快照；空 = 只按名称匹配 */
+    private String itemRefs;
     private Integer totalTimes;
     private Integer remainingTimes;
 }

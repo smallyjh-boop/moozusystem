@@ -72,17 +72,37 @@ type Channel struct {
 type Relay struct {
 	DeviceCode string `json:"deviceCode"`
 	RoomID     ID     `json:"roomId"`
-	// Driver sim（模拟）；真实驱动（RS485 / GPIO / Modbus）实现 relay.Driver 后在 app 里注册
+	// Driver sim（模拟）/ modbus-tcp（网口继电器模块或 RS485 转以太网网关，写单个线圈）
 	Driver string `json:"driver"`
 	// FailFirst 模拟：前 N 次执行失败（演练对账重发）
 	FailFirst int `json:"failFirst"`
+	// Addr modbus-tcp：模块地址 host[:502]
+	Addr string `json:"addr"`
+	// UnitID modbus-tcp：从站地址（默认 1）
+	UnitID *int `json:"unitId"`
+	// Coil modbus-tcp：线圈地址（从 0 开始）
+	Coil int `json:"coil"`
+	// TimeoutMs modbus-tcp：连接与单次请求超时（默认 2000）
+	TimeoutMs int `json:"timeoutMs"`
+	// Retries modbus-tcp：失败重试次数（默认 2；填 -1 表示不重试）
+	Retries int `json:"retries"`
+	// Verify modbus-tcp：写后读回确认
+	Verify bool `json:"verify"`
 }
 
 type Printer struct {
 	DeviceCode string `json:"deviceCode"`
-	// Driver sim-file（ESC/POS 字节追加写入文件）
+	// Driver sim-file（ESC/POS 字节追加写入文件）/ tcp9100（网络打印机 RAW 9100 端口）
 	Driver string `json:"driver"`
 	Path   string `json:"path"`
+	// Addr tcp9100：打印机地址 host[:9100]
+	Addr string `json:"addr"`
+	// TimeoutMs tcp9100：连接与写入超时（默认 5000）
+	TimeoutMs int `json:"timeoutMs"`
+	// Retries tcp9100：失败重试次数（默认 1；填 -1 表示不重试）
+	Retries int `json:"retries"`
+	// StatusQuery tcp9100：健康检查时发 DLE EOT 1 查询脱机状态
+	StatusQuery bool `json:"statusQuery"`
 }
 
 type Room struct {
@@ -156,12 +176,33 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("继电器设备编号为空或重复：%q", r.DeviceCode))
 		}
 		seen[r.DeviceCode] = true
+		switch r.Driver {
+		case "", "sim":
+		case "modbus-tcp":
+			if r.Addr == "" {
+				errs = append(errs, fmt.Errorf("继电器 %s：modbus-tcp 需要 addr", r.DeviceCode))
+			}
+			if r.Coil < 0 || r.Coil > 0xFFFF || (r.UnitID != nil && (*r.UnitID < 0 || *r.UnitID > 255)) {
+				errs = append(errs, fmt.Errorf("继电器 %s：coil 0–65535、unitId 0–255", r.DeviceCode))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("继电器 %s：未知驱动 %q（sim / modbus-tcp）", r.DeviceCode, r.Driver))
+		}
 	}
 	for _, p := range c.Printers {
 		if p.DeviceCode == "" || seen[p.DeviceCode] {
 			errs = append(errs, fmt.Errorf("打印机设备编号为空或重复：%q", p.DeviceCode))
 		}
 		seen[p.DeviceCode] = true
+		switch p.Driver {
+		case "", "sim-file":
+		case "tcp9100":
+			if p.Addr == "" {
+				errs = append(errs, fmt.Errorf("打印机 %s：tcp9100 需要 addr", p.DeviceCode))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("打印机 %s：未知驱动 %q（sim-file / tcp9100）", p.DeviceCode, p.Driver))
+		}
 	}
 	return errors.Join(errs...)
 }

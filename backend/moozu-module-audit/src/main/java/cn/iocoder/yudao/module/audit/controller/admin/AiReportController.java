@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.audit.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.module.audit.dal.dataobject.AiDailyReportDO;
+import cn.iocoder.yudao.module.audit.dal.dataobject.AiReportUsageDO;
 import cn.iocoder.yudao.module.audit.service.ai.AiDailyReportService;
 import cn.iocoder.yudao.module.platform.api.entitlement.FeatureKeys;
 import cn.iocoder.yudao.module.platform.api.entitlement.RequireFeature;
@@ -61,6 +62,14 @@ public class AiReportController {
     public CommonResult<AiDailyReportDO> get(
             @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
         return success(aiDailyReportService.get(businessDate));
+    }
+
+    @GetMapping("/usage-list")
+    @Operation(summary = "某营业日的大模型用量逐次记录（生成方式、回退原因、token）")
+    @PreAuthorize("@ss.hasPermission('report:ai:query')")
+    public CommonResult<List<AiReportUsageDO>> usageList(
+            @RequestParam("businessDate") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate businessDate) {
+        return success(aiDailyReportService.usageList(businessDate));
     }
 
     @GetMapping("/list")

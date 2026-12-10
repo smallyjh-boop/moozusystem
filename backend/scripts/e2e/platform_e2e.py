@@ -189,6 +189,11 @@ def main():
     call("POST", "/platform/agent-portal/store-setup", AG, 1, None, {"brandTenantId": B, "setup": setup2},
          expect_code=AGENT_BRAND_FORBIDDEN)
     check("代理商不能给非名下品牌开店", True)
+    ents = call("GET", f"/platform/agent-portal/legal-entities?brandTenantId={A}", AG, 1)
+    check("代理商门户：列出名下品牌的经营主体（开店向导选主体，只给编号 / 名称 / 国家 / 状态）",
+          [str(e["id"]) for e in ents] == [str(entity)] and set(ents[0]) <= {"id", "name", "countryCode", "status"}, str(ents))
+    call("GET", f"/platform/agent-portal/legal-entities?brandTenantId={B}", AG, 1, expect_code=AGENT_BRAND_FORBIDDEN)
+    check("代理商不能列非名下品牌的经营主体", True)
     plat("POST", "/platform/subscription/change-quantity", {"subscriptionId": sub_id, "storeQuota": 2})
     s2 = call("POST", "/platform/agent-portal/store-setup", AG, 1, None, {"brandTenantId": A, "setup": setup2})
     check("调大门店配额后代理商为名下品牌开出第二家店", s2 is not None and len(a("GET", "/store/store/my-list")) == 2)

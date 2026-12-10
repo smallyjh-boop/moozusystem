@@ -115,6 +115,8 @@ public class SvcOrderService {
         StoreDO store = svcContext.store();
         Map<Long, SvcMenuService.SellableSku> menu = svcMenuService.sellable(lines.stream().map(LineInput::skuId).distinct().toList());
         List<SvcOrderLineDO> rows = new ArrayList<>();
+        // 行号 → 商品编号：写账单明细时带上（SVC_PRODUCT），次卡按它匹配适用项
+        Map<Integer, Long> productIdByLine = new HashMap<>();
         long total = 0;
         int no = 1;
         for (LineInput l : lines) {
@@ -137,6 +139,7 @@ public class SvcOrderService {
             row.setUnitPrice(s.price());
             row.setAmount(Math.multiplyExact(s.price(), (long) l.quantity()));
             row.setStation(s.station());
+            productIdByLine.put(row.getLineNo(), s.productId());
             rows.add(row);
             total = Math.addExact(total, row.getAmount());
         }
@@ -168,6 +171,7 @@ public class SvcOrderService {
                     // 账单明细只追加；账单头 OPEN 条件更新 = 行锁，与结账互斥（结账中 / 已结清则整单失败）
                     BillItemDO item = billService.addItem(session.getId(), BillService.TYPE_PRODUCT,
                             row.getProductName() + "（" + row.getSpecName() + "）", row.getQuantity(), row.getUnitPrice(),
+                            BillService.REF_SVC_PRODUCT, productIdByLine.get(row.getLineNo()),
                             "svc:" + o.getId() + ":" + row.getLineNo());
                     row.setOrderId(o.getId());
                     row.setBillItemId(item.getId());

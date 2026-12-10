@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS "moozu_member_card_balance" (
     "member_id" bigint       NOT NULL,
     "entry_no" int          NOT NULL,
     "items" varchar(4000)        NOT NULL,
+    "item_refs" varchar(4000)        NULL,
     "total_times" int          NOT NULL,
     "remaining_times" int          NOT NULL,
     "creator" varchar(64)  NULL     DEFAULT '',

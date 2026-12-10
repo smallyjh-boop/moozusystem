@@ -530,10 +530,12 @@ public class ClockOrderService {
                     + (ClockOrderDO.REQUESTED.equals(o.getDispatchType()) ? "，点钟" : "，轮钟")
                     + (o.getExtensionUnits() > 0 ? "，加钟 " + o.getExtensionUnits() : "")
                     + (billing.reduced() ? "，提前下钟按 " + actual + " 分钟计" : "") + "）";
+            // 关联服务项目编号（CLOCK_ITEM），次卡按它匹配适用项；金额不受影响
             BillItemDO billItem = billing.reduced()
-                    ? billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, 1, amount, "clock:" + o.getId())
+                    ? billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, 1, amount,
+                    BillService.REF_CLOCK_ITEM, o.getItemId(), "clock:" + o.getId())
                     : billService.addItem(billSession.getId(), BillService.TYPE_SERVICE, name, units,
-                    o.getItemPrice(), "clock:" + o.getId());
+                    o.getItemPrice(), BillService.REF_CLOCK_ITEM, o.getItemId(), "clock:" + o.getId());
             // 5. 提成（规则引擎 COMMISSION），存规则版本与计价过程
             boolean requested = ClockOrderDO.REQUESTED.equals(o.getDispatchType());
             CommissionCalculator.Result c = commissionCalculator.calculate(item.getCommissionRuleId(), store.getCurrency(),

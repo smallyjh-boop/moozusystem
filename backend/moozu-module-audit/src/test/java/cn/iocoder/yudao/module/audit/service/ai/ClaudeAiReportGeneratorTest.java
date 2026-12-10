@@ -63,7 +63,8 @@ class ClaudeAiReportGeneratorTest {
             resp.put("stop_reason", stopReason.get());
             resp.put("content", List.of(Map.of("type", "thinking", "thinking", ""),
                     Map.of("type", "text", "text", replyText.get())));
-            resp.put("usage", Map.of("input_tokens", 1234, "output_tokens", 321));
+            resp.put("usage", Map.of("input_tokens", 1234, "output_tokens", 321, "cache_read_input_tokens", 50,
+                    "cache_creation_input_tokens", 7));
             byte[] out = JsonUtils.toJsonString(resp).getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("content-type", "application/json");
             try {
@@ -169,6 +170,12 @@ class ClaudeAiReportGeneratorTest {
         assertEquals(1, usage.size());
         assertEquals(1234, usage.get(0)[0]);
         assertEquals(321, usage.get(0)[1]);
+        // 返回给存档的用量与回退原因
+        assertNull(r.fallbackReason());
+        assertEquals(1234, r.usage().inputTokens());
+        assertEquals(321, r.usage().outputTokens());
+        assertEquals(50, r.usage().cacheReadTokens());
+        assertEquals(7, r.usage().cacheCreationTokens());
 
         String body = requestBodies.get(0);
         assertFalse(body.contains(TECH_NAME), "不得传技师姓名");
@@ -192,6 +199,8 @@ class ClaudeAiReportGeneratorTest {
         AiReportGenerator.AiReport r = gen.generate(ctx());
         assertEquals(TemplateAiReportGenerator.CODE, r.generator());
         assertEquals(1, usage.size(), "已计费的调用仍要记用量");
+        assertNotNull(r.fallbackReason(), "回退要带原因");
+        assertEquals(1234, r.usage().inputTokens(), "回退也带已计费的用量");
     }
 
     @Test
@@ -216,7 +225,10 @@ class ClaudeAiReportGeneratorTest {
     @Test
     void noKey_fallsBack_withoutCalling() {
         gen.setEnvReader(name -> null);
-        assertEquals(TemplateAiReportGenerator.CODE, gen.generate(ctx()).generator());
+        AiReportGenerator.AiReport r = gen.generate(ctx());
+        assertEquals(TemplateAiReportGenerator.CODE, r.generator());
+        assertTrue(r.fallbackReason().contains("API 密钥"));
+        assertNull(r.usage(), "没调用就没有用量");
         assertTrue(requestBodies.isEmpty());
     }
 
