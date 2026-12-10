@@ -68,6 +68,7 @@
     - 端到端 `backend/scripts/e2e/device_e2e.py` 72 项通过（`start_device_server.sh`：48089、库 moozu_r、Redis 13、离线阈值 6 秒）
     - `gateway/`（Go，正式版，`gateway-poc/` 保留）：config / clock / cloud / store / cmdlog / lease / pos / relay / printer / devicechan / app；本地权威规则（开台本地合闸、结清本地分闸、有未重放离线命令时不执行云端通电期望）、上报断网缓冲（带离线时间补报）、事件按 msgId 幂等、ESC/POS 模拟打印、systemd 单元、交叉编译 Makefile；`go test ./...` 通过
     - `playerbox/`（Kotlin/JVM，Maven）：队列状态机（与点歌层 QueueReducer 一致）、按指令 ID 幂等 / seq 顺序 / 缺口等待、resync、本地操作、快照 + 单调回报序号、断网缓冲与重连补齐、打分缓冲；HTTP 客户端按 J 工作树里的 `/karaoke/device-api/pull|report|score` 实现；模拟器 `--fake`；`docs/device-protocol.md` 定义两套协议与合并对齐点
+- S 全链路仿真（骨架，2026-12-10）：`backend/scripts/e2e/simulation_e2e.py`。2 品牌 × 2 店、每店 30–50 间房（K歌 + 足疗两层）、每店 8 名技师、每品牌 40 名会员（一半储值）；调试时钟 12:00 → 次日 02:00 按 15 分钟一档快进，各店并发开台 / 绑会员 / 加单 / 派钟上钟下钟 / 结账 / 现金与储值收款（含同键重放与并发重放）；结束后直接查库核对不变量（储值不为负且余额 = 流水、已结清账单 明细 = 应收 = 实收 = 收款、包房与技师时段不重叠、钟单入账一致、会员到店次数 = 结清单数）+ 每店对账 + 跨租户探测（接口 + 应用角色 RLS）。首跑 439 桌全部通过。第 3、4 批合入后补：扫码点单、预订、挂账、支付通道回调、团购、次卡积分券、授权码、报表与 AI 日报、通电核对
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
