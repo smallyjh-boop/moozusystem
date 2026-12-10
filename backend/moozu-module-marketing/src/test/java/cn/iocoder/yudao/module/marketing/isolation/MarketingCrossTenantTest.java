@@ -94,9 +94,11 @@ class MarketingCrossTenantTest extends BaseDbUnitTest {
     void concurrentIssueRespectsQuotaAndPerMemberLimit() throws Exception {
         Long m = open(A, "13900003001");
         MktCouponTemplateDO quota3 = template(A, "Q3", 3, 0);
+        java.util.Queue<String> okKeys = new java.util.concurrent.ConcurrentLinkedQueue<>();   // 哪 3 个成功是随机的
         int ok = concurrently(10, i -> () -> {
             try {
                 in(A, () -> mktCouponService.issue(quota3.getId(), m, MktCouponService.SOURCE_MANUAL, null, "q3-" + i, NOW));
+                okKeys.add("q3-" + i);
                 return true;
             } catch (ServiceException e) {
                 assertEquals(COUPON_QUOTA_EXHAUSTED.getCode(), e.getCode());
@@ -121,8 +123,9 @@ class MarketingCrossTenantTest extends BaseDbUnitTest {
         // 限领失败的请求回滚了配额占用
         assertEquals(1, in(A, () -> mktCouponTemplateMapper.selectById(limit1.getId())).getIssuedCount());
         // 幂等：同一幂等键重放返回同一张
-        MktCouponDO c1 = in(A, () -> mktCouponService.issue(quota3.getId(), m, MktCouponService.SOURCE_MANUAL, null, "q3-0", NOW));
-        MktCouponDO c2 = in(A, () -> mktCouponService.issue(quota3.getId(), m, MktCouponService.SOURCE_MANUAL, null, "q3-0", NOW));
+        String okKey = okKeys.peek();
+        MktCouponDO c1 = in(A, () -> mktCouponService.issue(quota3.getId(), m, MktCouponService.SOURCE_MANUAL, null, okKey, NOW));
+        MktCouponDO c2 = in(A, () -> mktCouponService.issue(quota3.getId(), m, MktCouponService.SOURCE_MANUAL, null, okKey, NOW));
         assertEquals(c1.getId(), c2.getId());
     }
 
