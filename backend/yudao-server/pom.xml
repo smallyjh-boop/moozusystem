@@ -47,6 +47,11 @@
             <artifactId>moozu-module-edge</artifactId>
             <version>${revision}</version>
         </dependency>
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-device</artifactId>
+            <version>${revision}</version>
+        </dependency>
 
         <!-- 数据库版本管理（Flyway）：脚本在 resources/db/migration/{vendor} -->
         <dependency>

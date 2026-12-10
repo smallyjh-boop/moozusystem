@@ -1,0 +1,132 @@
+package cn.iocoder.yudao.module.device.service;
+
+import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
+import cn.iocoder.yudao.framework.tenant.core.service.TenantFrameworkService;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.device.dal.dataobject.DeviceDO;
+import cn.iocoder.yudao.module.device.dal.dataobject.DeviceShadowDO;
+import cn.iocoder.yudao.module.device.dal.mysql.DeviceMapper;
+import cn.iocoder.yudao.module.device.framework.DeviceProperties;
+import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
+import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
+import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+/**
+ * 设备影子对账（状态类下发的送达保证）：
+ * <ol>
+ *     <li>全量修正：继电器期望通电 = 包房当前被占用（兜底丢失的交易事件）</li>
+ *     <li>不一致的影子：设备在线且距上次下发超过 resend-after-ms → 经通道重发（同一版本，send_count + 1）；
+ *     设备离线的记为积压，上线后由长轮询 / 重连后的对账收敛</li>
+ * </ol>
+ * 只处理"待对账门店"集合里的门店（{@link DeviceReconcileQueue}），全部收敛才移出；另按 power-sweep-interval-ms 把所有门店加入一次。
+ */
+@Slf4j
+@Service
+public class DeviceReconcileService {
+
+    @Resource
+    private DeviceMapper deviceMapper;
+    @Resource
+    private DeviceShadowService shadowService;
+    @Resource
+    private RoomPowerService roomPowerService;
+    @Resource
+    private DeviceRegistryService registryService;
+    @Resource
+    private DeviceReconcileQueue reconcileQueue;
+    @Resource
+    private DeviceStoreClock clock;
+    @Resource
+    private DeviceProperties deviceProperties;
+    @Resource
+    private StoreMapper storeMapper;
+    @Resource
+    private TenantFrameworkService tenantFrameworkService;
+
+    private volatile long lastSweepMs = System.currentTimeMillis();
+
+    /** 一次对账的结果 */
+    public record ReconcileResult(Long storeId, int driftRepaired, int outOfSync, int resent, int offlineBacklog) {
+    }
+
+    /** 对当前门店对账 */
+    public ReconcileResult reconcileStore() {
+        Long storeId = StoreContextHolder.getRequiredStoreId();
+        int repaired = roomPowerService.repairDrift();
+        List<DeviceShadowDO> outOfSync = shadowService.listOutOfSync();
+        int resent = 0;
+        int offline = 0;
+        StoreDO store = outOfSync.isEmpty() ? null : clock.store(storeId);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        for (DeviceShadowDO s : outOfSync) {
+            DeviceDO d = deviceMapper.selectById(s.getDeviceId());
+            if (d == null || d.isRevoked()) {
+                continue;
+            }
+            DeviceDO reachable = d;
+            if (d.getParentDeviceId() != null) {
+                // 挂在网关下的设备：网关在线即可下发（由网关代取）
+                reachable = deviceMapper.selectById(d.getParentDeviceId());
+            }
+            if (reachable == null || !registryService.isOnline(reachable)) {
+                offline++;
+                continue;
+            }
+            if (s.getLastSentAtUtc() == null
+                    || s.getLastSentAtUtc().plusNanos(deviceProperties.getResendAfterMs() * 1_000_000).isBefore(now)) {
+                shadowService.deliver(d, s.getDesiredVersion(), DeviceShadowService.parse(s.getDesiredJson()), store);
+                resent++;
+            }
+        }
+        if (resent > 0 || repaired > 0) {
+            log.info("[device] 门店 {} 对账：修正 {}、不一致 {}、重发 {}、离线积压 {}", storeId, repaired, outOfSync.size(),
+                    resent, offline);
+        }
+        return new ReconcileResult(storeId, repaired, outOfSync.size(), resent, offline);
+    }
+
+    /** 定时对账：只处理待对账门店；按间隔把所有门店加入一次（全量修正） */
+    @Scheduled(fixedDelayString = "${moozu.device.reconcile-interval-ms:5000}",
+            initialDelayString = "${moozu.device.reconcile-interval-ms:5000}")
+    public void scheduledReconcile() {
+        if (deviceProperties.getReconcileIntervalMs() <= 0) {
+            return;
+        }
+        try {
+            if (System.currentTimeMillis() - lastSweepMs >= deviceProperties.getPowerSweepIntervalMs()) {
+                lastSweepMs = System.currentTimeMillis();
+                markAllStores();
+            }
+            for (String member : reconcileQueue.members()) {
+                DeviceReconcileQueue.StoreRef ref = DeviceReconcileQueue.parse(member);
+                try {
+                    ReconcileResult r = TenantUtils.execute(ref.tenantId(),
+                            () -> StoreUtils.execute(ref.storeId(), this::reconcileStore));
+                    if (r.outOfSync() == 0) {
+                        reconcileQueue.remove(member);
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("[device] 门店 {} 对账失败：{}", member, e.getMessage());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("[device] 定时对账失败：{}", e.getMessage());
+        }
+    }
+
+    private void markAllStores() {
+        for (Long tenantId : tenantFrameworkService.getTenantIdList()) {
+            List<StoreDO> stores = TenantUtils.execute(tenantId, () -> storeMapper.selectList());
+            stores.forEach(s -> reconcileQueue.markDirty(tenantId, s.getId()));
+        }
+    }
+
+}
