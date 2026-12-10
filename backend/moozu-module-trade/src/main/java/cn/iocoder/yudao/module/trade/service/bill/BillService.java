@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.trade.service.bill;
 
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.module.member.api.BrandMemberTradeApi;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
 import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
@@ -22,6 +23,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.member.enums.MemberErrorCodes.SV_NOT_SESSION_MEMBER;
 import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.*;
 
 /**
@@ -68,6 +70,8 @@ public class BillService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private TradeClock clock;
+    @Resource
+    private BrandMemberTradeApi memberApi;
 
     // ==================== 明细 ====================
 
@@ -146,7 +150,10 @@ public class BillService {
             if (store.getRoomPricingRuleId() != null) {
                 // 规则引擎计价：时段、日期类型、赠送、折扣、低消；账单存规则版本和计价过程
                 long goods = goodsAmount(billGroupIds(sessionIds));
-                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goods);
+                // 会员身份（未绑定 / 停用 / 不在会员通用范围内按散客），等级折扣由规则表达式 discountBps 决定
+                RoomSessionDO session = sessionMapper.selectById(sessionId);
+                BrandMemberTradeApi.MemberPricing member = memberApi.pricing(session.getMemberId(), store.getId());
+                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goods, member);
                 int n = 0;
                 for (RoomPricingService.Line line : priced.getRoomLines()) {
                     billMapper.nextItemSeq(bill.getId());
@@ -179,6 +186,7 @@ public class BillService {
             billMapper.setAmountDue(bill.getId(), due);
             if (due == 0 && billMapper.markPaidIfFull(bill.getId(), nowUtc) == 1) {
                 closeSessions(sessionId, nowUtc);
+                recordMemberVisit(bill.getId(), nowUtc);
             }
         });
         return billMapper.selectById(bill.getId());
@@ -211,6 +219,15 @@ public class BillService {
      * 收款（幂等）。多人 AA 并发付款时，超出未付金额的请求失败；储值扣款与收款同一事务，任一失败全部回滚。
      */
     public BillPaymentDO pay(Long billId, String method, long amount, Long svAccountId, String idempotencyKey) {
+        return pay(billId, method, amount, svAccountId, false, idempotencyKey);
+    }
+
+    /**
+     * 收款。储值支付时校验：账户在本店可用（会员通用范围）；会话绑定了会员时账户必须属于该会员，
+     * 否则必须明确 proxyPay（代付），收款记录储值所属会员与代付标记。会话未绑定会员时按持卡消费处理。
+     */
+    public BillPaymentDO pay(Long billId, String method, long amount, Long svAccountId, boolean proxyPay,
+                             String idempotencyKey) {
         if (!PAY_CASH.equals(method) && !PAY_STORED_VALUE.equals(method)) {
             throw exception(PAY_METHOD_INVALID, method);
         }
@@ -231,9 +248,21 @@ public class BillService {
                 if (billMapper.addPaid(billId, amount) != 1) {
                     throw exception(BILL_OVERPAY);
                 }
+                Long svMemberId = null;
+                boolean proxy = false;
                 if (PAY_STORED_VALUE.equals(method)) {
-                    if (svAccountId == null) {
+                    SvAccountDO account = svAccountId == null ? null : storedValueService.getAccountById(svAccountId);
+                    if (account == null) {
                         throw exception(SV_ACCOUNT_NOT_EXISTS);
+                    }
+                    svMemberId = account.getMemberId();
+                    memberApi.checkStoredValueUsable(svMemberId, StoreContextHolder.getRequiredStoreId());
+                    Long sessionMemberId = sessionMapper.selectById(bill.getSessionId()).getMemberId();
+                    if (sessionMemberId != null && !sessionMemberId.equals(svMemberId)) {
+                        if (!proxyPay) {
+                            throw exception(SV_NOT_SESSION_MEMBER);
+                        }
+                        proxy = true;
                     }
                     storedValueService.consumeInTransaction(svAccountId, amount, "pay:" + idempotencyKey,
                             "BILL", billId);
@@ -248,9 +277,12 @@ public class BillService {
                 payment.setIdempotencyKey(idempotencyKey);
                 payment.setPaidAtUtc(nowUtc);
                 payment.setOrigin(TradeOrigin.get());
+                payment.setSvMemberId(svMemberId);
+                payment.setProxyPay(proxy);
                 paymentMapper.insert(payment);
                 if (billMapper.markPaidIfFull(billId, nowUtc) == 1) {
                     closeSessions(bill.getSessionId(), nowUtc);
+                    recordMemberVisit(billId, nowUtc);
                 }
                 return payment;
             });
@@ -324,6 +356,20 @@ public class BillService {
         List<Long> group = sessionGroup(sessionId);
         occupancyMapper.closeAllActive(group, nowUtc);
         sessionMapper.closeWithMerged(sessionId, nowUtc);
+    }
+
+    /**
+     * 账单刚变为 PAID（markPaidIfFull 成功，同一账单只会成功一次）时，在同一事务内记会员到店统计；
+     * 会员模块按 bill_id 去重（到店记录唯一键），重放不会重复计。
+     */
+    private void recordMemberVisit(Long billId, LocalDateTime nowUtc) {
+        BillDO paid = billMapper.selectById(billId);
+        RoomSessionDO session = sessionMapper.selectById(paid.getSessionId());
+        if (session == null || session.getMemberId() == null) {
+            return;
+        }
+        memberApi.recordPaidBill(session.getMemberId(), StoreContextHolder.getRequiredStoreId(), paid.getId(),
+                paid.getBusinessDate(), paid.getAmountDue(), paid.getCurrency(), nowUtc);
     }
 
     /** 调用方必须已对账单头做过占号更新（nextItemSeq / nextItemSeqIfOpen） */

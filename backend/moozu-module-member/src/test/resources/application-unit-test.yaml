@@ -1,0 +1,25 @@
+spring:
+  main:
+    lazy-initialization: true # 单元测试开启懒加载（隔离拦截器在测试配置里显式 @Lazy(false)）
+    banner-mode: off
+
+  datasource:
+    name: ruoyi-vue-pro
+    url: jdbc:h2:mem:testdb;MODE=MYSQL;DATABASE_TO_UPPER=false;NON_KEYWORDS=value;
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+    druid:
+      async-init: true
+      initial-size: 1
+  sql:
+    init:
+      schema-locations: classpath:/sql/create_tables.sql
+
+mybatis:
+  lazy-initialization: true
+
+yudao:
+  info:
+    # 会员 Mapper + 门店模块的全局账号 Mapper（平台级身份）
+    base-package: cn.iocoder.yudao.module

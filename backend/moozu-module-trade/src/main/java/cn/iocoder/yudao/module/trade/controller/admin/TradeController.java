@@ -60,7 +60,16 @@ public class TradeController {
     public static class OpenReq {
         @NotNull private Long roomId;
         @Min(1) private int guestCount = 1;
+        /** 可选：开台即绑定会员 */
+        private Long memberId;
         @NotBlank @Size(max = 64) private String idempotencyKey;
+    }
+
+    @Data
+    public static class BindMemberReq {
+        @NotNull private Long sessionId;
+        /** 为空即解绑 */
+        private Long memberId;
     }
 
     @Data
@@ -105,6 +114,8 @@ public class TradeController {
         @NotBlank private String method;
         @Positive private long amount;
         private Long svAccountId;
+        /** 储值代付：储值账户不属于会话绑定的会员时必须明确为 true（收款记录代付标记） */
+        private boolean proxyPay;
         @NotBlank @Size(max = 64) private String idempotencyKey;
     }
 
@@ -120,7 +131,16 @@ public class TradeController {
     @Operation(summary = "开台")
     @PreAuthorize("@ss.hasPermission('trade:session:operate')")
     public CommonResult<Long> open(@Valid @RequestBody OpenReq req) {
-        return success(sessionService.open(req.getRoomId(), req.getGuestCount(), req.getIdempotencyKey()));
+        return success(sessionService.open(req.getRoomId(), req.getGuestCount(), req.getMemberId(),
+                req.getIdempotencyKey()));
+    }
+
+    @PostMapping("/session/bind-member")
+    @Operation(summary = "绑定 / 解绑会员（消费中才能改；结账按会员等级计价，结清后计入会员到店统计）")
+    @PreAuthorize("@ss.hasPermission('trade:session:operate')")
+    public CommonResult<Boolean> bindMember(@Valid @RequestBody BindMemberReq req) {
+        sessionService.bindMember(req.getSessionId(), req.getMemberId());
+        return success(true);
     }
 
     @PostMapping("/session/transfer")
@@ -209,7 +229,7 @@ public class TradeController {
     @PreAuthorize("@ss.hasPermission('trade:bill:settle')")
     public CommonResult<BillPaymentDO> pay(@Valid @RequestBody PayReq req) {
         return success(billService.pay(req.getBillId(), req.getMethod(), req.getAmount(), req.getSvAccountId(),
-                req.getIdempotencyKey()));
+                req.isProxyPay(), req.getIdempotencyKey()));
     }
 
     @PostMapping("/sv/recharge")

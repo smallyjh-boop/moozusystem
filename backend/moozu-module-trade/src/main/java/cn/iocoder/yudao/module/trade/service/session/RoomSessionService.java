@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.trade.service.session;
 
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.module.member.api.BrandMemberTradeApi;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
@@ -56,9 +57,16 @@ public class RoomSessionService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private TradeClock clock;
+    @Resource
+    private BrandMemberTradeApi memberApi;
 
     /** 开台（幂等）：同一幂等键重复调用返回同一会话；包房已占用则失败 */
     public Long open(Long roomId, int guestCount, String idempotencyKey) {
+        return open(roomId, guestCount, null, idempotencyKey);
+    }
+
+    /** 开台并绑定会员（memberId 可空；会员必须属于当前品牌且未停用） */
+    public Long open(Long roomId, int guestCount, Long memberId, String idempotencyKey) {
         RoomSessionDO existing = sessionMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
             return existing.getId();
@@ -66,6 +74,9 @@ public class RoomSessionService {
         RoomDO room = roomMapper.selectById(roomId);
         if (room == null || room.getStatus() != 0) {
             throw exception(ROOM_NOT_AVAILABLE);
+        }
+        if (memberId != null) {
+            memberApi.validateBindable(memberId);
         }
         StoreDO store = storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
         Instant now = clock.now();
@@ -79,6 +90,7 @@ public class RoomSessionService {
                 session.setOpenedAtUtc(nowUtc);
                 session.setIdempotencyKey(idempotencyKey);
                 session.setOrigin(TradeOrigin.get());
+                session.setMemberId(memberId);
                 sessionMapper.insert(session);
                 insertSegment(session.getId(), room, nowUtc);
                 BillDO bill = new BillDO();
@@ -99,6 +111,23 @@ public class RoomSessionService {
             }
             throw exception(ROOM_OCCUPIED);
         }
+    }
+
+    /**
+     * 绑定会员到会话（开台后、结账前；memberId 为空即解绑）。与结账互斥：先锁账单头（必须仍在消费中）。
+     * 结账计价时按绑定的会员取等级（RoomPricingService）。
+     */
+    public void bindMember(Long sessionId, Long memberId) {
+        validateOpen(sessionId);
+        if (memberId != null) {
+            memberApi.validateBindable(memberId);
+        }
+        transactionTemplate.executeWithoutResult(status -> {
+            lockOpenBill(sessionId);
+            if (sessionMapper.updateMember(sessionId, memberId) != 1) {
+                throw exception(SESSION_NOT_OPEN);
+            }
+        });
     }
 
     /** 转房（幂等：已在目标包房则直接返回） */
@@ -131,8 +160,8 @@ public class RoomSessionService {
         if (Objects.equals(targetSessionId, sourceSessionId)) {
             throw exception(SESSION_MERGE_SELF);
         }
-        validateOpen(targetSessionId);
-        validateOpen(sourceSessionId);
+        RoomSessionDO target = validateOpen(targetSessionId);
+        RoomSessionDO source = validateOpen(sourceSessionId);
         transactionTemplate.executeWithoutResult(status -> {
             // 按会话编号顺序加锁，避免两个并房请求交叉加锁死锁
             Long first = Math.min(targetSessionId, sourceSessionId);
@@ -143,6 +172,10 @@ public class RoomSessionService {
             if (billMapper.markMerged(sourceBill.getId()) != 1
                     || sessionMapper.markMerged(sourceSessionId, targetSessionId) != 1) {
                 throw exception(SESSION_NOT_OPEN);
+            }
+            // 并入方绑了会员而主会话没有：会员随并房带到主会话（结账按主会话的会员计价）
+            if (target.getMemberId() == null && source.getMemberId() != null) {
+                sessionMapper.updateMember(targetSessionId, source.getMemberId());
             }
         });
     }
