@@ -56,7 +56,7 @@ public class DeviceAuthenticator {
     @Resource
     private KaraokeProperties properties;
     @Resource
-    private KaraokeDeviceMapper deviceMapper;
+    private KaraokeDeviceMapper karaokeDeviceMapper;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
@@ -86,7 +86,7 @@ public class DeviceAuthenticator {
             throw exception(DEVICE_AUTH_FAILED, "时间戳超出允许范围");
         }
         Long storeId = Long.valueOf(storeHeader);
-        KaraokeDeviceDO device = StoreUtils.execute(storeId, () -> deviceMapper.selectByCode(code));
+        KaraokeDeviceDO device = StoreUtils.execute(storeId, () -> karaokeDeviceMapper.selectByCode(code));
         if (device == null || device.getStatus() == null || device.getStatus() != KaraokeDeviceDO.STATUS_ENABLED) {
             throw exception(DEVICE_AUTH_FAILED, "设备不存在或已停用");
         }
@@ -104,7 +104,7 @@ public class DeviceAuthenticator {
             throw exception(DEVICE_AUTH_FAILED, "请求重放");
         }
         Instant now = Instant.now();
-        StoreUtils.execute(storeId, () -> deviceMapper.touch(device.getId(), BusinessDayUtils.utc(now),
+        StoreUtils.execute(storeId, () -> karaokeDeviceMapper.touch(device.getId(), BusinessDayUtils.utc(now),
                 BusinessDayUtils.utc(now.minus(TOUCH_INTERVAL))));
         return new DeviceCall(storeId, device);
     }

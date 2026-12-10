@@ -55,7 +55,7 @@ import static cn.iocoder.yudao.module.karaoke.enums.KaraokeErrorCodes.*;
 public class KaraokeDeviceService {
 
     @Resource
-    private KaraokeDeviceMapper deviceMapper;
+    private KaraokeDeviceMapper karaokeDeviceMapper;
     @Resource
     private KaraokeQueueMapper queueMapper;
     @Resource
@@ -89,7 +89,7 @@ public class KaraokeDeviceService {
         if (roomMapper.selectById(roomId) == null) {
             throw exception(ROOM_NOT_EXISTS);
         }
-        if (deviceMapper.selectByCode(deviceCode) != null) {
+        if (karaokeDeviceMapper.selectByCode(deviceCode) != null) {
             throw exception(DEVICE_EXISTS);
         }
         KaraokeDeviceDO d = new KaraokeDeviceDO();
@@ -98,7 +98,7 @@ public class KaraokeDeviceService {
         d.setSecretVersion(1);
         d.setStatus(KaraokeDeviceDO.STATUS_ENABLED);
         try {
-            deviceMapper.insert(d);
+            karaokeDeviceMapper.insert(d);
         } catch (DuplicateKeyException e) {
             throw exception(DEVICE_EXISTS);
         }
@@ -107,21 +107,21 @@ public class KaraokeDeviceService {
 
     /** 轮换密钥（旧密钥立即失效；也用于停用后重新启用） */
     public DeviceSecret rotateKey(String deviceCode) {
-        KaraokeDeviceDO d = deviceMapper.selectByCode(deviceCode);
+        KaraokeDeviceDO d = karaokeDeviceMapper.selectByCode(deviceCode);
         if (d == null) {
             throw exception(DEVICE_NOT_EXISTS);
         }
-        deviceMapper.rotateKey(d.getId());
-        return secretOf(deviceMapper.selectById(d.getId()));
+        karaokeDeviceMapper.rotateKey(d.getId());
+        return secretOf(karaokeDeviceMapper.selectById(d.getId()));
     }
 
     public void disable(String deviceCode) {
-        KaraokeDeviceDO d = deviceMapper.selectByCode(deviceCode);
+        KaraokeDeviceDO d = karaokeDeviceMapper.selectByCode(deviceCode);
         if (d == null) {
             throw exception(DEVICE_NOT_EXISTS);
         }
         d.setStatus(KaraokeDeviceDO.STATUS_DISABLED);
-        deviceMapper.updateById(d);
+        karaokeDeviceMapper.updateById(d);
     }
 
     private DeviceSecret secretOf(KaraokeDeviceDO d) {
