@@ -1,6 +1,6 @@
 /**
  * 多语言（zh / en / th）。不用 vue-i18n：小程序环境禁止 eval / new Function，这里只做键查找 + {name} 插值，足够用。
- * 文案文件：./zh.ts（权威，新增键先加这里）、./en.ts、./th.ts（结构必须与 zh 一致，缺键回退中文）。
+ * 文案文件：./zh.ts（权威，新增键先加这里）、./en.ts、./th.ts（已有的保留、不再补全；泰文缺键回退英文，其他语言缺键回退中文）。
  */
 import { ref } from 'vue'
 import zh from './zh'
@@ -44,7 +44,8 @@ function lookup(msgs: Messages, key: string): string | undefined {
 }
 
 export function t(key: string, params?: Record<string, string | number>): string {
-  const s = lookup(ALL[locale.value], key) ?? lookup(zh, key) ?? key
+  // 泰文不再补全（用户决定：界面最多中文 + 英文）：泰文缺键先回退英文，再回退中文
+  const s = lookup(ALL[locale.value], key) ?? (locale.value === 'th' ? lookup(en, key) : undefined) ?? lookup(zh, key) ?? key
   if (!params) return s
   return s.replace(/\{(\w+)\}/g, (_, k: string) => (params[k] === undefined ? '{' + k + '}' : String(params[k])))
 }

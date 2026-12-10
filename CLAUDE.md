@@ -39,7 +39,7 @@
   - `moozu-module-app`：顾客侧 app-api 聚合层（`/app-api/*`，依赖 store/trade/member/karaoke/clock/pay/marketing/service，它们都不依赖它）：微信小程序登录 / 手机号 / 小程序码短码（含换码）/ 订阅消息（经营销触达通道 MINI_APP，真实实现 `WxSubscribeTouchChannel`）/ 小程序支付（经收银统一支付通道 JSAPI 支付单）、唯一顾客会话令牌（请求头 room-token，实现交易 `CustomerRoomTokenApi`，包房服务顾客接口也用它）、顾客登录令牌（member-token）、顾客版地图、点歌、只读账单、我的资产 / 存酒 / 绑定会员 / 用券、加钟预览 / 确认；`moozu.app.wechat.mode` 默认 MOCK
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
 - `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
-- `frontend/miniapp`：顾客端（扫包房码：包房首页、顾客版楼层地图与自助找房、点歌、点单/呼叫/存酒、确认加钟、会员中心、账单）+ 技师端（登录、我的钟、排队、报钟、上下班、加钟确认码、业绩）；接口层 `src/api/`（顾客端全部真实接口：`/app-api` + 包房服务 `/admin-api/service/guest/*`，同一个 room-token；微信能力 `src/api/wx.ts` 条件编译；无模拟数据）；多语言 `src/locale/{zh,en,th}.ts`（`pnpm i18n:check` 检查）；命令 `pnpm install && pnpm build:h5`（`build:mp-weixin`、`type-check`）；冒烟 `MOOZU_PROXY_TARGET=http://localhost:48088 pnpm dev:h5` 后 `node smoke/smoke.cjs`；技师手表版页面 `src/pages-tech/watch.vue`（`pnpm test:watch` 事件去重单测，冒烟 `node smoke/watch-smoke.cjs` 需后端开调试时钟）
+- `frontend/miniapp`：顾客端（扫包房码：包房首页、顾客版楼层地图与自助找房、点歌、点单/呼叫/存酒、确认加钟、会员中心、账单）+ 技师端（登录、我的钟、排队、报钟、上下班、加钟确认码、业绩）；接口层 `src/api/`（顾客端全部真实接口：`/app-api` + 包房服务 `/admin-api/service/guest/*`，同一个 room-token；微信能力 `src/api/wx.ts` 条件编译；无模拟数据）；多语言 `src/locale/{zh,en,th}.ts`（只维护中英；th 为历史文案、不再补全，缺键回退英文；`pnpm i18n:check` 检查中英）；命令 `pnpm install && pnpm build:h5`（`build:mp-weixin`、`type-check`）；冒烟 `MOOZU_PROXY_TARGET=http://localhost:48088 pnpm dev:h5` 后 `node smoke/smoke.cjs`；技师手表版页面 `src/pages-tech/watch.vue`（`pnpm test:watch` 事件去重单测，冒烟 `node smoke/watch-smoke.cjs` 需后端开调试时钟）
   - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
   - `moozu-module-pay`：收银补全：支付通道统一接口（服务商子商户、下单主扫/被扫、回调验签、掉单查询、退款、分账；模拟微信/支付宝）、团购核销（模拟美团/抖音：券码、核销、撤销、对账单）、退款（原路、只追加、可退余额防超退）、交班对账、小票打印（经设备通道）；交易只加扩展点（`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal/reversePayment`），交易不依赖它
   - `moozu-module-device`：云端设备通道：设备注册（一机一密钥 HMAC，预留证书列）、吊销、设备影子 + 对账重发、下发通道（HTTP 长轮询 / NATS MQTT）、在线检测、继电器通电控制（监听交易 `RoomSessionEvent`）+ 通电区间、升级批次（晚高峰禁止）
@@ -52,6 +52,7 @@
 - `docs/`：架构方案、PLAN.md、HANDOVER.md
 
 ## 规范（详见架构方案第 3、6、9、12 节）
+- 界面语言：所有界面只做中文，需要时加英文，不做泰语（已有泰语保留、不再补全）
 - 业务代码放我们自己的 `moozu-module-*` 模块；改芋道核心代码要记入 `backend/UPSTREAM.md` 补丁清单
 - 门店级实体继承 `StoreBaseDO`（store_id 由上下文自动填充，禁止手写）；门店级接口类加 `@StoreRequired`；跨店查询只能用 `StoreUtils.executeIgnore` / `@StoreIgnore` 并按可访问门店过滤
 - 门店级表必须带 `tenant_id` + `store_id`；主键用雪花（`IdType.ASSIGN_ID`）；索引和唯一键以 `tenant_id` 开头；不写跨租户联表和跨租户事务
