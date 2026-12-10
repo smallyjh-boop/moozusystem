@@ -51,14 +51,6 @@ class MiniCodesTest {
         assertFalse(MiniCodes.isMemberToken(token));
     }
 
-    @Test
-    void outTradeNoCarriesStore() {
-        String no = MiniCodes.outTradeNo(SNOWFLAKE, SNOWFLAKE + 7);
-        assertTrue(no.length() <= 32);
-        assertTrue(no.matches("[0-9A-Za-z_]+"));
-        assertEquals(SNOWFLAKE, MiniCodes.outTradeNoStore(no));
-        assertNull(MiniCodes.outTradeNoStore("nounderscore"));
-    }
 
     @Test
     void sceneSecretOnlyOpensWithTheScene() {

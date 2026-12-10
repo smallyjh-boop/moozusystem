@@ -137,28 +137,6 @@ public final class MiniCodes {
         }
     }
 
-    // ==================== 商户单号 ====================
-
-    public static String outTradeNo(long storeId, long payOrderId) {
-        return base62(storeId) + "_" + base62(payOrderId);
-    }
-
-    /** 从商户单号里取门店编号；格式不对返回 null */
-    public static Long outTradeNoStore(String outTradeNo) {
-        if (outTradeNo == null || outTradeNo.length() > 32) {
-            return null;
-        }
-        int i = outTradeNo.indexOf('_');
-        if (i <= 0) {
-            return null;
-        }
-        try {
-            return fromBase62(outTradeNo.substring(0, i));
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
     // ==================== 随码秘密 ====================
 
     /** 用 scene 明文派生的密钥 AES-256-GCM 加密（库里只有密文和 scene 摘要，拿不到 scene 就解不开） */

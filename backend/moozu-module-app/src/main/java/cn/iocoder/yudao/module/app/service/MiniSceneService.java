@@ -6,6 +6,7 @@ import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.app.dal.dataobject.MiniMessageDO;
 import cn.iocoder.yudao.module.app.dal.dataobject.MiniSceneDO;
+import cn.iocoder.yudao.module.app.dal.mysql.MiniRoomTokenMapper;
 import cn.iocoder.yudao.module.app.dal.mysql.MiniSceneMapper;
 import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
 import cn.iocoder.yudao.module.app.framework.MiniCodes;
@@ -16,6 +17,7 @@ import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -40,6 +42,8 @@ public class MiniSceneService {
 
     @Resource
     private MiniSceneMapper miniSceneMapper;
+    @Resource
+    private MiniRoomTokenMapper miniRoomTokenMapper;
     @Resource
     private RoomMapper roomMapper;
     @Resource
@@ -144,6 +148,20 @@ public class MiniSceneService {
                     return r == null ? null : r.getRoomNo();
                 })))
                 .toList();
+    }
+
+    /**
+     * 换码（替代原 service 模块"包房二维码版本轮换"）：吊销本包房所有旧包房码，并让已扫旧码拿到的顾客令牌立即失效，再生成新码。
+     * 用于桌贴外泄、怀疑有人在包房外用旧码下单等情况。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SceneView rotateRoomScene(Long roomId, Integer ttlDays, String remark) {
+        if (roomMapper.selectById(roomId) == null) {
+            throw exception(SCENE_ROOM_NOT_EXISTS);
+        }
+        miniSceneMapper.revokeRoomScenes(roomId, miniTokenService.nowUtc());
+        miniRoomTokenMapper.revokeByRoom(roomId);
+        return createRoomScene(roomId, ttlDays, remark);
     }
 
     public void revoke(Long id) {

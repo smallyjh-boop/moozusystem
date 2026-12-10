@@ -107,7 +107,3 @@ export function sceneTenant(scene: string): string | null {
   return String(v)
 }
 
-/** 后端尚未提供、以本地模拟数据代替的接口：统一标记，便于联调时搜索替换 */
-export function mockDelay<T>(data: T, ms = 150): Promise<T> {
-  return new Promise((resolve) => setTimeout(() => resolve(JSON.parse(JSON.stringify(data)) as T), ms))
-}

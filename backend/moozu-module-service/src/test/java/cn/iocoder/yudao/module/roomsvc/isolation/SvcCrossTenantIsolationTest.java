@@ -47,8 +47,6 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
     static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 10, 12, 0);
 
     @Resource private SvcStoreSkuMapper svcStoreSkuMapper;
-    @Resource private SvcRoomQrMapper svcRoomQrMapper;
-    @Resource private SvcGuestTokenMapper svcGuestTokenMapper;
     @Resource private SvcOrderMapper svcOrderMapper;
     @Resource private SvcOrderLineMapper svcOrderLineMapper;
     @Resource private SvcTicketMapper svcTicketMapper;
@@ -85,8 +83,6 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         jdbc = new JdbcTemplate(dataSource);
         levels = List.of(
                 new StoreLevel<>("moozu_svc_store_sku", svcStoreSkuMapper, this::storeSku, SvcStoreSkuDO::getId, SvcStoreSkuDO::setId),
-                new StoreLevel<>("moozu_svc_room_qr", svcRoomQrMapper, this::qr, SvcRoomQrDO::getId, SvcRoomQrDO::setId),
-                new StoreLevel<>("moozu_svc_guest_token", svcGuestTokenMapper, () -> token("same-hash"), SvcGuestTokenDO::getId, SvcGuestTokenDO::setId),
                 new StoreLevel<>("moozu_svc_order", svcOrderMapper, this::order, SvcOrderDO::getId, SvcOrderDO::setId),
                 new StoreLevel<>("moozu_svc_order_line", svcOrderLineMapper, () -> line(0L), SvcOrderLineDO::getId, SvcOrderLineDO::setId),
                 new StoreLevel<>("moozu_svc_ticket", svcTicketMapper, () -> ticket(0L), SvcTicketDO::getId, SvcTicketDO::setId),
@@ -180,23 +176,6 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         s.setOnShelf(true);
         s.setSoldOut(false);
         return s;
-    }
-
-    private SvcRoomQrDO qr() {
-        SvcRoomQrDO q = new SvcRoomQrDO();
-        q.setRoomId(ROOM);
-        q.setQrVersion(1);
-        return q;
-    }
-
-    private SvcGuestTokenDO token(String hash) {
-        SvcGuestTokenDO t = new SvcGuestTokenDO();
-        t.setTokenHash(hash);
-        t.setSessionId(SESSION);
-        t.setRoomId(ROOM);
-        t.setIssuedAtUtc(T0);
-        t.setExpiresAtUtc(T0.plusHours(6));
-        return t;
     }
 
     private SvcOrderDO order() {
@@ -431,15 +410,13 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
     // ========== 门店级：自定义方法（含手写 @Update） ==========
 
     @Test
-    void qrTicketCallCustomMethods() {
+    void ticketCallCustomMethods() {
         long own = s(T1, 1);
-        assertEquals(row("moozu_svc_room_qr", own), in(T1, own, () -> svcRoomQrMapper.selectByRoomId(ROOM)).getId());
         assertEquals(row("moozu_svc_order", own), in(T1, own, () -> svcOrderMapper.selectByIdempotencyKey("same-key")).getId());
         assertEquals(1, in(T1, own, () -> svcOrderMapper.selectListBySessionIds(List.of(SESSION))).size());
         assertEquals(1, in(T1, own, () -> svcCallMapper.selectActiveList()).size());
         assertEquals(1, in(T1, own, () -> svcTicketMapper.selectListByStation("BAR", List.of(SvcTicketDO.PENDING))).size());
         for (long other : others(own)) {
-            assertEquals(0, in(T1, own, () -> svcRoomQrMapper.rotate(row("moozu_svc_room_qr", other), T0)));
             assertEquals(0, in(T1, own, () -> svcTicketMapper.markPrinted(row("moozu_svc_ticket", other), T0, "x")));
             assertEquals(0, in(T1, own, () -> svcTicketMapper.markDone(row("moozu_svc_ticket", other), T0)));
             assertEquals(0, in(T1, own, () -> svcCallMapper.accept(row("moozu_svc_call", other), T0, 1L)));
@@ -448,13 +425,11 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         }
         assertEquals(1, in(T1, own, () -> svcCallMapper.markTimedOut(T0.plusMinutes(10))), "超时标记只改本店");
         for (long other : others(own)) {
-            assertEquals(1, ((Number) raw("moozu_svc_room_qr", row("moozu_svc_room_qr", other)).get("qr_version")).intValue());
             assertEquals("PENDING", raw("moozu_svc_ticket", row("moozu_svc_ticket", other)).get("status"));
             Map<String, Object> c = raw("moozu_svc_call", row("moozu_svc_call", other));
             assertEquals("PENDING", c.get("status"));
             assertEquals(Boolean.FALSE, c.get("timed_out"));
         }
-        assertEquals(1, in(T1, own, () -> svcRoomQrMapper.rotate(row("moozu_svc_room_qr", own), T0)));
         assertEquals(1, in(T1, own, () -> svcCallMapper.accept(row("moozu_svc_call", own), T0, 1L)));
         assertEquals(0, in(T1, own, () -> svcCallMapper.accept(row("moozu_svc_call", own), T0, 2L)), "只能接单一次");
         assertEquals(1, in(T1, own, () -> svcCallMapper.done(row("moozu_svc_call", own), T0, 1L)));
@@ -511,18 +486,14 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
 
     @Test
     void crossStoreLookupsStayInTenant() {
-        // 顾客令牌 / 支付回调：按摘要、支付单号跨门店查（StoreUtils.executeIgnore），每家门店的值都一样，只能查到本租户的
+        // 支付回调：按支付单号跨门店查（StoreUtils.executeIgnore），每家门店的值都一样，只能查到本租户的
         for (long tenant : List.of(T1, T2)) {
-            List<Long> tokenStores = TenantUtils.execute(tenant, () -> StoreUtils.executeIgnore(() ->
-                    svcGuestTokenMapper.selectList(SvcGuestTokenDO::getTokenHash, "same-hash"))).stream()
-                    .map(SvcGuestTokenDO::getStoreId).sorted().toList();
-            assertEquals(stores.get(tenant), tokenStores, "租户 " + tenant);
             List<Long> rsvStores = TenantUtils.execute(tenant, () -> StoreUtils.executeIgnore(() ->
                     reservationMapper.selectList(ReservationDO::getDepositPaymentRef, "MOCK-SAME"))).stream()
                     .map(ReservationDO::getStoreId).sorted().toList();
             assertEquals(stores.get(tenant), rsvStores, "租户 " + tenant);
         }
-        assertThrows(Exception.class, () -> StoreUtils.executeIgnore(() -> svcGuestTokenMapper.selectList()),
+        assertThrows(Exception.class, () -> StoreUtils.executeIgnore(() -> reservationMapper.selectList()),
                 "没有租户上下文不能查");
     }
 

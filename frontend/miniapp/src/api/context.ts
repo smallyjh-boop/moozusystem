@@ -62,6 +62,15 @@ export function roomAuth(): RequestAuth {
   return { tenantId: c.tenantId, headers: { 'room-token': c.roomToken } }
 }
 
+/** 在包房内、以会员身份的请求：tenant-id + room-token + member-token */
+export function roomMemberAuth(): RequestAuth {
+  const r = roomAuth()
+  const m = getMember()
+  const headers: Record<string, string> = { ...(r.headers || {}) }
+  if (m && String(m.tenantId) === String(r.tenantId)) headers['member-token'] = m.memberToken
+  return { tenantId: r.tenantId, headers }
+}
+
 /** 登录相关请求：tenant-id + member-token（未登录时只带租户） */
 export function memberAuth(tenantId?: Id): RequestAuth {
   const m = getMember()

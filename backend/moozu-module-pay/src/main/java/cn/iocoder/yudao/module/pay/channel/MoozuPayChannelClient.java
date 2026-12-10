@@ -20,6 +20,18 @@ public interface MoozuPayChannelClient {
     /** 下单：主扫返回二维码；被扫直接扣款（成功 / 支付中 / 失败） */
     CreateResult create(MerchantCredential merchant, CreateRequest request);
 
+    /**
+     * JSAPI 下单（小程序内付款，Q3 并入）：顾客在小程序里调 wx.requestPayment，回调 / 查询 / 退款与主扫相同。
+     * 只有微信通道支持；默认不支持。
+     *
+     * @param payerAppId  顾客所在小程序的 AppID（服务商模式下为子商户关联的 sub_appid）
+     * @param payerOpenId 顾客在该小程序的 openid
+     */
+    default JsapiResult createJsapi(MerchantCredential merchant, CreateRequest request, String payerAppId, String payerOpenId) {
+        throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.pay.enums.MoozuPayErrorCodes.PAY_MODE_INVALID, "JSAPI@" + channel());
+    }
+
     /** 从回调原文取商户订单号（未验签，只用于定位订单和子商户凭据；之后必须 {@link #verifyNotify}） */
     String peekOrderNo(String body);
 

@@ -38,6 +38,24 @@ public class MockPayChannelClient implements MoozuPayChannelClient {
         return platform.create(channel, merchant, request);
     }
 
+    /** 模拟 JSAPI：平台侧建一笔支付中的订单，返回 mock 调起参数（paySign = MOCK，顾客"付款"走调试接口） */
+    @Override
+    public JsapiResult createJsapi(MerchantCredential merchant, CreateRequest request, String payerAppId, String payerOpenId) {
+        if (!"WECHAT".equals(channel)) {
+            return MoozuPayChannelClient.super.createJsapi(merchant, request, payerAppId, payerOpenId);
+        }
+        CreateResult r = platform.create(channel, merchant, request);
+        java.util.Map<String, String> params = new java.util.LinkedHashMap<>();
+        params.put("appId", payerAppId);
+        params.put("timeStamp", String.valueOf(System.currentTimeMillis() / 1000));
+        params.put("nonceStr", cn.hutool.core.util.IdUtil.fastSimpleUUID());
+        params.put("package", "prepay_id=mock_" + request.orderNo());
+        params.put("signType", "RSA");
+        params.put("paySign", "MOCK");
+        params.put("mock", "true");
+        return new JsapiResult(r.status(), r.channelTradeNo(), params, r.failReason());
+    }
+
     @Override
     public String peekOrderNo(String body) {
         try {

@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.app.dal.mysql.MiniMemberTokenMapper;
 import cn.iocoder.yudao.module.app.dal.mysql.MiniRoomTokenMapper;
 import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
 import cn.iocoder.yudao.module.app.framework.MiniCodes;
+import cn.iocoder.yudao.module.trade.api.CustomerRoomTokenApi;
 import cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
@@ -32,9 +33,9 @@ import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.*;
  * 令牌只存 SHA-256；明文只在签发时返回一次。
  */
 @Service
-public class MiniTokenService {
+public class MiniTokenService implements CustomerRoomTokenApi {
 
-    public static final String HEADER_ROOM = "room-token";
+    public static final String HEADER_ROOM = CustomerRoomTokenApi.HEADER;
     public static final String HEADER_MEMBER = "member-token";
 
     /** 顾客会话（经校验的会话令牌） */
@@ -122,6 +123,14 @@ public class MiniTokenService {
             return new RoomPrincipal(tenantId, storeId, t.getId(), t.getRoomId(), t.getSessionId(), t.getMemberId(),
                     t.getOpenId());
         });
+    }
+
+    /** 供包房服务等模块鉴权顾客请求（{@link CustomerRoomTokenApi}） */
+    @Override
+    public CustomerRoomSession resolve(String roomToken) {
+        RoomPrincipal p = requireRoom(roomToken);
+        return new CustomerRoomSession(p.tenantId(), p.storeId(), p.tokenId(), p.roomId(), p.sessionId(), p.memberId(),
+                p.openId());
     }
 
     /** 会话仍在进行：消费中或结账中（结账中顾客还要看账单、付款）；结清 / 取消 / 并房即结束 */

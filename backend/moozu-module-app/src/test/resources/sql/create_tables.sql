@@ -65,34 +65,6 @@ CREATE TABLE IF NOT EXISTS "moozu_app_scene" (
     PRIMARY KEY ("id")
 );
 
-CREATE TABLE IF NOT EXISTS "moozu_app_pay_order" (
-    "id" bigint NOT NULL,
-    "tenant_id" bigint NOT NULL,
-    "store_id" bigint NOT NULL,
-    "out_trade_no" varchar(32) NOT NULL,
-    "session_id" bigint NOT NULL,
-    "bill_id" bigint NOT NULL,
-    "room_token_id" bigint NOT NULL,
-    "member_id" bigint NULL,
-    "open_id" varchar(128) NULL,
-    "amount" bigint NOT NULL,
-    "currency" varchar(8) NOT NULL,
-    "gateway" varchar(16) NOT NULL,
-    "status" varchar(16) NOT NULL,
-    "prepay_id" varchar(128) NULL,
-    "transaction_id" varchar(64) NULL,
-    "paid_at_utc" timestamp(3) NULL,
-    "bill_payment_id" bigint NULL,
-    "apply_error" varchar(255) NULL,
-    "idempotency_key" varchar(96) NOT NULL,
-    "creator" varchar(64) DEFAULT '',
-    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updater" varchar(64) DEFAULT '',
-    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "deleted" bit NOT NULL DEFAULT FALSE,
-    PRIMARY KEY ("id")
-);
-
 CREATE TABLE IF NOT EXISTS "moozu_app_wx_subscribe" (
     "id" bigint NOT NULL,
     "tenant_id" bigint NOT NULL,

@@ -1,8 +1,6 @@
 package cn.iocoder.yudao.module.app.service;
 
 import cn.iocoder.yudao.module.app.dal.dataobject.MiniMessageDO;
-import cn.iocoder.yudao.module.app.dal.dataobject.MiniPayOrderDO;
-import cn.iocoder.yudao.module.app.dal.mysql.MiniPayOrderMapper;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
 import jakarta.annotation.Resource;
@@ -23,8 +21,6 @@ public class MiniAdminService {
 
     @Resource
     private MiniMessageService miniMessageService;
-    @Resource
-    private MiniPayOrderMapper miniPayOrderMapper;
     @Resource
     private BillService billService;
     @Resource
@@ -48,39 +44,7 @@ public class MiniAdminService {
         return miniMessageService.recent(openId, templateKey);
     }
 
-    @Data
-    public static class PayOrderAdminView {
-        private Long id;
-        private String outTradeNo;
-        private Long billId;
-        private Long amount;
-        private String currency;
-        private String gateway;
-        private String status;
-        private String transactionId;
-        private LocalDateTime paidAtUtc;
-        private Long billPaymentId;
-        private String applyError;
-    }
 
-    public List<PayOrderAdminView> payOrders(Long sessionId) {
-        return miniPayOrderMapper.selectListBySession(sessionId).stream().map(MiniAdminService::view).toList();
-    }
 
-    private static PayOrderAdminView view(MiniPayOrderDO o) {
-        PayOrderAdminView v = new PayOrderAdminView();
-        v.setId(o.getId());
-        v.setOutTradeNo(o.getOutTradeNo());
-        v.setBillId(o.getBillId());
-        v.setAmount(o.getAmount());
-        v.setCurrency(o.getCurrency());
-        v.setGateway(o.getGateway());
-        v.setStatus(o.getStatus());
-        v.setTransactionId(o.getTransactionId());
-        v.setPaidAtUtc(o.getPaidAtUtc());
-        v.setBillPaymentId(o.getBillPaymentId());
-        v.setApplyError(o.getApplyError());
-        return v;
-    }
 
 }

@@ -10,7 +10,7 @@ import { request, type Id } from './request'
 export interface WxConfig {
   appId: string
   wechatChannel: 'MOCK' | 'WECHAT'
-  payGateway: 'MOCK' | 'WXPAY_V3'
+  payGateway: 'MOCK' | 'WXPAY'
   templates: Record<string, string>
   h5EntryUrl?: string
 }
@@ -131,15 +131,16 @@ export async function subscribe(templateKeys: string[]): Promise<Record<string, 
   return request('/wx/subscribe/accept', { method: 'POST', body: { templateKeys: accepted }, auth: memberAuth(tenantId), api: 'app' })
 }
 
+/** wx.requestPayment 参数（收银模块统一支付通道返回，键名同微信） */
 export interface PayParams {
-  appId: string
+  appId?: string
   timeStamp: string
   nonceStr: string
-  packageValue: string
+  package: string
   signType: string
   paySign: string
-  prepayId: string
-  mock: boolean
+  /** 模拟通道：'true' */
+  mock?: string
 }
 
 /** 调起微信支付（小程序）；模拟参数时不调（由调用方走模拟回调） */
@@ -151,7 +152,7 @@ export function requestPayment(p: PayParams): Promise<void> {
       orderInfo: {},
       timeStamp: p.timeStamp,
       nonceStr: p.nonceStr,
-      package: p.packageValue,
+      package: p.package,
       signType: p.signType,
       paySign: p.paySign,
       success: () => resolve(),

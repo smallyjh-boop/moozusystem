@@ -31,10 +31,6 @@ public class SvcGuestFacade {
 
     public record GuestCall(Long callId, String callType, String status, boolean timedOut, LocalDateTime createdAtUtc) {}
 
-    public SvcGuestService.ScanResult scan(String code) {
-        return svcGuestService.scan(code);
-    }
-
     public List<SvcMenuService.MenuCategory> menu(String token) {
         return svcGuestService.withGuest(token, g -> svcMenuService.storeMenu());
     }

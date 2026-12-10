@@ -22,6 +22,13 @@ public final class MoozuChannelModels {
                                 String authCode, String notifyUrl, LocalDate businessDate) {
     }
 
+    /**
+     * JSAPI（小程序 / 公众号内）下单结果：payParams 即 wx.requestPayment 参数
+     * （appId、timeStamp、nonceStr、package、signType、paySign；模拟通道多一个 mock=true）。status：PAYING / FAILED
+     */
+    public record JsapiResult(String status, String channelTradeNo, java.util.Map<String, String> payParams, String failReason) {
+    }
+
     /** status：PAYING / SUCCESS / FAILED */
     public record CreateResult(String status, String channelTradeNo, String codeUrl, String failReason) {
     }

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
 顾客侧 app-api（moozu-module-app）端到端验收：微信小程序登录 / 手机号授权（模拟）、小程序码短码、扫码进包房的顾客会话令牌、
-顾客版地图与定位码、点歌、只读账单、加钟确认码与预览、订阅消息（模拟通道）、小程序支付（模拟回调写交易收款）、越权与隔离。
+顾客版地图与定位码、点歌、我的权益（券 / 积分 / 次卡 / 储值 / 存酒）、绑定会员、只读账单、加钟确认码与预览、
+订阅消息（经营销触达通道 MINI_APP，模拟通道）、用券、小程序支付（收银模块统一支付通道 JSAPI → 模拟回调 → 入账；
+账单已被现金结清时原路自动退款）、越权与隔离。
 
-前提：服务已在 BASE_URL 启动，本地配置（moozu.app.wechat.mode=MOCK、pay.mode=MOCK、moozu.debug.app-pay-enabled=true）。
+前提：服务已在 BASE_URL 启动，本地配置（moozu.app.wechat.mode=MOCK、moozu.pay.mock-channels-enabled=true、
+moozu.debug.app-pay-enabled=true、moozu.debug.pay-mock-enabled=true、moozu.marketing.mock-channel.enabled 默认开）。
 用法：BASE_URL=http://localhost:48088 python3 -I backend/scripts/e2e/app_e2e.py
 """
 import json
@@ -34,6 +37,9 @@ SCENE_EXTENSION_INVALID = 1_114_001_005
 MEMBER_NOT_REGISTERED = 1_114_002_005
 PAY_BILL_NOT_SETTLING = 1_114_003_000
 PAY_ORDER_NOT_EXISTS = 1_114_003_002
+PAY_NOTHING_DUE = 1_114_003_001
+NOT_MY_SESSION = 1_114_000_007
+SESSION_MEMBER_TAKEN = 1_114_000_008
 EXT_NOT_EXISTS = 1_103_003_000
 
 TECH_MENUS = [900300, 900330]
@@ -42,7 +48,7 @@ BASE_MENUS_EXTRA = {900000, 900001, 900002, 900003, 900010, 900011, 900012, 9000
                     900131, 900140, 900141, 900142, 900143, 900144, 900300, 900301, 900302, 900310, 900311, 900320,
                     900321, 900322, 900323, 900324, 900330, 900340, 900341, 900500, 900501, 900502, 900510, 900511,
                     900512, 900520, 900600, 900601, 900610, 900620, 900621, 900622,
-                    901400, 901401, 901402, 901410, 901411, 901420}
+                    901400, 901401, 901402, 901410, 901411}
 
 
 def raw(method, path, token=None, tenant=None, store=None, body=None, headers=None):
@@ -142,8 +148,12 @@ def main():
     # ==================== 小程序码 ====================
     print("== 小程序码短码")
     cfg = call("GET", "/app-api/wx/config", tenant=T)
-    check("小程序配置：模拟微信接口 + 模拟支付 + 三个订阅模板", cfg["wechatChannel"] == "MOCK" and cfg["payGateway"] == "MOCK"
-          and set(cfg["templates"]) == {"CLOCK_EXTENSION_PENDING", "BILL_DUE", "RESERVATION_REMIND"})
+    check("小程序配置：模拟微信接口 + 收银模块模拟支付通道 + 订阅模板（含营销通知）",
+          cfg["wechatChannel"] == "MOCK" and cfg["payGateway"] == "MOCK"
+          and set(cfg["templates"]) == {"CLOCK_EXTENSION_PENDING", "BILL_DUE", "RESERVATION_REMIND", "MARKETING_NOTICE"})
+    # 小程序付款走收银模块的微信通道：本店配置微信子商户（模拟通道）
+    adm("POST", "/pay/merchant/save", {"channel": "WECHAT", "scopeStoreId": store, "subMchId": "wxapp" + SUFFIX,
+                                       "secret": "s" * 12 + SUFFIX}, store=store)
     s1 = adm("POST", "/app/scene/room", {"roomId": r1["id"], "remark": "桌贴"}, store=store)
     s2 = adm("POST", "/app/scene/room", {"roomId": r2["id"]}, store=store)
     s3 = adm("POST", "/app/scene/room", {"roomId": r3["id"]}, store=store)
@@ -281,6 +291,34 @@ def main():
     check("已确认的加钟不能再换码", True)
     adm("POST", f"/clock/order/finish?orderId={order['id']}", store=store)
 
+    # ==================== 我的权益 / 绑定会员 / 存酒 ====================
+    print("== 我的权益（营销 / 会员 / 交易真实数据）、绑定会员、存酒")
+    tpl = adm("POST", "/marketing/coupon-template/save", {"code": "Q3" + SUFFIX, "name": "小程序减 10 元", "couponType": "CASH",
+                                                         "faceValue": 1000, "minSpend": 0, "currency": "CNY", "validDays": 7,
+                                                         "perMemberLimit": 5, "claimable": False})
+    cpn = adm("POST", "/marketing/coupon/issue", {"templateId": tpl["id"], "memberId": member_id, "idempotencyKey": key()})
+    assets = call("GET", "/app-api/customer/member/assets", tenant=T, headers={"member-token": mt, **H1})
+    check("我的资产：券（真实发放）、积分、次卡列表；只看自己的", str(assets["memberId"]) == str(member_id)
+          and any(str(c["id"]) == str(cpn["id"]) and c["status"] == "UNUSED" and c["name"] == "小程序减 10 元"
+                  for c in assets["coupons"]) and assets["points"] is not None and isinstance(assets["cards"], list), str(assets))
+    call("GET", "/app-api/customer/member/assets", tenant=T, headers=H1, expect_code=MEMBER_TOKEN_MISSING)
+    call("GET", "/app-api/customer/member/assets", tenant=t2, headers={"member-token": mt}, expect_code=MEMBER_TOKEN_INVALID)
+    check("没登录 / 换品牌查资产被拒", True)
+    adm("POST", "/service/wine/deposit", {"memberId": member_id, "productName": "轩尼诗 VSOP", "unit": "瓶", "quantity": 2,
+                                          "idempotencyKey": key()}, store=store)
+    wines = call("GET", "/app-api/customer/wine/list", tenant=T, headers={"member-token": mt, **H1})
+    check("我的存酒：本店、本人寄存的酒", len(wines) == 1 and wines[0]["productName"] == "轩尼诗 VSOP" and wines[0]["remaining"] == 2)
+    b1 = call("POST", "/app-api/customer/room/bind-member", tenant=T, headers={"member-token": mt, **H1})
+    b1b = call("POST", "/app-api/customer/room/bind-member", tenant=T, headers={"member-token": mt, **H1})
+    sdet = adm("GET", f"/trade/session/get?id={sess1}", store=store)
+    check("把自己绑到本包房消费（重复绑定幂等），前台会话可见会员", str(b1["memberId"]) == str(member_id) and b1b == b1
+          and str(sdet["session"]["memberId"]) == str(member_id))
+    bob = call("POST", "/app-api/wx/login", tenant=T, body={"code": "u:bob" + SUFFIX})["memberToken"]
+    call("POST", "/app-api/wx/phone", tenant=T, headers={"member-token": bob},
+         body={"code": "phone:137" + str(random.randint(10_000_000, 99_999_999))})
+    call("POST", "/app-api/customer/room/bind-member", tenant=T, headers={"member-token": bob, **H1}, expect_code=SESSION_MEMBER_TAKEN)
+    check("包房已绑别的会员：不能顶替", True)
+
     # ==================== 账单 ====================
     print("== 只读账单")
     bill = call("GET", "/app-api/trade/bill/my", tenant=T, headers=H1)
@@ -292,59 +330,73 @@ def main():
     check("另一包房令牌只看到自己的账单", str(bill2["sessionId"]) == str(sess2) and not bill2["items"])
 
     # ==================== 支付 ====================
-    print("== 小程序支付（模拟通道 + 模拟回调写交易收款）")
+    print("== 用券 + 小程序支付（收银模块统一支付通道：JSAPI 支付单 → 模拟回调 → 入账）")
     call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H1, body={"idempotencyKey": key()}, expect_code=PAY_BILL_NOT_SETTLING)
     check("未开始结账不能付", True)
     adm("POST", f"/trade/bill/start-settle?sessionId={sess1}", store=store)
+    before = call("GET", "/app-api/trade/bill/my", tenant=T, headers=H1)
+    call("POST", "/app-api/customer/bill/redeem-coupon", tenant=T, headers={"member-token": mt, **H2},
+         body={"couponId": cpn["id"], "idempotencyKey": key()}, expect_code=NOT_MY_SESSION)
+    ck = key()
+    used = call("POST", "/app-api/customer/bill/redeem-coupon", tenant=T, headers={"member-token": mt, **H1},
+                body={"couponId": cpn["id"], "idempotencyKey": ck})
+    used2 = call("POST", "/app-api/customer/bill/redeem-coupon", tenant=T, headers={"member-token": mt, **H1},
+                 body={"couponId": cpn["id"], "idempotencyKey": ck})
+    after = call("GET", "/app-api/trade/bill/my", tenant=T, headers=H1)
+    check("结账中用自己的券：账单减 10 元（同一幂等键只用一次）；别的包房不能用",
+          used["amount"] == -1000 and used2["id"] == used["id"] and after["amountDue"] == before["amountDue"] - 1000,
+          f"{before['amountDue']} → {after['amountDue']}")
     msgs = adm("POST", f"/app/notify/bill-due?sessionId={sess1}", store=store)
     msgs2 = adm("POST", f"/app/notify/bill-due?sessionId={sess1}", store=store)
-    check("推送账单待付订阅消息（同一应收只发一次）", len(msgs) == 1 and msgs[0]["status"] == "SENT"
-          and msgs2[0]["id"] == msgs[0]["id"])
+    outbox = adm("GET", "/marketing/mock-channel/messages")
+    check("推送账单待付订阅消息：经营销触达通道 MINI_APP 发出（同一应收只发一次）",
+          len(msgs) == 1 and msgs[0]["status"] == "SENT" and msgs[0]["channel"] == "MOCK" and msgs2[0]["id"] == msgs[0]["id"]
+          and any(m["channel"] == "MINI_APP" and "mock-tpl-bill-due" in (m["content"] or "") for m in outbox))
     bill = call("GET", "/app-api/trade/bill/my", tenant=T, headers=H1)
     due = bill["amountDue"] - bill["paidAmount"]
     pk = key()
     pre = call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H1, body={"idempotencyKey": pk})
     pre2 = call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H1, body={"idempotencyKey": pk})
-    check("下单：金额 = 应收 − 已付（后端计算），返回 mock 调起参数；同一幂等键同一单",
-          pre["amount"] == due and pre["params"]["mock"] and pre["params"]["packageValue"].startswith("prepay_id=")
-          and pre2["outTradeNo"] == pre["outTradeNo"] and len(pre["outTradeNo"]) <= 32)
-    call("GET", f"/app-api/wx-pay/order?outTradeNo={pre['outTradeNo']}", tenant=T, headers=H2, expect_code=PAY_ORDER_NOT_EXISTS)
-    call("POST", "/app-api/wx-pay/mock/notify", tenant=T, headers=H2, body={"outTradeNo": pre["outTradeNo"]},
+    check("下单：收银支付单（JSAPI），金额 = 应收 − 已付（后端计算），返回模拟调起参数；同一幂等键同一单",
+          pre["amount"] == due and pre["status"] == "PAYING" and pre["params"]["mock"] == "true"
+          and pre["params"]["package"].startswith("prepay_id=") and pre2["orderNo"] == pre["orderNo"], str(pre))
+    call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H1, body={"idempotencyKey": key()}, expect_code=PAY_NOTHING_DUE)
+    check("支付中的金额占用待付：另一个幂等键不能再下一张", True)
+    call("GET", f"/app-api/wx-pay/order?orderNo={pre['orderNo']}", tenant=T, headers=H2, expect_code=PAY_ORDER_NOT_EXISTS)
+    call("POST", "/app-api/wx-pay/mock/notify", tenant=T, headers=H2, body={"orderNo": pre["orderNo"]},
          expect_code=PAY_ORDER_NOT_EXISTS)
     check("别的包房的令牌查不到、也「支付」不了本包房的支付单", True)
     results = parallel(5, lambda i: raw("POST", "/app-api/wx-pay/mock/notify", tenant=T, headers=H1,
-                                        body={"outTradeNo": pre["outTradeNo"]}))
+                                        body={"orderNo": pre["orderNo"]}))
     oks = [r for r in results if r[0] == 0]
-    check("并发重复回调：都成功返回，状态 PAID 且已写收款", len(oks) >= 1 and all(r[1]["status"] == "PAID" for r in oks)
+    check("并发重复模拟付款：都成功返回，支付单 SUCCESS 且已入账", len(oks) >= 1 and all(r[1]["status"] == "SUCCESS" for r in oks)
           and any(r[1]["applied"] for r in oks), str(results))
     detail = adm("GET", f"/trade/session/get?id={sess1}", store=store)
-    wx = [p for p in detail["payments"] if p["method"] == "WXPAY"]
-    check("交易收款只写一笔（幂等键 wxpay:<商户单号>），账单结清", len(wx) == 1 and wx[0]["amount"] == due
-          and detail["bill"]["status"] == "PAID" and wx[0]["idempotencyKey"] == "wxpay:" + pre["outTradeNo"])
+    wx = [p for p in detail["payments"] if p["method"] == "WECHAT"]
+    check("交易收款只写一笔（方法 WECHAT，幂等键 payorder:<支付单号>），账单结清", len(wx) == 1 and wx[0]["amount"] == due
+          and detail["bill"]["status"] == "PAID" and wx[0]["idempotencyKey"] == "payorder:" + pre["orderNo"], str(detail["payments"]))
+    orders = adm("GET", f"/pay/order/list-by-bill?billId={detail['bill']['id']}", store=store)
+    check("收银支付单里能看到小程序付款（交班 / 退款 / 对账同一张表）", len(orders) == 1 and orders[0]["payMode"] == "JSAPI"
+          and orders[0]["applyStatus"] == "APPLIED" and orders[0]["channel"] == "WECHAT")
     call("GET", "/app-api/customer/room/info", tenant=T, headers=H1, expect_code=ROOM_TOKEN_SESSION_ENDED)
     call("GET", "/app-api/karaoke/queue/get", tenant=T, headers=H1, expect_code=ROOM_TOKEN_INVALID)
     check("结账后会话令牌失效（先报会话已结束，随后令牌被吊销）", True)
-    pays = adm("GET", f"/app/pay/list?sessionId={sess1}", store=store)
-    check("后台小程序支付单：已支付、已写收款", len(pays) == 1 and pays[0]["status"] == "PAID" and pays[0]["billPaymentId"])
 
-    # 资金并发：同一账单两张支付单同时回调（例如顾客两台手机各付一次）→ 只有一笔写收款，另一笔记"需退款"
-    print("== 资金并发：同一账单两张支付单同时付款")
+    # 资金兜底：顾客已在小程序发起付款、店员同时收了现金结清 → 顾客付款到账时账单已不能入账 → 原路自动退款
+    print("== 资金兜底：小程序付款与现金同时结清同一账单")
     adm("POST", "/trade/bill/add-item", {"sessionId": sess2, "itemType": "PRODUCT", "name": "果盘", "quantity": 1,
                                         "unitPrice": 8800, "idempotencyKey": key()}, store=store)
-    adm("POST", f"/trade/bill/start-settle?sessionId={sess2}", store=store)
+    bill2 = adm("POST", f"/trade/bill/start-settle?sessionId={sess2}", store=store)
     pa = call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H2, body={"idempotencyKey": key()})
-    pb = call("POST", "/app-api/wx-pay/prepay", tenant=T, headers=H2, body={"idempotencyKey": key()})
-    check("两次不同幂等键下单：两张支付单", pa["outTradeNo"] != pb["outTradeNo"] and pa["amount"] == pb["amount"])
-    res2 = parallel(2, lambda i: raw("POST", "/app-api/wx-pay/mock/notify", tenant=T, headers=H2,
-                                     body={"outTradeNo": [pa, pb][i]["outTradeNo"]}))
-    pays2 = adm("GET", f"/app/pay/list?sessionId={sess2}", store=store)
-    applied = [p for p in pays2 if p["billPaymentId"]]
-    refund = [p for p in pays2 if p["applyError"]]
+    adm("POST", "/trade/bill/pay", {"billId": bill2["id"], "method": "CASH", "amount": bill2["amountDue"] - bill2["paidAmount"],
+                                    "idempotencyKey": key()}, store=store)
+    res = adm("POST", "/pay/debug/mock/pay-success", {"tenantId": T, "storeId": store, "orderNo": pa["orderNo"]})
+    order_a = adm("GET", f"/pay/order/get?orderNo={pa['orderNo']}", store=store)["order"]
     detail2 = adm("GET", f"/trade/session/get?id={sess2}", store=store)
-    check("只写一笔收款、账单不超付；另一笔已支付但记 apply_error 待人工退款",
-          len(applied) == 1 and len(refund) == 1 and all(p["status"] == "PAID" for p in pays2)
-          and len([p for p in detail2["payments"] if p["method"] == "WXPAY"]) == 1
-          and detail2["bill"]["paidAmount"] == detail2["bill"]["amountDue"], str(pays2))
+    check("账单已被现金结清：小程序付款不入账、原路自动退款（REJECTED + 退款单号），账单不超付",
+          res["result"] == "REJECTED" and order_a["applyStatus"] == "REJECTED" and (order_a["autoRefundNo"] or "").startswith("AR")
+          and not [p for p in detail2["payments"] if p["method"] == "WECHAT"]
+          and detail2["bill"]["paidAmount"] == detail2["bill"]["amountDue"], str(order_a))
 
     # ==================== 吊销 / 过期 ====================
     print("== 吊销包房码、会话外操作")

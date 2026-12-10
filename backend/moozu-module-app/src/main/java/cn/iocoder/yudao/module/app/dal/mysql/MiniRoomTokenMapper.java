@@ -28,4 +28,8 @@ public interface MiniRoomTokenMapper extends BaseMapperX<MiniRoomTokenDO> {
     @Update("UPDATE moozu_app_room_token SET revoked = 1 WHERE id = #{id}")
     int revoke(@Param("id") Long id);
 
+    /** 换码：本包房所有未吊销的顾客令牌立即失效（顾客须扫新码） */
+    @Update("UPDATE moozu_app_room_token SET revoked = 1 WHERE room_id = #{roomId} AND revoked = 0")
+    int revokeByRoom(@Param("roomId") Long roomId);
+
 }

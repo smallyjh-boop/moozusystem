@@ -3,8 +3,7 @@ export default {
   common: {
     loading: 'กำลังดำเนินการ…',
     close: 'ปิด',
-    demoData: 'ข้อมูลตัวอย่าง (ยังไม่เชื่อมต่อกับร้าน)',
-    mockApi: 'อยู่ระหว่างพัฒนา ด้านล่างเป็นข้อมูลตัวอย่าง'
+    demoData: 'ข้อมูลตัวอย่าง (ยังไม่เชื่อมต่อกับร้าน)'
   },
   entry: {
     subtitle: 'คาราโอเกะ · นวดเท้า',
@@ -102,8 +101,13 @@ export default {
     submit: 'สั่ง {amount}',
     submitted: 'สั่งแล้ว',
     myOrders: 'รายการสั่งของฉัน',
-    orderStatus: { SUBMITTED: 'ส่งแล้ว', ACCEPTED: 'รับออเดอร์แล้ว', DELIVERED: 'ส่งถึงแล้ว' },
-    callType: { WAITER: 'เรียกพนักงาน', TECH: 'เรียกพนักงานนวด', CLEAN: 'ทำความสะอาดห้อง', BILL: 'ขอเช็คบิล' },
+    callType: { WATER: 'เติมน้ำ', WAITER: 'เรียกพนักงาน', TECHNICIAN: 'เรียกหมอนวด', BILL: 'เช็คบิล', OTHER: 'อื่น ๆ' },
+    callStatus: { PENDING: 'รอ', ACCEPTED: 'รับแล้ว', DONE: 'เสร็จแล้ว', CANCELLED: 'ยกเลิกแล้ว' },
+    myCalls: 'การเรียกของฉัน',
+    cancelCall: 'ยกเลิก',
+    noMenu: 'ร้านยังไม่มีรายการสินค้า',
+    wineLogin: 'เข้าสู่ระบบสมาชิกเพื่อดูเครื่องดื่มที่ฝากไว้',
+    wineStatus: { STORED: 'ฝากอยู่', TAKEN: 'เบิกหมดแล้ว', EXPIRED: 'หมดอายุ', DISPOSED: 'จัดการแล้ว' },
     called: 'แจ้งพนักงานแล้ว กรุณารอสักครู่',
     wineRemain: 'เหลือ {n} {unit} หมดอายุ {date}',
     retrieve: 'เบิก',
@@ -154,7 +158,11 @@ export default {
     notMember: 'เข้าสู่ระบบแล้ว แต่ยังไม่เป็นสมาชิกของแบรนด์นี้ กรุณาสมัครที่แผนกต้อนรับ',
     phoneDenied: 'ไม่ได้ยืนยันเบอร์โทร',
     mobileInvalid: 'รูปแบบเบอร์โทรไม่ถูกต้อง',
-    logout: 'ออกจากระบบ'
+    logout: 'ออกจากระบบ',
+    none: 'ไม่มี',
+    minSpend: 'ใช้ได้เมื่อซื้อครบ {amount}',
+    bindToRoom: 'ผูกสมาชิกกับการใช้บริการครั้งนี้ (ราคาสมาชิก ใช้คูปองได้)',
+    boundToRoom: 'ผูกกับการใช้บริการครั้งนี้แล้ว'
   },
   bill: {
     title: 'บิลของฉัน',
@@ -165,13 +173,17 @@ export default {
     paid: 'ชำระแล้ว',
     roomFeeHint: 'ค่าห้องคำนวณตอนเช็คบิลตามกฎของร้าน',
     payTitle: 'ชำระเงินออนไลน์',
-    channel: { WXPAY: 'WeChat Pay', ALIPAY: 'Alipay', PROMPTPAY: 'พร้อมเพย์', CARD: 'บัตร' },
+    channel: { WECHAT: 'WeChat Pay', ALIPAY: 'Alipay', PROMPTPAY: 'พร้อมเพย์', CARD: 'บัตร' },
+    useCoupon: 'ใช้คูปอง',
+    use: 'ใช้',
+    couponUsed: 'ใช้คูปองแล้ว',
+    payFailed: 'ชำระเงินไม่สำเร็จ กรุณาลองใหม่',
     pay: 'ชำระ {amount}',
     paySuccess: 'ชำระเงินสำเร็จ',
     amountDue: 'ยอดที่ต้องชำระ',
     mockPay: 'สำหรับนักพัฒนา: จำลองการชำระเงิน (ไม่ตัดเงินจริง)',
     payPending: 'กำลังยืนยันการชำระเงิน กรุณารีเฟรชภายหลัง',
-    payNeedRefund: 'ชำระแล้ว แต่บิลถูกชำระด้วยวิธีอื่นแล้ว จะคืนเงินให้ กรุณาติดต่อพนักงาน'
+    payRefunded: 'บิลถูกชำระด้วยวิธีอื่นแล้ว ระบบได้คืนเงินของคุณแล้ว'
   },
   errors: {
     roomTokenMissing: 'กรุณาสแกน QR โค้ดในห้อง',
@@ -185,7 +197,14 @@ export default {
     roomNotOpen: 'ห้องยังไม่เปิดใช้งาน กรุณาติดต่อพนักงาน',
     notMember: 'ยังไม่เป็นสมาชิก กรุณายืนยันเบอร์โทรเพื่อสมัคร',
     billNotSettling: 'กรุณาให้พนักงานเริ่มเช็คบิลก่อนชำระออนไลน์',
-    nothingDue: 'ชำระครบแล้ว'
+    nothingDue: 'ชำระครบแล้ว',
+    notMySession: 'ใช้ได้เฉพาะการใช้บริการปัจจุบันของห้องนี้ (กรุณาผูกสมาชิกก่อน)',
+    memberTaken: 'ห้องนี้ผูกกับสมาชิกคนอื่นแล้ว กรุณาติดต่อพนักงาน',
+    orderClosed: 'เริ่มเช็คบิลแล้ว สั่งเพิ่มไม่ได้',
+    soldOut: 'สินค้าหมด',
+    unavailable: 'สินค้าไม่พร้อมขาย',
+    couponNotMine: 'คูปองนี้ไม่ใช่ของสมาชิกในบิลนี้',
+    couponMinSpend: 'ยอดซื้อไม่ถึงขั้นต่ำ'
   },
   tech: {
     login: {

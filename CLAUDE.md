@@ -31,15 +31,15 @@
   - `moozu-module-trade`：开台会话、占用段、账单（只追加）、支付、储值账本、每日对账
   - `moozu-module-edge`：门店租约（fencing token）、交易写入租约守卫、网关离线命令重放、离线日报
   - `moozu-module-member`：品牌会员档案（经全局账号存手机号密文 + 盲索引，界面脱敏、明文查看审计）、等级表、标签、到店统计（结账同事务、按账单幂等）、会员通用范围 `member.scope`；交易依赖会员（`BrandMemberTradeApi`），会员不依赖交易
-  - `moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`）：包房服务（扫码点单：包房签名二维码 → 顾客会话令牌 → 写入当前账单 + 出品单；呼叫；存取酒）、预订（排他约束、定金、到店转开台、超时爽约）、企业挂账（额度条件扣减、月结、还款核销）；对交易只用扩展点（收款方式 `ExternalPaymentMethod`），对门店只用房态叠加 SPI `RoomOverlayProvider`
+  - `moozu-module-service`（包 `cn.iocoder.yudao.module.roomsvc`）：包房服务（扫码点单：顾客会话令牌 room-token（app 模块签发，经交易 `CustomerRoomTokenApi` 解析）→ 写入当前账单 + 出品单；呼叫；存取酒）、预订（排他约束、定金、到店转开台、超时爽约）、企业挂账（额度条件扣减、月结、还款核销）；对交易只用扩展点（收款方式 `ExternalPaymentMethod`），对门店只用房态叠加 SPI `RoomOverlayProvider`
   - `moozu-module-marketing`：会员权益结算（售卡退卡、结账用次卡 / 券 / 积分抵扣与归还、积分获得与兑换）+ 营销自动化（优惠券、人群、活动、触达通道与模拟通道、频控退订、效果归因、充值送、定时任务 marketingDailyJob）；依赖交易 / 会员 / 平台，交易只暴露扩展点 `BillPaidListener`、`BillBenefitService`
   - `moozu-module-member`：品牌会员档案（经全局账号存手机号密文 + 盲索引，界面脱敏、明文查看审计）、等级表、标签、到店统计（结账同事务、按账单幂等）、会员通用范围 `member.scope`；次卡 / 积分 / 老系统导入（`/member/card*`、`/member/points/*`、`/member/import/*`）；交易依赖会员（`BrandMemberTradeApi`），会员不依赖交易
   - `moozu-module-karaoke`：统一点歌层：曲库/点歌机适配器 SPI（A 播放盒 / B 原厂 / C 跳转）、包房点歌源绑定、已点队列镜像（播放盒为准）、播放盒设备接口、点歌记录
   - `moozu-module-clock`：钟房与技师（服务项目、技师档案与技能、轮钟队列、钟单派钟/上钟/加钟顾客确认/下钟/退钟、提成存档、防飞单审计、看板与技师端）
-  - `moozu-module-app`：顾客侧 app-api 聚合层（`/app-api/*`，只依赖 store/trade/member/karaoke/clock，它们不依赖它）：微信小程序登录 / 手机号 / 小程序码短码 / 订阅消息 / 小程序支付调起（统一接口 + 模拟实现，`moozu.app.wechat.mode` / `pay.mode` 默认 MOCK）、扫码进包房的顾客会话令牌（请求头 room-token，只能操作本包房当前会话、会话结束即失效）、顾客登录令牌（member-token）、顾客版地图、点歌 `/app-api/karaoke/*`、只读账单 `/app-api/trade/bill/my`、加钟预览 / 确认
+  - `moozu-module-app`：顾客侧 app-api 聚合层（`/app-api/*`，依赖 store/trade/member/karaoke/clock/pay/marketing/service，它们都不依赖它）：微信小程序登录 / 手机号 / 小程序码短码（含换码）/ 订阅消息（经营销触达通道 MINI_APP，真实实现 `WxSubscribeTouchChannel`）/ 小程序支付（经收银统一支付通道 JSAPI 支付单）、唯一顾客会话令牌（请求头 room-token，实现交易 `CustomerRoomTokenApi`，包房服务顾客接口也用它）、顾客登录令牌（member-token）、顾客版地图、点歌、只读账单、我的资产 / 存酒 / 绑定会员 / 用券、加钟预览 / 确认；`moozu.app.wechat.mode` 默认 MOCK
   - `moozu-module-store` 的 `service/map`：楼层地图（草稿 / 发布、员工版与顾客版、定位码）、房态聚合（`RoomActivityProvider` SPI 由交易模块实现）
 - `frontend/admin`：管理后台（芋道 vue3 前端裁剪版，上游与改动见 `frontend/admin/UPSTREAM.md`）；moozu 页面在 `src/views/moozu/`（房态、收银台、地图编辑器），冒烟脚本 `smoke/smoke.cjs`
-- `frontend/miniapp`：顾客端（扫包房码：包房首页、顾客版楼层地图与自助找房、点歌、点单/呼叫/存酒、确认加钟、会员中心、账单）+ 技师端（登录、我的钟、排队、报钟、上下班、加钟确认码、业绩）；接口层 `src/api/`（顾客端走 `/app-api` 真实顾客令牌；微信能力 `src/api/wx.ts` 条件编译；L/N 的接口仍用 `src/api/mock/` 模拟，均标 TODO）；多语言 `src/locale/{zh,en,th}.ts`（`pnpm i18n:check` 检查）；命令 `pnpm install && pnpm build:h5`（`build:mp-weixin`、`type-check`）；冒烟 `MOOZU_PROXY_TARGET=http://localhost:48088 pnpm dev:h5` 后 `node smoke/smoke.cjs`
+- `frontend/miniapp`：顾客端（扫包房码：包房首页、顾客版楼层地图与自助找房、点歌、点单/呼叫/存酒、确认加钟、会员中心、账单）+ 技师端（登录、我的钟、排队、报钟、上下班、加钟确认码、业绩）；接口层 `src/api/`（顾客端全部真实接口：`/app-api` + 包房服务 `/admin-api/service/guest/*`，同一个 room-token；微信能力 `src/api/wx.ts` 条件编译；无模拟数据）；多语言 `src/locale/{zh,en,th}.ts`（`pnpm i18n:check` 检查）；命令 `pnpm install && pnpm build:h5`（`build:mp-weixin`、`type-check`）；冒烟 `MOOZU_PROXY_TARGET=http://localhost:48088 pnpm dev:h5` 后 `node smoke/smoke.cjs`
   - `moozu-module-platform`：平台运营（套餐权益 `@RequireFeature`/`EntitlementApi`、品牌订阅计费与只读状态机、代理商与分成、代登录排障与审计、平台看板）；门店模块经 `BrandQuotaHook` 回调配额，不反向依赖
   - `moozu-module-pay`：收银补全：支付通道统一接口（服务商子商户、下单主扫/被扫、回调验签、掉单查询、退款、分账；模拟微信/支付宝）、团购核销（模拟美团/抖音：券码、核销、撤销、对账单）、退款（原路、只追加、可退余额防超退）、交班对账、小票打印（经设备通道）；交易只加扩展点（`PaymentMethodProvider`、`ReconcileCheck`、`BillService.payExternal/reversePayment`），交易不依赖它
   - `moozu-module-device`：云端设备通道：设备注册（一机一密钥 HMAC，预留证书列）、吊销、设备影子 + 对账重发、下发通道（HTTP 长轮询 / NATS MQTT）、在线检测、继电器通电控制（监听交易 `RoomSessionEvent`）+ 通电区间、升级批次（晚高峰禁止）

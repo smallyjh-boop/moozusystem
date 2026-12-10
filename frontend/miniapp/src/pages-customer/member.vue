@@ -38,40 +38,46 @@
       </view>
     </view>
 
+    <view v-if="profile && inRoom" class="card">
+      <view v-if="bound" class="muted" data-testid="member-bound">{{ t('member.boundToRoom') }}</view>
+      <view v-else class="btn" data-testid="member-bind" @click="bind">{{ t('member.bindToRoom') }}</view>
+    </view>
+
     <template v-if="profile && assets">
-      <view class="card">
-        <view class="demo-banner">{{ t('common.mockApi') }}</view>
+      <view class="card" data-testid="member-assets">
         <view class="stats">
           <view class="stat">
-            <text class="stat-num">{{ money(assets.storedValue, assets.currency) }}</text>
+            <text class="stat-num">{{ assets.storedValue ? money(assets.storedValue.total, assets.storedValue.currency) : '—' }}</text>
             <text class="muted">{{ t('member.storedValue') }}</text>
           </view>
           <view class="stat">
-            <text class="stat-num">{{ assets.points }}</text>
+            <text class="stat-num">{{ assets.points.available }}</text>
             <text class="muted">{{ t('member.points') }}</text>
           </view>
           <view class="stat">
-            <text class="stat-num">{{ assets.coupons.length }}</text>
+            <text class="stat-num" data-testid="member-coupon-count">{{ usableCoupons.length }}</text>
             <text class="muted">{{ t('member.coupons') }}</text>
           </view>
         </view>
       </view>
       <view class="card">
         <text class="card-title">{{ t('member.timesCards') }}</text>
-        <view v-for="c in assets.timesCards" :key="c.id" class="row">
+        <view v-for="c in assets.cards" :key="c.id" class="row">
           <text>{{ c.name }}</text>
-          <text class="muted">{{ t('member.remain', { n: c.remaining, total: c.total, date: c.expireDate }) }}</text>
+          <text class="muted">{{ t('member.remain', { n: c.remainingTimes, total: c.totalTimes, date: dateOf(c.expiresAtUtc) }) }}</text>
         </view>
+        <view v-if="!assets.cards.length" class="muted">{{ t('member.none') }}</view>
       </view>
       <view class="card">
         <text class="card-title">{{ t('member.coupons') }}</text>
-        <view v-for="c in assets.coupons" :key="c.id" class="row">
+        <view v-for="c in usableCoupons" :key="c.id" class="row">
           <view>
             <text>{{ c.name }}</text>
-            <text class="muted block">{{ c.desc }}</text>
+            <text v-if="c.minSpend" class="muted block">{{ t('member.minSpend', { amount: money(c.minSpend, c.currency || 'CNY') }) }}</text>
           </view>
-          <text class="muted">{{ c.expireDate }}</text>
+          <text class="muted">{{ dateOf(c.expiresAtUtc) }}</text>
         </view>
+        <view v-if="!usableCoupons.length" class="muted">{{ t('member.none') }}</view>
       </view>
     </template>
 
@@ -80,9 +86,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { getMemberAssets, type MemberAssets } from '@/api/customer'
+import { bindMemberToRoom, getMemberAssets, myBill, type MemberAssets } from '@/api/customer'
 import { getCustomer, getMember } from '@/api/context'
 import { bindPhone, canLogin, ensureLogin, logout, memberMe, type MemberView } from '@/api/wx'
 import { money, t } from '@/locale'
@@ -95,6 +101,17 @@ const assets = ref<MemberAssets | null>(null)
 const error = ref('')
 const loginable = ref(false)
 const mobile = ref('')
+const inRoom = ref(false)
+const bound = ref(false)
+const usableCoupons = computed(() => (assets.value?.coupons || []).filter((c) => c.status === 'UNUSED'))
+
+/** 后端 UTC 时间（数组 / 字符串 / 毫秒）→ yyyy-mm-dd */
+function dateOf(v: unknown): string {
+  if (!v) return ''
+  if (Array.isArray(v)) return v.slice(0, 3).map((x, i) => (i ? String(x).padStart(2, '0') : String(x))).join('-')
+  const d = new Date(typeof v === 'number' ? v : String(v))
+  return isNaN(d.getTime()) ? String(v) : d.toISOString().slice(0, 10)
+}
 
 function tenantId() {
   return getCustomer()?.tenantId ?? getMember()?.tenantId
@@ -125,6 +142,8 @@ async function refresh() {
   try {
     profile.value = await memberMe()
     state.value = 'member'
+    inRoom.value = !!getCustomer()?.roomToken
+    if (inRoom.value) bound.value = await myBill().then((b) => b.memberBound).catch(() => false)
     assets.value = await getMemberAssets()
   } catch (e) {
     error.value = errorText(e)
@@ -167,6 +186,17 @@ function mockPhone() {
     return
   }
   afterPhone('phone:' + mobile.value)
+}
+
+/** 把我绑到本包房当前消费（结账按会员价、可用券） */
+async function bind() {
+  try {
+    await bindMemberToRoom()
+    bound.value = true
+    uni.showToast({ title: t('member.boundToRoom'), icon: 'success' })
+  } catch (e) {
+    error.value = errorText(e)
+  }
 }
 
 async function doLogout() {

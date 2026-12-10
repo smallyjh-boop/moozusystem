@@ -5,11 +5,12 @@
  * 只能操作本包房当前会话，结账 / 取消 / 并房后失效；会话编号一律由后端从令牌取，不由前端传。
  * 微信登录（member-token 头）见 ./wx.ts。
  *
- * 仍为本地模拟（等并行任务合入后接）：点单 / 呼叫 / 存酒（L）、次卡 / 积分 / 券（N），见 ./mock。
+ * 点单 / 呼叫走包房服务模块（/admin-api/service/guest/*，同一个 room-token 鉴权）；
+ * 我的资产 / 存酒 / 绑定会员 / 用券走 /app-api/customer/*（member-token + room-token）；
+ * 小程序支付走收银模块的统一支付通道（JSAPI 支付单，/app-api/wx-pay/*）。
  */
-import { getCustomer, getMember, memberAuth, roomAuth, setCustomer } from './context'
-import { mockDelay, newIdempotencyKey, request, sceneTenant, type Id } from './request'
-import * as mock from './mock/customer'
+import { getCustomer, getMember, memberAuth, roomAuth, roomMemberAuth, setCustomer } from './context'
+import { newIdempotencyKey, request, sceneTenant, type Id } from './request'
 import type { PayParams } from './wx'
 
 // ==================== 扫码 / 进包房 ====================
@@ -201,23 +202,82 @@ export const removeSong = (entryId: string) =>
 export const playbackControl = (action: PlaybackAction) =>
   request('/karaoke/queue/control', { method: 'POST', body: { action, idempotencyKey: k('ctl') }, auth: roomAuth(), api: 'app' })
 
-// ==================== 点单 / 呼叫 / 存酒（并行任务 L，先模拟） ====================
+// ==================== 点单 / 呼叫（包房服务模块，room-token 鉴权） ====================
 
-export type { MenuItem, WineDeposit, ServiceOrder } from './mock/customer'
+export interface MenuSku {
+  skuId: Id
+  productId: Id
+  categoryId: Id
+  productName: string
+  specName?: string
+  unit?: string
+  imageUrl?: string
+  price: number
+  currency: string
+  soldOut: boolean
+}
 
-/** TODO L：GET /app-api/service/menu/list（门店商品、分类、售罄） */
-export const listMenu = () => mockDelay(mock.menu)
-/** TODO L：POST /app-api/service/order/create { lines[{ productId, qty }], remark, idempotencyKey }（会话取自 room-token）→ 进账单 */
-export const placeOrder = (lines: Array<{ productId: string; qty: number }>, remark?: string) =>
-  mockDelay(mock.placeOrder(lines, remark, newIdempotencyKey('ord')))
-/** TODO L：GET /app-api/service/order/list */
-export const listMyOrders = () => mockDelay(mock.orders)
-/** TODO L：POST /app-api/service/call { type: WAITER|TECH|CLEAN|BILL, idempotencyKey } → 房态叠加"呼叫" */
-export const callService = (type: string) => mockDelay(mock.call(type))
-/** TODO L：GET /app-api/service/wine/list（会员名下存酒，按门店；需 member-token） */
-export const listWine = () => mockDelay(mock.wines)
-/** TODO L：POST /app-api/service/wine/retrieve { depositId, qty, idempotencyKey }（店员确认后出库） */
-export const retrieveWine = (depositId: string, qty: number) => mockDelay(mock.retrieveWine(depositId, qty))
+export interface MenuCategory {
+  categoryId: Id
+  name: string
+  items: MenuSku[]
+}
+
+export interface GuestOrder {
+  orderId: Id
+  channel: string
+  totalAmount: number
+  currency: string
+  placedAtUtc: string | number
+  lines: Array<{ productName: string; specName?: string; quantity: number; unitPrice: number; amount: number }>
+}
+
+export type CallType = 'WATER' | 'BILL' | 'WAITER' | 'TECHNICIAN' | 'OTHER'
+
+export interface GuestCall {
+  callId: Id
+  callType: CallType
+  status: 'PENDING' | 'ACCEPTED' | 'DONE' | 'CANCELLED'
+  timedOut: boolean
+  createdAtUtc: string | number
+}
+
+/** 本店可售菜单（品牌启用 ∩ 本店上架，门店价优先，售罄保留并标记） */
+export const listMenu = () => request<MenuCategory[]>('/service/guest/menu', { auth: roomAuth() })
+
+/** 下单写入当前账单（结账开始后被拒）；同一次提交重试复用同一幂等键 */
+export const placeOrder = (lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined, idempotencyKey: string) =>
+  request<GuestOrder>('/service/guest/order', { method: 'POST', body: { lines, remark, idempotencyKey }, auth: roomAuth() })
+
+export const listMyOrders = () => request<GuestOrder[]>('/service/guest/orders', { auth: roomAuth() })
+
+/** 呼叫服务（连按返回同一条） */
+export const callService = (callType: CallType, note?: string) =>
+  request<GuestCall>('/service/guest/call', { method: 'POST', body: { callType, note }, auth: roomAuth() })
+
+export const listCalls = () => request<GuestCall[]>('/service/guest/calls', { auth: roomAuth() })
+
+export const cancelCall = (callId: Id) =>
+  request<GuestCall>('/service/guest/call/cancel', { method: 'POST', query: { callId: String(callId) }, auth: roomAuth() })
+
+// ==================== 存酒（我的，需登录） ====================
+
+export interface WineDeposit {
+  id: Id
+  depositNo: string
+  productName: string
+  unit?: string
+  quantity: number
+  remaining: number
+  expireDate: string
+  status: string
+}
+
+/** 我在本店寄存的酒 */
+export const listWine = () => request<WineDeposit[]>('/customer/wine/list', { auth: roomMemberAuth(), api: 'app' })
+
+/** 取酒：呼叫服务员（类型 OTHER，备注写明酒和寄存单号），由店员在后台出库 */
+export const retrieveWine = (w: WineDeposit) => callService('OTHER', `取酒：${w.productName}（${w.depositNo}）`)
 
 // ==================== 加钟确认（钟房，免登录，凭一次性令牌） ====================
 
@@ -250,18 +310,43 @@ export function confirmExtension(tenantId: Id, extToken: string) {
   })
 }
 
-// ==================== 会员资产（N 在做，先模拟） ====================
+// ==================== 我的资产 / 绑定会员 / 用券 ====================
 
 export interface MemberAssets {
-  storedValue: number
-  points: number
-  currency: string
-  timesCards: Array<{ id: string; name: string; remaining: number; total: number; expireDate: string }>
-  coupons: Array<{ id: string; name: string; desc: string; expireDate: string }>
+  memberId: Id
+  /** 在包房内时按本店币种的储值账户；没有账户或不在包房时为空 */
+  storedValue: { currency: string; principal: number; bonus: number; total: number } | null
+  cards: Array<{ id: Id; name: string; status: string; remainingTimes: number; totalTimes: number; expiresAtUtc?: string | number }>
+  points: { balance: number; available: number; nextExpiringPoints?: number | null; nextExpiringOn?: string | null }
+  coupons: Array<{
+    id: Id
+    couponNo: string
+    name: string
+    couponType: string
+    faceValue?: number
+    minSpend?: number
+    currency?: string
+    status: 'UNUSED' | 'USED' | 'EXPIRED' | 'REVOKED' | string
+    expiresAtUtc?: string | number
+  }>
 }
 
-/** TODO N：GET /app-api/member/assets（储值余额 = 交易储值账户；次卡、积分、券 = N） */
-export const getMemberAssets = () => mockDelay(mock.assets)
+/** 储值、次卡、积分、券（营销 / 会员 / 交易真实数据；在包房内时带上 room-token 才有储值） */
+export const getMemberAssets = () =>
+  request<MemberAssets>('/customer/member/assets', { auth: getCustomer()?.roomToken ? roomMemberAuth() : memberAuth(), api: 'app' })
+
+/** 把我（登录会员）绑到本包房当前消费：结账按会员价、可用券 / 次卡；已绑他人时被拒 */
+export const bindMemberToRoom = () =>
+  request<{ sessionId: Id; memberId: Id }>('/customer/room/bind-member', { method: 'POST', auth: roomMemberAuth(), api: 'app' })
+
+/** 结账中用券（账单须已开始结账、我须是本单绑定的会员） */
+export const redeemCoupon = (couponId: Id, idempotencyKey: string) =>
+  request<BillItem>('/customer/bill/redeem-coupon', {
+    method: 'POST',
+    body: { couponId, idempotencyKey },
+    auth: roomMemberAuth(),
+    api: 'app'
+  })
 
 export function isLoggedIn(): boolean {
   return !!getMember()
@@ -295,28 +380,32 @@ export interface MyBill {
 export const myBill = () => request<MyBill>('/trade/bill/my', { auth: roomAuth(), api: 'app' })
 
 export interface PrepayResult {
-  outTradeNo: string
+  orderNo: string
   amount: number
   currency: string
-  params: PayParams
+  status: PayOrder['status']
+  /** wx.requestPayment 参数；模拟通道带 mock = 'true'；支付单已不在支付中时为空 */
+  params: PayParams | null
 }
 
 export interface PayOrder {
-  outTradeNo: string
+  orderNo: string
   amount: number
   currency: string
-  status: 'CREATED' | 'PAID' | 'CLOSED'
+  status: 'PAYING' | 'SUCCESS' | 'CLOSED' | 'FAILED'
+  /** NONE / PENDING 待入账 / APPLIED 已入账 / REJECTED 账单已不能入账、已原路退款 */
+  applyStatus: 'NONE' | 'PENDING' | 'APPLIED' | 'REJECTED'
   applied: boolean
-  applyError?: string | null
+  autoRefundNo?: string | null
 }
 
-/** 下单（金额由后端按应收 − 已付计算）；同一次付款重试复用同一幂等键 */
+/** 下单（收银支付单 JSAPI，金额由后端按应收 − 已付 − 支付中计算）；同一次付款重试复用同一幂等键 */
 export const prepay = (idempotencyKey: string) =>
   request<PrepayResult>('/wx-pay/prepay', { method: 'POST', body: { idempotencyKey }, auth: roomAuth(), api: 'app' })
 
-export const payOrder = (outTradeNo: string) =>
-  request<PayOrder>('/wx-pay/order', { query: { outTradeNo }, auth: roomAuth(), api: 'app' })
+export const payOrder = (orderNo: string) =>
+  request<PayOrder>('/wx-pay/order', { query: { orderNo }, auth: roomAuth(), api: 'app' })
 
-/** 模拟支付成功（仅后端开了 moozu.debug.app-pay-enabled 且支付通道为 MOCK 时可用） */
-export const mockPayNotify = (outTradeNo: string) =>
-  request<PayOrder>('/wx-pay/mock/notify', { method: 'POST', body: { outTradeNo }, auth: roomAuth(), api: 'app' })
+/** 模拟付款成功（仅后端开了 moozu.debug.app-pay-enabled 且收银模块为模拟通道时可用） */
+export const mockPayNotify = (orderNo: string) =>
+  request<PayOrder>('/wx-pay/mock/notify', { method: 'POST', body: { orderNo }, auth: roomAuth(), api: 'app' })
