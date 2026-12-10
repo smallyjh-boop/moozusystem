@@ -103,6 +103,7 @@ import {
 } from '@/api/customer'
 import type { Id } from '@/api/request'
 import { t } from '@/locale'
+import { errorText } from '@/utils/errors'
 import { currentRoom } from './room-cache'
 
 const caps = ref<RoomCapabilities | null>(null)
@@ -123,15 +124,14 @@ const vocal = computed(() => queue.value?.state?.vocal || 'ACCOMPANIMENT')
 const pending = computed(() => queue.value?.pendingCount || 0)
 
 function fail(e: unknown) {
-  error.value = (e as Error).message
+  error.value = errorText(e)
 }
 
 onLoad(async () => {
   try {
     const room = await currentRoom(true)
     sessionId.value = room.sessionId
-    if (!room.sessionId) return
-    caps.value = await karaokeCapabilities(room.roomId)
+    caps.value = await karaokeCapabilities()
     await search()
     await refreshQueue()
   } catch (e) {
@@ -154,13 +154,13 @@ onUnload(stop)
 
 async function refreshQueue() {
   if (!sessionId.value) return
-  queue.value = await getQueue(sessionId.value)
+  queue.value = await getQueue()
 }
 
 async function search() {
   if (!sessionId.value) return
   try {
-    songs.value = (await searchSongs(sessionId.value, keyword.value.trim())).list
+    songs.value = (await searchSongs(keyword.value.trim())).list
   } catch (e) {
     fail(e)
   }
@@ -176,10 +176,10 @@ async function act(fn: () => Promise<unknown>, okMsg: string) {
   }
 }
 
-const add = (s: SongInfo) => act(() => addSong(sessionId.value!, s.songId), t('karaoke.added', { title: s.title }))
-const top = (entryId: string) => act(() => topSong(sessionId.value!, entryId), t('karaoke.topped'))
-const remove = (entryId: string) => act(() => removeSong(sessionId.value!, entryId), t('karaoke.removed'))
-const control = (a: PlaybackAction) => act(() => playbackControl(sessionId.value!, a), t('karaoke.sent'))
+const add = (s: SongInfo) => act(() => addSong(s.songId), t('karaoke.added', { title: s.title }))
+const top = (entryId: string) => act(() => topSong(entryId), t('karaoke.topped'))
+const remove = (entryId: string) => act(() => removeSong(entryId), t('karaoke.removed'))
+const control = (a: PlaybackAction) => act(() => playbackControl(a), t('karaoke.sent'))
 </script>
 
 <style scoped>

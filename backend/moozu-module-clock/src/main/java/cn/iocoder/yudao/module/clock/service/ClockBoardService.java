@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.clock.dal.mysql.ClockAuditMapper;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockCommissionMapper;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockExtensionMapper;
 import cn.iocoder.yudao.module.clock.dal.mysql.ClockOrderMapper;
+import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
+import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
 import org.springframework.stereotype.Service;
@@ -36,6 +38,8 @@ public class ClockBoardService {
     private ClockAuditMapper auditMapper;
     @Resource
     private ClockContext ctx;
+    @Resource
+    private RoomMapper roomMapper;
 
     /** 看板上的一个技师 */
     @Data
@@ -59,6 +63,9 @@ public class ClockBoardService {
         private Long orderId;
         private Long sessionId;
         private Long roomId;
+        /** 包房号 / 包房名（技师端显示，moozu-module-app 追加） */
+        private String roomNo;
+        private String roomName;
         private Long seatId;
         private String itemName;
         private String status;
@@ -117,6 +124,11 @@ public class ClockBoardService {
         c.setOrderId(o.getId());
         c.setSessionId(o.getSessionId());
         c.setRoomId(o.getRoomId());
+        RoomDO room = o.getRoomId() == null ? null : roomMapper.selectById(o.getRoomId());
+        if (room != null) {
+            c.setRoomNo(room.getRoomNo());
+            c.setRoomName(room.getName());
+        }
         c.setSeatId(o.getSeatId());
         c.setItemName(o.getItemName());
         c.setStatus(o.getStatus());

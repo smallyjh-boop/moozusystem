@@ -1,80 +1,114 @@
 <template>
   <view class="container">
-    <view v-if="error" class="error">{{ error }}</view>
-    <view v-if="bill" class="card">
-      <view v-if="bill.demo" class="demo-banner">{{ t('common.demoData') }}</view>
+    <view v-if="error" class="error" data-testid="bill-error">{{ error }}</view>
+    <view v-if="bill" class="card" data-testid="bill-card">
       <view class="row">
         <text class="card-title">{{ t('bill.title') }}</text>
-        <text class="tag">{{ t('bill.status.' + bill.status) }}</text>
+        <text class="tag" data-testid="bill-status">{{ t('bill.status.' + bill.status) }}</text>
       </view>
-      <view v-for="it in bill.items" :key="it.id" :class="['row', 'item', { reversal: !!it.reversalOf }]">
+      <view v-for="it in bill.items" :key="it.id" :class="['row', 'item', { reversal: !!it.reversesItemId }]">
         <view>
           <text>{{ it.name }}</text>
           <text class="muted"> ×{{ it.quantity }}</text>
-          <text v-if="it.reversalOf" class="tag rev">{{ t('bill.reversal') }}</text>
+          <text v-if="it.reversesItemId" class="tag rev">{{ t('bill.reversal') }}</text>
         </view>
         <text>{{ money(it.amount, bill.currency) }}</text>
       </view>
       <view v-if="!bill.items.length" class="muted">{{ t('bill.empty') }}</view>
       <view class="row total">
-        <text>{{ t('bill.total') }}</text>
-        <text class="amount">{{ money(bill.totalAmount, bill.currency) }}</text>
+        <text>{{ bill.amountDue !== null ? t('bill.amountDue') : t('bill.total') }}</text>
+        <text class="amount" data-testid="bill-total">{{ money(bill.amountDue ?? bill.itemsTotal, bill.currency) }}</text>
       </view>
       <view class="row">
         <text class="muted">{{ t('bill.paid') }}</text>
         <text class="muted">{{ money(bill.paidAmount, bill.currency) }}</text>
       </view>
-      <text class="muted">{{ t('bill.roomFeeHint') }}</text>
+      <text v-if="bill.status === 'OPEN'" class="muted">{{ t('bill.roomFeeHint') }}</text>
     </view>
 
-    <view v-if="bill && due > 0 && !paid" class="card">
-      <view class="demo-banner">{{ t('common.mockApi') }}</view>
+    <view v-if="bill && bill.status === 'SETTLING' && due > 0 && !paid" class="card">
       <text class="card-title">{{ t('bill.payTitle') }}</text>
-      <view
-        v-for="c in channels"
-        :key="c"
-        :class="['row', 'channel', { active: channel === c }]"
-        @click="channel = c"
-      >
-        <text>{{ t('bill.channel.' + c) }}</text>
-        <text v-if="channel === c">✓</text>
+      <view class="row">
+        <text>{{ t('bill.channel.WXPAY') }}</text>
+        <text>✓</text>
       </view>
-      <view class="btn" @click="pay">{{ t('bill.pay', { amount: money(due, bill.currency) }) }}</view>
+      <view v-if="mockPay" class="demo-banner">{{ t('bill.mockPay') }}</view>
+      <view :class="['btn', { 'btn-disabled': paying }]" data-testid="bill-pay" @click="pay">
+        {{ paying ? t('common.loading') : t('bill.pay', { amount: money(due, bill.currency) }) }}
+      </view>
     </view>
-    <view v-if="paid" class="card ok">{{ t('bill.paySuccess') }}</view>
+    <view v-if="paid" class="card ok" data-testid="bill-paid">{{ t('bill.paySuccess') }}</view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
-import { getBill, payBill, type BillView } from '@/api/customer'
-import { locale, money, t } from '@/locale'
-import { currentRoom } from './room-cache'
+import { onShow } from '@dcloudio/uni-app'
+import { mockPayNotify, myBill, payOrder, prepay, type MyBill, type PayOrder } from '@/api/customer'
+import { getCustomer } from '@/api/context'
+import { newIdempotencyKey } from '@/api/request'
+import { requestPayment, wxConfig } from '@/api/wx'
+import { money, t } from '@/locale'
+import { errorText } from '@/utils/errors'
 
-const bill = ref<BillView | null>(null)
+const bill = ref<MyBill | null>(null)
 const error = ref('')
 const paid = ref(false)
-// 渠道按地区：泰国 PromptPay；TODO 由门店配置的支付通道（M）决定
-const channels = computed(() => (locale.value === 'th' ? ['PROMPTPAY', 'CARD'] : ['WXPAY', 'ALIPAY']))
-const channel = ref('WXPAY')
-const due = computed(() => (bill.value ? bill.value.totalAmount - bill.value.paidAmount : 0))
+const paying = ref(false)
+const mockPay = ref(false)
+/** 同一次付款（含失败重试）复用同一幂等键；付款成功后换新 */
+let payKey = newIdempotencyKey('pay').slice(0, 40)
+const due = computed(() => (bill.value && bill.value.amountDue !== null ? bill.value.amountDue - bill.value.paidAmount : 0))
 
-onLoad(async () => {
+async function load() {
+  error.value = ''
   try {
-    const room = await currentRoom(true)
-    bill.value = await getBill(room.sessionId)
-    channel.value = channels.value[0]
+    bill.value = await myBill()
+    const c = getCustomer()
+    if (c) mockPay.value = (await wxConfig(c.tenantId)).payGateway === 'MOCK'
   } catch (e) {
-    error.value = (e as Error).message
+    error.value = errorText(e)
   }
-})
+}
+
+onShow(load)
+
+async function waitPaid(outTradeNo: string): Promise<PayOrder> {
+  for (let i = 0; i < 10; i++) {
+    const o = await payOrder(outTradeNo)
+    if (o.status === 'PAID') return o
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  throw new Error(t('bill.payPending'))
+}
 
 async function pay() {
-  if (!bill.value) return
-  // 顾客端不能自行结账：真实流程需店员先"开始结账"生成房费后，顾客按应收付款（M 的支付通道）
-  await payBill(bill.value.billId, due.value, channel.value)
-  paid.value = true
+  if (paying.value) return
+  paying.value = true
+  error.value = ''
+  try {
+    const r = await prepay(payKey)
+    let order: PayOrder
+    if (r.params.mock) {
+      // 后端模拟支付通道：不调微信，直接触发模拟回调（仅开发环境的调试接口）
+      order = await mockPayNotify(r.outTradeNo)
+    } else {
+      await requestPayment(r.params)
+      order = await waitPaid(r.outTradeNo)
+    }
+    if (order.applyError) {
+      error.value = t('bill.payNeedRefund')
+    } else {
+      paid.value = true
+      payKey = newIdempotencyKey('pay').slice(0, 40)
+    }
+    // 付清后会话结束、令牌失效：账单停留在最后一次的结果
+    bill.value = await myBill().catch(() => bill.value)
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    paying.value = false
+  }
 }
 </script>
 
@@ -96,15 +130,6 @@ async function pay() {
 }
 .amount {
   color: #e5484d;
-}
-.channel {
-  border: 1px solid #ece8f7;
-  border-radius: 8px;
-  padding: 10px;
-  margin: 6px 0;
-}
-.channel.active {
-  border-color: #6b4fbb;
 }
 .ok {
   color: #1a9b5b;

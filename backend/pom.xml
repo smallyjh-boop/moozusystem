@@ -30,6 +30,7 @@
         <module>moozu-module-pay</module>
         <module>moozu-module-service</module>
         <module>moozu-module-marketing</module>
+        <module>moozu-module-app</module>
     </modules>
 
     <name>${project.artifactId}</name>

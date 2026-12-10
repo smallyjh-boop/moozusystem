@@ -1,20 +1,25 @@
 /**
  * 两端的本地上下文（uni 存储，H5 / 小程序通用）。
- * - 顾客端：扫包房码得到 租户 / 门店 / 包房 + 包房码令牌；
+ * - 顾客端：扫码得到租户（scene 里带）→ 顾客会话令牌（room-token，只能操作本包房当前会话）；
+ *   微信登录后有顾客登录令牌（member-token，品牌级）。
  * - 技师端：芋道账号登录令牌 + 当前门店。
  */
 import type { Id, RequestAuth } from './request'
 
 export interface CustomerContext {
   tenantId: Id
-  storeId: Id
-  roomId: Id
-  /** 包房二维码里的令牌（TODO 后端提供 /app-api 顾客扫码会话接口后换成顾客会话令牌） */
-  roomCode?: string
-  /** 开发桥接：员工令牌（仅 VITE_CUSTOMER_STAFF_BRIDGE=true 时使用） */
-  staffToken?: string
-  /** 定位码（扫到的是走廊里的定位码时带上，地图显示"你在这里"） */
+  /** 顾客会话令牌（扫包房码换取） */
+  roomToken?: string
+  roomExpiresAt?: number
+  /** 定位码（扫走廊定位码进入时带上，地图显示"你在这里"） */
   locator?: string
+}
+
+export interface MemberContext {
+  tenantId: Id
+  memberToken: string
+  needPhone: boolean
+  registered: boolean
 }
 
 export interface TechContext {
@@ -27,25 +32,43 @@ export interface TechContext {
 }
 
 const K_CUSTOMER = 'moozu.customer'
+const K_MEMBER = 'moozu.member'
 const K_TECH = 'moozu.tech'
-
-export function bridgeEnabled(): boolean {
-  return import.meta.env.VITE_CUSTOMER_STAFF_BRIDGE === 'true'
-}
 
 export function getCustomer(): CustomerContext | null {
   const v = uni.getStorageSync(K_CUSTOMER)
   return v ? (v as CustomerContext) : null
 }
 
-export function setCustomer(ctx: CustomerContext) {
-  uni.setStorageSync(K_CUSTOMER, ctx)
+export function setCustomer(ctx: CustomerContext | null) {
+  if (ctx) uni.setStorageSync(K_CUSTOMER, ctx)
+  else uni.removeStorageSync(K_CUSTOMER)
 }
 
-export function customerAuth(): RequestAuth {
+export function getMember(): MemberContext | null {
+  const v = uni.getStorageSync(K_MEMBER)
+  return v ? (v as MemberContext) : null
+}
+
+export function setMember(ctx: MemberContext | null) {
+  if (ctx) uni.setStorageSync(K_MEMBER, ctx)
+  else uni.removeStorageSync(K_MEMBER)
+}
+
+/** 顾客会话请求：tenant-id + room-token */
+export function roomAuth(): RequestAuth {
   const c = getCustomer()
-  if (!c) throw new Error('no customer context')
-  return { tenantId: c.tenantId, storeId: c.storeId, token: bridgeEnabled() ? c.staffToken : undefined }
+  if (!c || !c.roomToken) throw new Error('no room token')
+  return { tenantId: c.tenantId, headers: { 'room-token': c.roomToken } }
+}
+
+/** 登录相关请求：tenant-id + member-token（未登录时只带租户） */
+export function memberAuth(tenantId?: Id): RequestAuth {
+  const m = getMember()
+  const tenant = tenantId ?? m?.tenantId ?? getCustomer()?.tenantId
+  const headers: Record<string, string> = {}
+  if (m && String(m.tenantId) === String(tenant)) headers['member-token'] = m.memberToken
+  return { tenantId: tenant, headers }
 }
 
 export function getTech(): TechContext | null {

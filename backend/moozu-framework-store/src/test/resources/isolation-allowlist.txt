@@ -76,6 +76,8 @@ cn.iocoder.yudao.module.store.service.staff.StoreAccessCheckerImpl#getAccessible
 cn.iocoder.yudao.module.clock.service.ClockOrderService#confirmByToken 顾客扫码确认加钟时不知道门店：按令牌摘要（192 位随机令牌的 SHA-256，租户内唯一索引）跨门店定位加钟请求，仍受租户隔离（必须带 tenant-id）；定位后立即用 StoreUtils.execute(该请求的门店) 处理
 cn.iocoder.yudao.module.roomsvc.service.SvcGuestService#withGuest 顾客扫码点单免登录、请求不带门店：按会话令牌摘要（192 位随机令牌的 SHA-256，租户内唯一索引）跨门店定位令牌，仍受租户隔离与行级安全（必须带 tenant-id）；定位后立即用 StoreUtils.execute(令牌的门店) 处理，只能访问令牌绑定的会话
 cn.iocoder.yudao.module.roomsvc.service.ReservationService#onDepositPaid 定金支付通道回调（已验签）不带门店：按支付单号跨门店定位预订，仍受租户隔离与行级安全（必须带 tenant-id）；定位后立即用 StoreUtils.execute(预订的门店) 处理
+cn.iocoder.yudao.module.clock.service.ClockOrderService#previewByToken 顾客确认加钟前预览（moozu-module-app 调用）：与 confirmByToken 相同，按令牌摘要跨门店定位加钟请求，仍受租户隔离；定位后用 StoreUtils.execute(该请求的门店) 读钟单，只读
+cn.iocoder.yudao.module.app.controller.app.CustomerPayController#notify 微信支付回调不带租户头：租户编号在回调地址里（/app-api/wx-pay/notify/{租户}），验签解密通过后用 TenantUtils.execute(该租户) 处理，商户单号里的门店再用 StoreUtils.execute 切换；伪造租户编号时验签不过或按单号查不到
 
 # ===================== moozu 平台运营（moozu-module-platform） =====================
 cn.iocoder.yudao.module.platform.dal.dataobject.PlanDO#* 平台级表（无 tenant_id）：套餐权益；品牌侧接口按 brand_tenant_id = 当前租户显式过滤

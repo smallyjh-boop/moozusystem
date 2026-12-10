@@ -50,6 +50,8 @@ public class BillService {
 
     public static final String PAY_CASH = "CASH";
     public static final String PAY_STORED_VALUE = "STORED_VALUE";
+    /** 微信支付（小程序内付款，moozu-module-app 回调后写入；合并时并入 M 的支付通道） */
+    public static final String PAY_WXPAY = "WXPAY";
 
     @Resource
     private BillMapper billMapper;
@@ -266,7 +268,7 @@ public class BillService {
      */
     public BillPaymentDO pay(Long billId, String method, long amount, Long svAccountId, boolean proxyPay,
                              String idempotencyKey) {
-        if (!PAY_CASH.equals(method) && !PAY_STORED_VALUE.equals(method)) {
+        if (!PAY_CASH.equals(method) && !PAY_STORED_VALUE.equals(method) && !PAY_WXPAY.equals(method)) {
             throw exception(PAY_METHOD_INVALID, method);
         }
         return doPay(billId, method, amount, svAccountId, proxyPay, idempotencyKey, null, null);

@@ -1,7 +1,6 @@
 <template>
   <view class="container">
     <view v-if="error" class="error">{{ error }}</view>
-    <view v-if="demo" class="demo-banner">{{ t('common.demoData') }}</view>
 
     <view class="card">
       <text class="card-title">{{ t('map.findRoom') }}</text>
@@ -59,6 +58,7 @@ import {
 } from '@/api/customer'
 import { getCustomer } from '@/api/context'
 import { t } from '@/locale'
+import { errorText } from '@/utils/errors'
 import { currentRoom } from './room-cache'
 
 const maps = ref<CustomerFloorMap[]>([])
@@ -71,7 +71,6 @@ const guide = ref('')
 const here = ref<(MapLocator & { floorId: string | number }) | null>(null)
 const error = ref('')
 const loading = ref(true)
-const demo = ref(false)
 
 const current = computed(() => maps.value[active.value])
 const hereOnCurrent = computed(() =>
@@ -81,7 +80,6 @@ const hereOnCurrent = computed(() =>
 onLoad(async () => {
   try {
     room.value = await currentRoom()
-    demo.value = !!room.value.demo
     maps.value = await listCustomerFloorMaps()
     const idx = maps.value.findIndex((m) => String(m.floorId) === String(room.value?.floorId))
     active.value = idx >= 0 ? idx : 0
@@ -93,7 +91,7 @@ onLoad(async () => {
       await locate()
     }
   } catch (e) {
-    error.value = (e as Error).message
+    error.value = errorText(e)
   } finally {
     loading.value = false
   }
@@ -126,11 +124,11 @@ async function locate() {
   if (!code) return
   try {
     const r = await resolveLocator(code)
-    here.value = { ...r.locator, floorId: r.locator.floorId }
-    const idx = maps.value.findIndex((m) => String(m.floorId) === String(r.locator.floorId))
+    here.value = { code: r.code, name: r.name, x: r.x, y: r.y, headingDeg: r.headingDeg, floorId: r.floorId }
+    const idx = maps.value.findIndex((m) => String(m.floorId) === String(r.floorId))
     if (idx >= 0) active.value = idx
   } catch (e) {
-    error.value = (e as Error).message
+    error.value = errorText(e)
   }
 }
 
