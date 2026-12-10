@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.util.UrlPathHelper;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.edge.enums.EdgeErrorCodes.STORE_LEASE_HELD_BY_GATEWAY;
@@ -37,7 +38,7 @@ public class EdgeLeaseGuardInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         TradeOrigin.clear();
-        if (!"POST".equalsIgnoreCase(request.getMethod()) || !isGuarded(request.getRequestURI())) {
+        if (!"POST".equalsIgnoreCase(request.getMethod()) || !isGuarded(UrlPathHelper.defaultInstance.getPathWithinApplication(request))) {
             return true;
         }
         Long storeId = StoreContextHolder.getStoreId();

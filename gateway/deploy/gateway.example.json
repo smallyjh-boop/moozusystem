@@ -23,5 +23,6 @@
   "pricing": { "defaultPerHour": 6000, "perHour": { "KTV_MEDIUM": 6000 } },
   "dataDir": "/var/lib/moozu-gateway",
   "listen": "0.0.0.0:8090",
+  "localApiToken": "<收银台调用本地接口的口令，至少 16 位随机串；监听非本机地址时必填>",
   "firmwareVersion": "1.0.0"
 }

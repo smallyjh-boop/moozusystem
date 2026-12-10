@@ -77,6 +77,9 @@
 - [x] B2：补后端接口并接到前端｜交易 `/trade/bill/page`（按营业日列账单，只读）；收银支付单 / 退款 / 团购按营业日分页；可退余额按收款即时计算（未退过款也能查，防超退不变）；预订手动标记爽约（权限 + 原因 + 经理强制、定金按配置没收 / 退回、审计表）；隐藏芋道基线支付订单 / 退款订单菜单；顾客端点歌权限（无权限隐藏控制按钮，绑定本单后令牌补记会员）；管理后台按营业日选账单、日期框默认门店营业日、预订标记爽约｜Flyway `V3.9.1`（菜单 901700–901701）｜验收：`api_gaps_b2_e2e.py` 53 项 + pay / service / app / rule_confirm 回归，admin-a2 冒烟 24 步、小程序冒烟含点歌权限
 - [x] C1：收尾遗留｜删除包房前查开台会话 / 进行中钟单（SPI `RoomUsageChecker`，开台锁包房行）；删除楼层清地图草稿、已发布版标记失效、删定位码；并房会话的到店预订随主会话完成（交易只读 `RoomSessionQueryApi`）；删 3 张废弃表；品牌级爽约次数 `/service/reservation/no-show-stats`；小程序点单行间隔｜Flyway `V3.9.3`｜验收：api_gaps_b1 68 / floor_map 64 / service 68 / app 61
 
+- [x] E2：上线前安全审查｜报告 `docs/security-review.md`（问题清单 + 修复状态 + 依赖漏洞 + 上线清单）；修：启动安全闸（默认 local 配置 / 调试开关 / 模拟登录 / 开发密钥 / 种子演示账号）、URL 编码路径绕过租户越权与代登录 / 订阅 / 租约守卫、网关本地接口口令、访问日志脱敏、actuator 收紧｜验收：`security_e2e.py` 11 项 + platform / offline_drill / store_isolation / trade_concurrency / device / app / service 回归，隔离与改动模块测试、`gateway go test`
+  - 剩余：网关 Go 工具链升级、前端运行时依赖升级（D4 合入后）、网关一机一证（替代明文员工令牌与共享租约密钥）、幂等重放校验请求内容
+
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

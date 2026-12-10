@@ -10,6 +10,7 @@ import cn.iocoder.yudao.module.platform.service.billing.SubscriptionStatusServic
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.time.Instant;
 import java.util.Map;
@@ -56,7 +57,8 @@ public class SubscriptionGuardInterceptor implements HandlerInterceptor {
         if (tenantId == null || tenantGuard.isPlatformTenant(tenantId)) {
             return true;
         }
-        String uri = request.getRequestURI();
+        // 用解码、规范化后的路径（与路由一致）：原始 URI 里 /admin-api/%6Baraoke/... 会绕过按前缀的功能键与只读判断
+        String uri = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         for (Map.Entry<String, String> e : properties.getEntitlement().getPathFeatures().entrySet()) {
             if (uri.startsWith(e.getKey())) {
                 entitlementApi.checkFeature(e.getValue());

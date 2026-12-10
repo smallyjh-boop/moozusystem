@@ -58,7 +58,9 @@ public class ApiAccessLogFilter extends ApiRequestFilter {
             "oldPassword", "newPassword", // 修改密码
             "secret", "clientSecret", "client_secret", // OAuth2 客户端、社交客户端
             "apiKey", "apiSecret", // 短信渠道
-            "accessKey", "accessSecret", "privateKey", "privateKeyPassphrase"}; // 文件存储
+            "accessKey", "accessSecret", "privateKey", "privateKeyPassphrase", // 文件存储
+            // moozu 补丁：手机号明文、经理授权码、加钟确认令牌、子商户密钥等不得进访问日志（infra_api_access_log）
+            "mobile", "phone", "contactPhone", "contactMobile", "authCode", "extToken", "secretKey", "apiV3Key"};
 
     private final String applicationName;
 
