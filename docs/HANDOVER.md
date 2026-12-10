@@ -270,6 +270,27 @@
     - 规则确认单（`moozu-module-store`：`RuleSheetService`、`RuleSheetController` `/store/rule-sheet/get|confirm|confirm/list|confirm/get|export`，表 `moozu_rule_confirm`、`moozu_rule_confirm_item` 租户级只追加；确认带查看时的摘要，规则被改过则拒绝；门店确认用 `scope_store_id`，只在本店上下文可见）；Flyway `V3.8.0__moozu_rule_confirm.sql`（菜单 901600–901602，错误码 1_100_016）；前端 `frontend/admin/src/views/moozu/rules/`（分类表格、品牌层 / 门店层分开改、确认整单、确认记录、打印预览），冒烟 `smoke/rules.cjs`
     - 文档：`docs/PRODUCT-DECISIONS.md` 改为"行业默认值 + 可调整层级 + 配置键"，平台计费类（11–20）注明不进确认单
     - 验收（48089 / moozu_r1 / Redis 13）：`rule_confirm_e2e.py` 45 项；受影响端到端 clock 72、audit_report 59、marketing 74、pay 87、service 63、app 59、config_cancel 42、karaoke 51 全部通过；CI 同款全部模块单元测试 + 隔离扫描 / 建表规范 / ArchUnit 通过；`pnpm build` 通过，Playwright 冒烟（打开确认单、改品牌值、门店覆盖、确认整单、打印预览）控制台无报错
+  - 子任务 D3（2026-12-10）：真实外部通道客户端（默认都不启用，拿到账号改配置即可上线；不改通道接口签名、不动微信支付代码）
+    - 支付宝服务商（ISV）`moozu-module-pay` 新目录 `channel/alipay/`：`AlipayChannelClient`（实现 `MoozuPayChannelClient`）、`AlipaySigner`（RSA2 签名 / 验签、响应原文提取、证书 SN）、`AlipayProperties`（`moozu.pay.alipay.*`）、`AlipayChannelConfiguration`（`mode=REAL` 才加载，默认 MOCK）。JDK HttpClient 直连网关 + 自行签名，不引入 alipay-sdk-java（依赖重：fastjson、commons-logging 等）
+      - 主扫 `alipay.trade.precreate`；被扫 `alipay.trade.pay`（10003 / 20000 / 超时 → 按 `micropay-poll-interval-millis × micropay-poll-times`（默认 3 秒 × 10）轮询查询 → 仍未付则 `alipay.trade.cancel`，retry_flag=Y 最多重试 3 次，撤销失败抛通道异常 = 支付单保持支付中由补单收尾）；小程序 / JSAPI `alipay.trade.create`（product_code=JSAPI_PAY、op_app_id、buyer_open_id，2088 开头传 buyer_id；payParams.tradeNO 给 `my.tradePay`）；查询（ACQ.TRADE_NOT_EXIST → NOT_FOUND）、关单（已付返回 false）、退款（out_request_no = 本地退款单号；fund_change=N 以退款查询为准；20000 → PROCESSING）、退款查询（查不到 = FAILED，调用方用同一单号重发）、分账 `alipay.trade.order.settle`；对账单 `alipay.data.dataservice.bill.downloadurl.query` → 下载 zip → GBK CSV 业务明细 → `StatementLine`（交易 → PAY，退款 → REFUND，金额取绝对值；isp.bill_not_exist → 空）
+      - 同步响应验签：取 `xxx_response` 节点原文（按字符扫描，不重新序列化）用支付宝公钥验；只有 40001/40002/40006 网关错误允许不带签名。证书模式请求带 `app_cert_sn` / `alipay_root_cert_sn`（根证书只算 sha1/sha256WithRSA 的证书），响应 `alipay_cert_sn` 与本地不符报"证书已更换"
+      - 异步通知：form 参数去 sign / sign_type 排序验签 + 校验 `app_id` = 服务商应用、`seller_id` = 子商户 PID；TRADE_SUCCESS / TRADE_FINISHED → SUCCESS，TRADE_CLOSED → CLOSED；应答 `success`
+      - 凭据：服务商级（app-id、应用私钥、支付宝公钥或三张证书）只从环境变量 / 挂载文件读；子商户级在收银"子商户配置"里填：子商户号 = 商户 PID（2088…），密钥 = `app_auth_token`（沿用 AES-256-GCM 加密落库）。金额分 ⇄ 元只用 BigDecimal；只支持人民币
+      - 与模拟通道同时加载时真实通道优先（`Ordered.HIGHEST_PRECEDENCE`，`MoozuPayChannelRegistry` 用 orderedStream 取第一个）
+    - 触达通道 `moozu-module-marketing` 新目录 `channel/real/`（配置 `moozu.marketing.touch.*`，`RealTouchChannelConfiguration` 按 mode=REAL 加载，排序 `HIGHEST_PRECEDENCE + 10` 在模拟通道前；未接真实实现的通道（如 MINI_APP 未开 REAL 时）仍走模拟；频控 / 退订逻辑在 `MktTouchService` 未改）：
+      - `TencentSmsTouchChannel`：腾讯云短信 API 3.0 SendSms（2021-01-11），TC3-HMAC-SHA256 签名自行实现（不引入 tencentcloud-sdk-java）；号码 E.164（+86…）
+      - `AliyunSmsTouchChannel`：阿里云 dysmsapi SendSms（2017-05-25），RPC 签名 V1（HMAC-SHA1，已用官方文档示例向量校验）；大陆号码不带区号、境外 区号+号码
+      - 短信"模板 + 参数"：`template-param-mode=CONTENT`（默认，模板唯一变量放整段营销文案，阿里云变量名 `template-param-name` 默认 content）或 `NONE`（固定文案模板不传参）
+      - `WecomTouchChannel`：应用消息（gettoken 缓存到过期前 5 分钟，40001/40014/42001 刷新重试一次；收件地址 = 成员 UserID，多个用 `|`；invaliduser 非空算失败）+ 群机器人 webhook（收件地址写 `@robot`）；只配机器人时其他地址一律失败（不把会员消息发进群）
+      - 失败（超时、错误码）一律返回失败结果不抛异常，常见错误码映射中文原因；日志只记脱敏手机号，密钥不进 URL 日志 / 报错
+    - 测试：`AlipayChannelClientContractTest`（20 个，本地 HttpServer 假网关校验请求签名 / 公共参数 / biz_content，覆盖下单、被扫轮询与撤销、JSAPI、查询关单、退款四种结果、分账、通知验签与篡改 / 他人应用 / 他人子商户 / 伪造、响应篡改、超时、缺配置不泄密钥、GBK zip 对账单、keytool 生成证书的证书模式）；`RealTouchChannelContractTest`（14 个：假服务端独立重算 TC3 / 阿里云签名比对、错误码映射、超时、企业微信令牌缓存与过期刷新、机器人、配置加载与 fail-fast、排在模拟通道前）
+    - 验收（48091 / moozu_d3 / Redis 14，`PLATFORM_PORT=48091 PLATFORM_DB=moozu_d3 PLATFORM_REDIS_DB=14 start_platform_server.sh`）：pay / marketing 模块全部测试、隔离扫描 + ArchUnit 通过；模拟模式 `pay_e2e.py` 86 项、`marketing_e2e.py` 74 项全部通过
+    - 上线所需资料与切换步骤：
+      - 支付宝 ISV：①开放平台第三方应用 APPID；②应用私钥（PKCS#8）；③公钥模式：支付宝公钥 / 证书模式：应用公钥证书、支付宝公钥证书、支付宝根证书；④每个商户扫码授权后得到的 `app_auth_token` + 商户 PID；⑤公网 HTTPS 回调地址（`moozu.pay.notify-base-url`，回调路径 `/admin-api/pay/notify/ALIPAY/{租户}/{门店}`）；⑥（可选）服务商 PID 填 `sys-service-provider-id` 返佣。步骤：环境变量 `MOOZU_ALIPAY_APP_ID`、`MOOZU_ALIPAY_PRIVATE_KEY`（或 `private-key-path`）、`MOOZU_ALIPAY_SIGN_MODE`=PUBLIC_KEY + `MOOZU_ALIPAY_PUBLIC_KEY`，或 CERT + `MOOZU_ALIPAY_APP_CERT_PATH` / `MOOZU_ALIPAY_CERT_PATH` / `MOOZU_ALIPAY_ROOT_CERT_PATH` → 收银"子商户配置"里每个品牌 / 门店填 ALIPAY 子商户号 = PID、密钥 = app_auth_token → `MOOZU_ALIPAY_MODE=REAL` 重启（缺配置会启动失败并说明缺哪项）→ 1 分钱主扫 / 被扫 / 退款 / 次日对账单冒烟。生产保持 `moozu.pay.mock-channels-enabled=false`
+      - 腾讯云短信：SecretId / SecretKey（建议子账号只授 sms 权限）、短信应用 SdkAppId、已审核签名、已审核模板 ID（营销类模板含一个变量或固定文案）。环境变量 `MOOZU_TENCENT_SMS_*` + `MOOZU_SMS_PROVIDER=TENCENT` + `MOOZU_SMS_MODE=REAL`
+      - 阿里云短信：AccessKey ID / Secret（RAM 子账号只授短信权限）、已审核签名、模板 CODE（及变量名）。环境变量 `MOOZU_ALIYUN_SMS_*` + `MOOZU_SMS_PROVIDER=ALIYUN` + `MOOZU_SMS_MODE=REAL`
+      - 企业微信：应用消息需 corpId、自建应用 AgentId 与 Secret（并把服务器出口 IP 加入应用可信 IP）；群机器人需 webhook key。环境变量 `MOOZU_WECOM_CORP_ID` / `MOOZU_WECOM_AGENT_ID` / `MOOZU_WECOM_SECRET` / `MOOZU_WECOM_ROBOT_KEY` + `MOOZU_WECOM_MODE=REAL`
+      - 切 REAL 后在本机关掉 `moozu.marketing.mock-channel.enabled` 可确认不会回落到模拟通道（MINI_APP 需同时开 `moozu.app.wechat.mode=REAL`）
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -283,6 +304,12 @@
   - 新增"门店 / 品牌可能想不一样"的规则：在模块的 `*ConfigKeys` 登记并 `.withMeta(分类, 中文名, 条目编号)`，确认单自动出现；不加 withMeta 的会落到"其他"分类、名字显示为键
   - （已解决）`frontend/admin/.env` 被根 `.gitignore` 忽略：主线已把公共开关（租户登录、关闭接口加密，不含密钥）补进已跟踪的 `.env.<mode>`；冒烟脚本登录时显式填写租户 / 账号 / 密码
   - 第 32 条 ORIGINAL_DAY 口径：退款冲减原营业日，需重跑原营业日的日报才会反映
+- 真实外部通道（D3）：
+  - 支付宝分账后退款：支付宝没有独立"分账回退"，`profitShareReturn` 直接报错（需在退款请求里带 refund_royalty_parameters，本期不做）→ 支付宝订单分账后退款会停在"处理中"，需人工；上线前确认是否用支付宝分账
+  - 支付宝对账单按自然日（北京时间）出，本地按营业日比对：跨零点营业的单会在两天里出现差异（微信同理），后续需要按完成时间做口径转换
+  - 被扫轮询在收银请求线程里同步等待（默认最多约 30 秒）；收银台前端超时应 ≥ 35 秒
+  - 营销活动对会员的 WECOM 地址是微信 openid，企业微信应用消息只能发本企业成员 → 会员营销走企业微信需"客户联系"接口（未做）；当前企业微信通道适合员工 / 店长通知
+  - 短信营销模板需运营商审核：CONTENT 模式把整段文案放进一个变量，部分模板类型对变量长度有限制，上线前按实际审核通过的模板调整（必要时改 NONE 固定文案）
 - 收银（M）：- 收银（M）：
   - 本地跑：`PAY_WORK_DIR=<目录> backend/scripts/e2e/start_pay_server.sh`（48085 / moozu_m / Redis 9），`BASE_URL=http://127.0.0.1:48085 python3 -I backend/scripts/e2e/pay_e2e.py`；需要 `moozu.pay.secret-key`（application-local 有开发值，环境变量 MOOZU_PAY_SECRET_KEY），为空则不能保存 / 使用商户密钥
   - 模拟平台状态在内存：重启后之前的模拟订单 / 券码没了（查询返回 NOT_FOUND，本地单保持支付中）；多节点下调试接口与通道不在同一进程会对不上，只用于单机演练
@@ -417,6 +444,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- D3 真实外部通道：`moozu-module-pay/src/main/java/.../pay/channel/alipay/`（新）+ 测试 `channel/alipay/AlipayChannelClientContractTest`；`moozu-module-marketing/src/main/java/.../marketing/channel/real/`（新）+ 测试 `channel/real/RealTouchChannelContractTest`；`yudao-server/src/main/resources/application-local.yaml`（`moozu.pay.alipay`、`moozu.marketing.touch`，默认 MOCK）；CLAUDE.md、PLAN.md、HANDOVER.md
 - C4 播放盒外壳：`playerbox-shell/`（新目录）、CLAUDE.md、PLAN.md、HANDOVER.md
 - C1 收尾：`moozu-module-store`（新 `api/room/RoomUsageChecker`；`RoomServiceImpl`、`FloorMapService`、`FloorMapDO`、`FloorMapMapper`、`ErrorCodeConstants` 1_100_009_000；测试 `ApiGapsB1StoreTest`、H2 建表）；`moozu-module-trade`（新 `api/RoomSessionQueryApi`、`service/session/RoomSessionQueryApiImpl`、`TradeRoomUsageChecker`；`RoomSessionService.insertSegment`）；`moozu-module-clock`（新 `ClockRoomUsageChecker`）；`moozu-module-service`（`ReservationSessionListener`、`ReservationService.noShowStats`、`ReservationMapper`、`SvcReservationController /no-show-stats`、测试、H2 脚本）；Flyway `V3.9.3__moozu_drop_deprecated.sql`；`isolation-allowlist.txt`、`schema-conventions.txt`；e2e `api_gaps_b1` / `floor_map` / `service` / `app`；`frontend/admin`（`api/moozu/service.ts`、`views/service/reservation/index.vue`）；`frontend/miniapp/src/pages-customer/service.vue`；CLAUDE.md、PLAN.md
 - B1 补后端接口：`moozu-module-store`（新 `api/room/RoomSeatUsageChecker`；`RoomController`、`StoreController`、`LegalEntityController`；`RoomService(Impl)`、`StoreService(Impl)`；Mapper：`StoreFloorMapper`、`RoomMapper`、`RoomSeatMapper`、`StoreMapper`、`LegalEntityMapper`；VO：`FloorSaveReqVO`、`SeatSaveReqVO`、`RoomBatchCreateReqVO`、`LegalEntityStatusReqVO`、`StoreBrandRespVO`；`ErrorCodeConstants` 1_100_008_xxx；测试 `ApiGapsB1StoreTest`）；`moozu-module-clock`（`ClockSeatUsageChecker`、`ClockOrderService.dispatch` 锁客位行、`ClockBoardService.orderPage`、`ClockOrderMapper.selectPage`、`ClockController /order/page`、`controller/admin/vo/ClockOrderPage*`、`ClockErrorCodes`、隔离测试）；`moozu-module-member`（`MemberPageReqVO.nickname`、`BrandMemberMapper.selectPage`、`BrandMemberService.escapeLike`、隔离测试）；`moozu-module-marketing`（`MktCouponMapper.selectPage`、`MktCouponService.page`、`MarketingController /coupon/page`、`controller/admin/vo/MktCouponPage*`、错误码、隔离测试）；Flyway `V3.9.0__moozu_api_gaps_b1.sql`；`isolation-allowlist.txt`（1 条）；`.github/workflows/backend-ci.yml`（隔离测试加 `ApiGapsB1StoreTest`、e2e 加 `api_gaps_b1_e2e.py`）；`scripts/e2e/api_gaps_b1_e2e.py`；`frontend/admin`（`src/api/moozu/{storeBase,clock,member,marketing}.ts`、`src/views/store/{room,store,legalEntity}`、`src/views/clock/board`、`src/views/member/member`、`src/views/member/components/MemberPicker.vue`、新 `src/views/marketing/couponRecord/`、`smoke/admin-a1-smoke.cjs`）；CLAUDE.md、PLAN.md
