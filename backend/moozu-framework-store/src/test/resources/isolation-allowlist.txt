@@ -73,3 +73,4 @@ cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountDO#* 平台级全局�
 cn.iocoder.yudao.module.store.dal.dataobject.GlobalAccountWechatDO#* 平台级全局账号的微信身份表（无 tenant_id）
 cn.iocoder.yudao.module.store.dal.dataobject.AccountLinkDO#* 平台级全局账号与品牌身份的关联表（列名 link_tenant_id，无 tenant_id）；按品牌查询时必须显式带 link_tenant_id
 cn.iocoder.yudao.module.store.service.staff.StoreAccessCheckerImpl#getAccessibleStoreIds 品牌级跨店查"我在哪些门店任职"，仍受租户隔离；结果按有效员工过滤
+cn.iocoder.yudao.module.clock.service.ClockOrderService#confirmByToken 顾客扫码确认加钟时不知道门店：按令牌摘要（192 位随机令牌的 SHA-256，租户内唯一索引）跨门店定位加钟请求，仍受租户隔离（必须带 tenant-id）；定位后立即用 StoreUtils.execute(该请求的门店) 处理

@@ -13,3 +13,6 @@ GRANT CONNECT ON DATABASE moozu TO moozu_app, moozu_platform;
 GRANT USAGE ON SCHEMA public TO moozu_app, moozu_platform;
 ALTER DEFAULT PRIVILEGES FOR ROLE moozu_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO moozu_app, moozu_platform;
 ALTER DEFAULT PRIVILEGES FOR ROLE moozu_owner IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO moozu_app, moozu_platform;
+-- 钟房排他约束（同一技师同一时段一个钟，V2.6.0）用到 btree_gist：扩展需超级用户在库内建一次；
+-- Flyway 脚本里的 CREATE EXTENSION IF NOT EXISTS 在扩展已存在时不需要权限
+CREATE EXTENSION IF NOT EXISTS btree_gist;

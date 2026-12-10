@@ -65,6 +65,8 @@ public class SessionCancelService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private TradeClock clock;
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard> closeGuards;
 
     /** 是否需要授权：超过宽限期，或账单有未冲销的明细 */
     public static boolean needsOverride(Duration openFor, int graceMinutes, boolean hasItems) {
@@ -109,6 +111,11 @@ public class SessionCancelService {
                 }
                 if (!sessionMapper.selectListByMergedInto(sessionId).isEmpty()) {
                     throw exception(SESSION_CANCEL_HAS_MERGED);
+                }
+                // 扩展点：如钟房模块"有未下钟的技师不能取消"
+                if (closeGuards != null) {
+                    closeGuards.orderedStream().forEach(g -> g.beforeClose(List.of(sessionId),
+                            cn.iocoder.yudao.module.trade.service.bill.SessionCloseGuard.Action.CANCEL));
                 }
                 // 2. 判断是否需要授权
                 boolean hasItems = hasEffectiveItems(itemMapper.selectListByBillIds(List.of(bill.getId())));

@@ -22,11 +22,22 @@
     - 规则 `minChargePolicy`：MAX（默认）/ LAST，Java、Go 同步实现；共享用例加 R32–R35（共 49 条），唯一权威副本在 `backend/moozu-framework-rules/src/test/resources/rules-poc`，Go 默认读它；`rules-poc/java` 原型源码与 `rules-poc/{rules,cases}` 副本已删除
     - 储值拆分改为读品牌配置（`SvSplitStrategy`）
     - Flyway 只写了 PG 版 `postgresql/V2.5.0__moozu_config_and_cancel.sql`（菜单 900140–900144）；端到端 `backend/scripts/e2e/config_cancel_e2e.py` 42 项在本地 PG 16 上通过（见下方"已知问题"的 PG 本地跑法）
+  - MVP 钟房与技师 `moozu-module-clock`（T10）：
+    - 品牌级：服务项目 `moozu_clock_service_item`（时长、价格+币种、类别 FOOT/MASSAGE/EAR/SPA/OTHER、提成规则编号）；技师档案 `moozu_clock_technician`（关联芋道后台用户、工号、等级）+ 技能 `moozu_clock_technician_skill`；接口 `/clock/item/*`、`/clock/technician/*`
+    - 门店级：技师在店工作状态与排队 `moozu_clock_rotation`（IDLE/BUSY/RESTING/OFF；上班须是本店有效 TECHNICIAN 岗位员工；部分唯一索引保证同一技师同一时刻只在一家店上班）；派钟锁行 `moozu_clock_queue`（每店一行，派钟先条件更新它 → 同店派钟串行）；钟单 `moozu_clock_order`；加钟请求 `moozu_clock_extension`；提成存档 `moozu_clock_commission`；防飞单审计 `moozu_clock_audit`
+    - 同一技师同一时段一个钟：钟单 `slot_start_utc`（派钟时间）/`slot_end_utc`（下钟或退钟时间，进行中为空 = 无穷）上的排他约束 `EXCLUDE USING gist (tenant_id =, technician_id =, tsrange &&) WHERE status <> 'CANCELLED' AND deleted = 0` 兜底；应用层靠技师状态 IDLE → BUSY 条件更新
+    - 加钟：技师/服务员发起 → PENDING + 一次性令牌（192 位随机，库里只存 SHA-256，明文只在发起时返回一次）→ 顾客免登录 `POST /admin-api/clock/customer/extension/confirm`（带 tenant-id 头 + token）确认后才计入钟数；超时 / 下钟 / 退钟时未确认的作废不计费，全部写审计
+    - 下钟：项目价 ×（1 + 已确认加钟）经 `BillService.addItem` 写 SERVICE 明细（幂等键 `clock:<钟单号>`，并房后写入并入目标会话的账单）；提成走规则引擎 COMMISSION（计提基数 = 写账金额，点钟传 requested=true），存规则版本与计价过程；超时未确认 / 提前下钟写审计
+    - 结账 / 误开台取消前，交易模块调用新扩展点 `SessionCloseGuard`（持有账单行锁后），钟房实现：有已派或上钟中的钟 → 1_103_002_006"有未下钟的技师（工号…）"；派钟 / 下钟先对账单头 `lockIfOpen`，与结账互斥；结账中下钟返回 1_103_002_005
+    - 配置项：`clock.rotation.strategy`（FIFO_BY_LAST_END 默认 / LEAST_CLOCKS_TODAY）、`clock.rotation.requestedKeepsPosition`（默认 false）、`clock.extension.requireCustomerConfirm`（默认 true）、`clock.extension.confirmTtlMinutes`（10）、`clock.refund.graceMinutes`（10）、`clock.finish.overtimeGraceMinutes`（5）、`clock.finish.earlyToleranceMinutes`（5）、`clock.technician.levels`（JUNIOR,SENIOR,MASTER，仅品牌）
+    - 看板 `GET /clock/board`；技师端 `/clock/tech/my|performance|work-status|report-start|report-finish|request-extension`（登录用户须有技师档案，只能操作自己的钟）
+    - Flyway 只写 PG：`postgresql/V2.6.0__moozu_clock.sql`（菜单 900300–900341，9 张表全部开 RLS）；`init-postgres.sql` 与演练启动脚本加了 `CREATE EXTENSION IF NOT EXISTS btree_gist`
+    - 测试：单元（ClockRulesTest、ClockOrderServiceTest、SessionCancelServiceTest 新增守卫用例）、H2 交叉隔离 `ClockCrossTenantIsolationTest`（模块自带建表脚本，已加进 CI 隔离测试列表）；端到端 `backend/scripts/e2e/clock_e2e.py` 72 项在 PG 16（库 moozu_h、端口 48084）连跑两次通过，原有 4 套端到端在同一实例上回归通过；已加进 CI postgres-e2e
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 下一步：
-  1. MVP 第一批：钟房与技师端（排他约束保证同一技师同一时段一个钟）、会员档案、统一点歌层（模拟曲库）、收银台与房态地图前端
+  1. MVP 第一批：会员档案、统一点歌层（模拟曲库）、收银台与房态地图前端（钟房与技师端后端已完成，见 T10；待做小程序确认加钟页）
   2. 业务侧：申请全民K歌开放平台测试账号；走访 2–3 家融合店签种子门店意向
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
@@ -75,6 +86,11 @@
 
 - 我们的类名避开芋道已有 bean 名（如 ConfigController/ConfigService → StoreConfigController/MoozuConfigService）
 
+- 钟房：调试时钟前拨后再复位（时钟倒退）可能让新钟与旧钟时段"重叠"而被排他约束拒绝，演练库删库重建即可；clock_e2e.py 开头会把调试时钟拨到下一个 06:05（营业日切换后）
+- 钟房：`/admin-api/clock/` 还没进门店租约守卫（edge 的 guarded-path-prefixes 只有 /admin-api/trade/），网关持有租约时云端仍可下钟写账，离线方案定了再纳入
+- 钟房：转房不迁移进行中的钟（钟单 room_id/seat_id 停在原包房，下钟仍写同一会话账单）；看板显示的是派钟时的包房
+- 钟房待产品确认：①未上钟退钟恢复原排队位置、上钟后退钟排队尾；②休息回来排队尾；③提前下钟仍收整钟（只写审计）；④超时不收费（没有顾客确认就不收）；⑤加钟按整钟加、同一钟同时只能有一个待确认加钟；⑥上钟 10 分钟内退钟免授权不计费；⑦提成计提基数 = 写账金额（含加钟），点钟奖励每钟一次；⑧业绩与提成按派钟时的营业日、按门店统计（借调技师提成归属店未区分）；⑨一个客位允许同时多个钟（四手按摩），未限制
+
 ## 重要决定（以及原因）
 - StoreContextHolder 关闭"随新线程继承"（只经 TtlRunnable/TtlExecutors 显式传递），防止线程池工作线程永久带上某门店或 ignore=true；StoreDatabaseInterceptor 不缓存"表未注册"的结论
 - 自有模块 artifactId 用 `moozu-` 前缀、包名沿用 `cn.iocoder.yudao.*`：芋道按 base-package 扫描
@@ -83,7 +99,12 @@
 - 全局身份表是平台级（@TenantIgnore），关联表列名用 link_tenant_id 避免被租户拦截器改写
 - 门店租约：epoch 即 fencing token，每次易主（获取 / 交还 / 收回）+1，到期一律用数据库时间判断；过期后不能续约只能重新获取；收回为惰性（读时条件更新）；离线重放用网关估算的业务时间（TradeClock.callAt），网关会话引用 = 开台幂等键
 
+- 钟房派钟串行用"每店一行的锁行"而不是锁全部技师行：锁粒度清楚、不会与下钟（只锁自己的技师行）死锁；所有涉及同一会话的写操作都先锁账单头，锁顺序固定 账单头 → 队列锁行 / 钟单 → 技师状态
+- 钟房对交易模块只加了扩展点（SessionCloseGuard、BillMapper.lockIfOpen、BillService.getSessionGroup），交易模块不依赖钟房模块
+- 加钟确认令牌只存摘要，顾客端按摘要跨门店定位（StoreUtils.executeIgnore，已登记隔离白名单），仍受租户隔离和 RLS 约束
+
 ## 本次改动的文件
+- 钟房（T10）：新模块 `backend/moozu-module-clock/`、Flyway `postgresql/V2.6.0__moozu_clock.sql`、`moozu-module-trade`（SessionCloseGuard 扩展点、BillMapper.lockIfOpen、BillService/SessionCancelService 调用守卫）、`backend/pom.xml`、`yudao-server/pom.xml`、CI（-pl、隔离测试列表、clock_e2e）、隔离白名单（ClockOrderService#confirmByToken）、`scripts/db/init-postgres.sql`、`scripts/e2e/start_offline_drill_server.sh`、`scripts/e2e/clock_e2e.py`、CLAUDE.md、PLAN.md
 - 配置/取消：`moozu-module-store`（service/config、BrandConfigDO/StoreConfigDO 及 Mapper、StoreConfigController、H2 建表、隔离交叉测试）、`moozu-module-trade`（TradeConfigKeys、SvSplitStrategy、cancel/SessionCancelService、SessionCancelAuditDO/Mapper、TradeController、ReconcileService）、`moozu-framework-rules`（minChargePolicy、共享用例）、`rules-poc/`、Flyway `postgresql/V2.5.0`、`yudao-server/pom.xml`（PG 驱动）、`scripts/e2e/config_cancel_e2e.py`、CI（rules-poc 任务只跑 Go）
 - `backend/`：底座、Flyway 脚本（V1 基线、V2 门店）、moozu-framework-store、moozu-module-store、`scripts/e2e/`
 - `backend/moozu-module-trade/`、Flyway V2.1.0、`backend/scripts/e2e/trade_concurrency_e2e.py`

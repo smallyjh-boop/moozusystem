@@ -28,6 +28,9 @@
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
 
+- [x] T10：MVP 钟房与技师｜`backend/moozu-module-clock`：服务项目、技师档案（关联后台用户 + 门店员工 TECHNICIAN）与技能、轮钟队列（门店锁行串行，策略 `clock.rotation.strategy`、`clock.rotation.requestedKeepsPosition`）、钟单（轮钟/点钟/上钟/加钟/退钟/下钟）、同一技师同一时段一个钟（PG 排他约束 btree_gist + 应用层）、加钟顾客扫码确认（一次性令牌，超时作废，防飞单审计）、下钟写账单 SERVICE + 规则引擎提成存档、有未下钟技师不能结账（交易模块 SessionCloseGuard 扩展点）、钟房看板、技师端｜Flyway `postgresql/V2.6.0`（菜单 900300–900341）｜验收：`backend/scripts/e2e/clock_e2e.py` 72 项
+  - 剩余：小程序端确认加钟页面；转房时迁移进行中的钟（目前钟单留在原包房，下钟仍写同一会话账单）；`/admin-api/clock/` 纳入门店租约守卫（网关离线时钟房怎么记）；借调技师提成归属店与排钟店分开记；技师跨门店业绩汇总；到钟提醒（延迟消息）；待产品确认的业务规则见 HANDOVER
+
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块
