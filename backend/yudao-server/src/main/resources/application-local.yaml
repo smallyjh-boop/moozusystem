@@ -356,5 +356,36 @@ moozu:
     secret-key: ${MOOZU_PAY_SECRET_KEY:nnOmFnnIWWtHmiFPaiUinFpcGjzNHs0x+0eN3RKnLcQ=} # 仅本地开发用：子商户密钥加密（AES-256）；生产由密钥管理注入
     mock-channels-enabled: true # 仅本地开发：模拟微信 / 支付宝 / 美团 / 抖音（真实通道接入前唯一实现）
     notify-base-url: http://127.0.0.1:48080 # 通道回调地址前缀
+    alipay: # 支付宝服务商（ISV）真实通道（D3）：默认 MOCK；上线步骤见 docs/HANDOVER.md「D3」
+      mode: ${MOOZU_ALIPAY_MODE:MOCK} # MOCK / REAL
+      app-id: ${MOOZU_ALIPAY_APP_ID:}
+      private-key: ${MOOZU_ALIPAY_PRIVATE_KEY:} # 应用私钥只从环境变量 / 密钥管理注入（或 private-key-path 指向挂载文件）
+      sign-mode: ${MOOZU_ALIPAY_SIGN_MODE:PUBLIC_KEY} # PUBLIC_KEY 公钥模式 / CERT 证书模式
+      alipay-public-key: ${MOOZU_ALIPAY_PUBLIC_KEY:}
+      app-cert-path: ${MOOZU_ALIPAY_APP_CERT_PATH:}
+      alipay-cert-path: ${MOOZU_ALIPAY_CERT_PATH:}
+      alipay-root-cert-path: ${MOOZU_ALIPAY_ROOT_CERT_PATH:}
   service:
     mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:dev-only-mock-pay-secret} # 仅本地开发用：模拟支付回调签名密钥
+  marketing:
+    touch: # 真实触达通道（D3）：默认 MOCK 只走模拟通道；密钥只从环境变量注入。上线步骤见 docs/HANDOVER.md「D3」
+      sms:
+        mode: ${MOOZU_SMS_MODE:MOCK} # MOCK / REAL
+        provider: ${MOOZU_SMS_PROVIDER:TENCENT} # TENCENT / ALIYUN
+        tencent:
+          secret-id: ${MOOZU_TENCENT_SMS_SECRET_ID:}
+          secret-key: ${MOOZU_TENCENT_SMS_SECRET_KEY:}
+          sdk-app-id: ${MOOZU_TENCENT_SMS_SDK_APP_ID:}
+          sign-name: ${MOOZU_TENCENT_SMS_SIGN_NAME:}
+          template-id: ${MOOZU_TENCENT_SMS_TEMPLATE_ID:}
+        aliyun:
+          access-key-id: ${MOOZU_ALIYUN_SMS_ACCESS_KEY_ID:}
+          access-key-secret: ${MOOZU_ALIYUN_SMS_ACCESS_KEY_SECRET:}
+          sign-name: ${MOOZU_ALIYUN_SMS_SIGN_NAME:}
+          template-code: ${MOOZU_ALIYUN_SMS_TEMPLATE_CODE:}
+      wecom:
+        mode: ${MOOZU_WECOM_MODE:MOCK} # MOCK / REAL
+        corp-id: ${MOOZU_WECOM_CORP_ID:}
+        agent-id: ${MOOZU_WECOM_AGENT_ID:}
+        secret: ${MOOZU_WECOM_SECRET:}
+        robot-webhook-key: ${MOOZU_WECOM_ROBOT_KEY:}
