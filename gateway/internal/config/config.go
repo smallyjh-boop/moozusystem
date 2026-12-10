@@ -42,6 +42,11 @@ type Config struct {
 	DataDir string `json:"dataDir"`
 	// Listen 收银台 / 运维本地接口监听地址（只监听店内网段）
 	Listen string `json:"listen"`
+	// LocalAPIToken 本地接口口令（请求头 Authorization: Bearer <口令>）。监听非本机地址时必填：
+	// 本地接口能开台、加单、现金结清，店内 Wi-Fi 上的任何人都不能免口令调用
+	LocalAPIToken string `json:"localApiToken"`
+	// DebugAPI 是否开放演练接口（/debug/network 模拟断网）；监听本机地址时默认开放，其它地址必须显式打开
+	DebugAPI bool `json:"debugApi"`
 	// FirmwareVersion 网关自身固件版本（上报云端，升级完成判断）
 	FirmwareVersion string `json:"firmwareVersion"`
 }
@@ -208,6 +213,9 @@ func (c *Config) Validate() error {
 	if c.Lease.Enabled && (c.Cloud.EdgeSharedSecret == "" || c.Cloud.Token == "") {
 		errs = append(errs, errors.New("启用租约时 cloud.edgeSharedSecret 与 cloud.token 必填"))
 	}
+	if !ListenIsLoopback(c.Listen) && len(strings.TrimSpace(c.LocalAPIToken)) < 16 {
+		errs = append(errs, fmt.Errorf("listen=%s 不是本机地址：必须配置 localApiToken（至少 16 位随机串）", c.Listen))
+	}
 	seen := map[string]bool{}
 	for _, r := range c.Relays {
 		if r.DeviceCode == "" || seen[r.DeviceCode] {
@@ -243,4 +251,14 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ListenIsLoopback 监听地址是否只在本机（127.x / localhost / ::1）；":8090"、"0.0.0.0:8090" 都不是
+func ListenIsLoopback(listen string) bool {
+	host := listen
+	if i := strings.LastIndex(listen, ":"); i >= 0 {
+		host = listen[:i]
+	}
+	host = strings.Trim(host, "[]")
+	return host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
 }

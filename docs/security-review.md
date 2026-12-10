@@ -1,0 +1,63 @@
+# 上线前安全审查（E2，2026-12-10）
+
+基线：主线 5ad02d6。范围：moozu 自有代码（`backend/moozu-*`、`frontend/admin` 的 moozu 页面、`frontend/miniapp`、`gateway/`、`watch-shell/`、`playerbox-shell/`）+ 芋道上游中我们改过的地方和对外入口。
+复现 / 回归环境：48095、库 `moozu_e2`、Redis 9。回归脚本 `backend/scripts/e2e/security_e2e.py`。
+
+严重程度：**严重**（不需要账号即可接管 / 大面积越权）、**高**（有账号即可越权或资金受损）、**中**（需要特定条件 / 纵深防御缺口）、**低**（建议）。
+
+## 一、问题清单
+
+| # | 严重 | 问题 | 位置 | 复现 | 状态 |
+|---|---|---|---|---|---|
+| S1 | 严重 | **默认激活 local 配置**：`application.yaml` 写死 `spring.profiles.active: local`；部署时漏设 `SPRING_PROFILES_ACTIVE` 即带上：芋道**模拟登录**（`Authorization: Bearer test1` + `tenant-id: 1` = 平台超管）、模拟微信登录（`/app-api/wx/phone` 传 `phone:<任意号>` 即冒用该手机号的会员资产）、全部调试接口、仓库里公开的开发密钥（手机号加密、盲索引、设备主密钥、授权码 pepper、子商户密钥加密）、`unsubscribed-policy: ALLOW`、Druid 控制台、`management...include: '*'` | `yudao-server/src/main/resources/application.yaml:6`、`application-local.yaml:264,316-364`、`TokenAuthenticationFilter.java:115` | 48095 上 `curl -H 'Authorization: Bearer test1' -H 'tenant-id: 1' /admin-api/system/user/page` 返回全部用户 | **已修**：新增启动安全闸（见二.1）：local/test 配置连接非本机数据库或 Redis 时拒绝启动；其它配置下任何调试 / 模拟开关、模拟微信、ALLOW、开发密钥、敏感监控端点、接口文档、未开 RLS、缺授权码 pepper 均拒绝启动 |
+| S2 | 高 | **芋道种子演示账号上线**：V1.0.0 基线带 28 个口令公开的账号（`admin/admin123` 等，大多在平台租户 1）、4 个演示租户、口令公开的 OAuth2 客户端（`default/admin123`、`test/test2`…） | `db/migration/postgresql/V1.0.0__yudao_baseline.sql:7732,10866,11105` | 新库登录 `admin/admin123` 即平台超管 | **已修**：非开发配置启动完成后检查，未加固则拒绝服务（`moozu.security.check-seed-accounts`）；加固脚本 `backend/scripts/db/prod-harden.sql`（换超管口令、停用演示账号 / 租户 / 客户端、换 default 客户端口令、作废令牌） |
+| S3 | 高 | **URL 编码路径绕过租户越权校验**：`ApiRequestFilter.shouldNotFilter` 用未解码的 `getRequestURI()` 判断是否 API，而 Spring MVC 按解码后的路径路由；`/%61dmin-api/...` 能调到 `/admin-api/...` 接口却跳过 `TenantSecurityWebFilter`（登录用户租户 ≠ 请求头租户的拦截、租户停用 / 过期校验、访问日志） | `yudao-framework/.../web/core/filter/ApiRequestFilter.java:23` | 品牌 A 令牌 + `tenant-id: B` 访问 `/%61dmin-api/store/store/my-list`：修复前 code 0，修复后 403 "您无权访问该租户的数据"。影响受接口权限校验限制（权限按头租户取角色），但只要求登录的接口、过期 / 停用租户的拦截全部失效 | **已修**：改为 `UrlPathHelper.getPathWithinApplication`（解码 + 规范化，与路由一致）；`security_e2e.py` 第 1 节 |
+| S4 | 高 | **同类：moozu 按路径前缀的守卫可被编码绕过**：代登录写接口黑名单（`/admin-api/system/user/` 等）、订阅只读 / 按前缀的功能键、门店租约守卫（网关持租约时云端交易写入应被拒） | `ImpersonationGuardInterceptor.java:92`、`SubscriptionGuardInterceptor.java:59`、`EdgeLeaseGuardInterceptor.java:40` | 代登录令牌 `POST /admin-api/%73ystem/user/create` 修复前可建账号（品牌管理员权限），修复后 1_130_003_004 | **已修**：三处统一用解码后的路径；`security_e2e.py` 第 2 节 |
+| S5 | 高 | **门店网关本地接口无鉴权**：示例配置 `listen: 0.0.0.0:8090`，`/pos/open|add-item|settle-cash` 免口令（店内 Wi-Fi 上任何人可开台、加单、现金结清 = 飞单），`/debug/network` 可人为断网让网关进入离线 | `gateway/internal/app/app.go:170`、`gateway/deploy/gateway.example.json` | `curl -XPOST <网关>:8090/pos/settle-cash` | **已修**：`localApiToken`（Bearer，常量时间比较）；监听非本机地址且无口令时配置校验失败；`/debug/*` 只在本机监听或 `debugApi: true` 时开放；Go 单测 |
+| S6 | 中 | **访问日志 / 错误日志记录手机号明文**：芋道 `ApiAccessLogFilter` 默认记录请求参数，只脱敏 password/token 等；moozu 的 `mobile`、`contactPhone`、授权码 `authCode`、加钟令牌 `extToken` 原样进 `infra_api_access_log`（生产配置开了访问日志） | `ApiAccessLogFilter.java:56` | `GET /member/find-by-mobile?mobile=…` 后查表 | **已修**：脱敏键加 `mobile, phone, contactPhone, contactMobile, authCode, extToken, secretKey, apiV3Key`（错误日志共用同一规则）；`security_e2e.py` 第 3 节 |
+| S7 | 中 | **Actuator 全部免登录**：infra 安全配置 `/actuator/**` permitAll，配合 local 的 `exposure.include: '*'`，一旦加入 actuator 依赖（D2 加 Prometheus）即暴露 `heapdump`（含全部密钥与令牌）、`env` | `yudao-module-infra/.../SecurityConfiguration.java:27` | 当前包里没有 actuator 依赖，48095 上 `/actuator/heapdump` 为 404（潜在问题） | **已修**：只放行 `health`、`info`、`prometheus`，其余 `/actuator/**` 一律拒绝；安全闸拒绝生产开放敏感端点 |
+| S8 | 中 | `moozu.audit.code-pepper` 在 Java 里有开发默认值 `dev-only-audit-code-pepper`；生产漏配会静默使用公开值（授权码摘要可离线穷举） | `AuditProperties.java` | — | **已修**（由安全闸拦截：生产缺失或为开发值拒绝启动）；未改 Java 默认值以免影响模块测试 |
+| S9 | 中 | 顾客扫码点单数量无上限（`int`，可下 21 亿份写入自己账单，造成出品单 / 报表异常） | `SvcGuestController.java:47` | — | **已修**：`@Max(99)` |
+| S10 | 中 | 网关 Go 工具链 1.24.7：标准库有 60+ 已公开漏洞（`net/http` HTTP/2、`crypto/tls`、`crypto/x509` 等，网关既是 HTTP 服务端也是 TLS 客户端） | `gateway/go.mod`（本机 go1.24.7） | OSV 查询 | **未修**（本机无法下载新工具链）：上线前用 Go ≥ 1.26.12 / 1.27.5 编译，`go.mod` 加 `toolchain` |
+| S11 | 中 | 前端运行时依赖已知漏洞：管理后台 `axios 1.19.0`（toFormData 原型污染等，修复 1.20.0）、`dompurify 3.3.1`（v-html 净化绕过，修复 3.5.0）、`vue-i18n 11.4.8`（XSS / 原型污染，修复 ≥ 11.4.22）；小程序 `@intlify/core-base 9.1.9`（原型污染，uni-app 内置） | `frontend/admin/package.json`、`frontend/miniapp/pnpm-lock.yaml` | OSV 查询 | **未修**（改 lockfile 与 D4 冲突）：D4 合入后统一升级；其余命中为构建 / 开发服务器依赖（vite、esbuild、adm-zip、ws、postcss…），不进生产包，开发服务器不要对外监听 |
+| S12 | 中 | 网关配置里明文存店长员工令牌（`cloud.token`）与 POC 共享租约密钥（`edgeSharedSecret`，所有网关共用、签名不含请求体与 nonce） | `gateway/internal/config/config.go`、`GatewayAuthenticator.java` | — | **未修**（架构方案已列为 POC，正式方案一机一证 / 设备凭证换短期令牌）；部署时配置文件 0640、专用账户 |
+| L1 | 低 | 幂等键重放只按键返回已有记录，不校验请求内容（同店员工误用同一键会拿到别的账单的收款记录，金额不会重复入账） | `BillService.java:294,383` 等 | — | 建议：重放时比对 billId / 金额，不一致返回 IDEMPOTENCY_CONFLICT |
+| L2 | 低 | 设备 / 播放盒签名不含查询串（只签方法 + 路径 + 请求体） | `DeviceAuthenticator.java:94`、`DeviceSignatureVerifier.java:62` | — | 建议：协议下个版本把查询串纳入签名（两端同时改） |
+| L3 | 低 | 手表 / 播放盒外壳的设置页 `exported=true`（为 adb 批量装机），同机其它应用可改服务器地址；`usesCleartextTraffic=true` | `watch-shell/app/src/main/AndroidManifest.xml:45`、`playerbox-shell/...:47` | — | 建议：设置页加 `android:permission`（只允许 shell / 同签名），量产设备走 MDM；门店内网也尽量 HTTPS |
+| L4 | 低 | 规则确认单打印用 `iframe srcdoc` 且未加 `sandbox`；后端已对全部字段 HTML 转义，暂无可利用点 | `frontend/admin/src/views/moozu/rules/index.vue:206`、`RuleSheetService.java:449` | — | 建议：保持后端转义；若以后加富文本字段，改 `sandbox="allow-modals"` + 新窗口打印 |
+| L5 | 低 | CORS 允许任意来源且 `allowCredentials=true`（芋道默认）。认证走 Bearer 头、不用 Cookie，无 CSRF 面 | `YudaoWebAutoConfiguration.java:127` | — | 建议：生产按域名白名单收紧 |
+| L6 | 低 | 营销模拟触达通道默认加载（`matchIfMissing=true`），生产只记录不发送 | `MockTouchChannel.java:24` | — | 建议：生产配置 `moozu.marketing.mock-channel.enabled=false`（接入真实通道后） |
+| L7 | 低 | 芋道 `mybatis-plus.encryptor.password` 是上游公开值（用于芋道自带配置字段加密） | `application.yaml:84` | — | 建议：生产用环境变量覆盖（新库首次部署前） |
+
+## 二、修复说明
+
+1. **启动安全闸**（S1、S7、S8）：`moozu-framework-store` 的 `core/safety/DeploymentSafetyChecker`（纯逻辑 + 单测）+ `yudao-server` 的 `MoozuDeploymentSafetyConfiguration`（只在完整服务里生效）。
+   - 激活 `local` / `test`：数据库主库 URL、Redis 主机必须是本机；确需远程开发库设 `moozu.security.allow-local-profile-remote=true`。
+   - 其它配置（含不设配置）：拒绝 `yudao.security.mock-enable`、`moozu.debug.*`、`moozu.pay.mock-channels-enabled` 为 true；`moozu.app.wechat.mode` 非 REAL；`unsubscribed-policy=ALLOW`；`moozu.rls.enable` 非 true；密钥含 `dev-only` 或等于仓库公开的开发值；缺 `moozu.audit.code-pepper`；`management...include` 含 `*`/`env`/`heapdump` 等；`springdoc.api-docs.enabled` 未关；Druid 控制台开启且无口令。
+   - 启动完成后（S2）：平台超管仍是 admin123、种子演示账号 / 租户 / 演示 OAuth2 客户端未停用 → 拒绝服务（进程退出），按提示执行 `prod-harden.sql`。
+2. **路径规范化**（S3、S4）：`ApiRequestFilter`（芋道）与三个 moozu 拦截器改用 `UrlPathHelper.defaultInstance.getPathWithinApplication(request)`。设备 / 网关签名仍用原始 URI（两端一致，不受影响）。
+3. **网关本地接口口令**（S5）：`localApiToken` / `debugApi`，`config.ListenIsLoopback`；本机监听保持免口令（演练、端到端不变）。
+4. **日志脱敏**（S6）、**actuator 收紧**（S7）、**点单数量上限**（S9）。
+
+## 三、已核对、未发现问题的部分
+
+- **免登录入口**（全部 `@PermitAll`）：顾客侧 `/app-api/*` 全部经 room-token / member-token（随机 32 / 40 位 base62，库里只存 SHA-256，会话结束即吊销，按令牌内门店切上下文 + 租户拦截 + RLS）；包房服务顾客接口经同一令牌且按会话过滤（撤回呼叫等按 sessionId 校验）；加钟确认令牌 192 位、一次性、只存摘要；播放盒 / 设备接口 HMAC 签名 + 时间窗 + 签名通过后登记 nonce 防重放 + 吊销在验签后判断；支付回调先按订单子商户验签、再核对金额、条件更新只入账一次，退款回调同理；模拟回调与调试接口仅在 `moozu.debug.*` 开关打开时加载，调试接口均要求 `super_admin`（芋道禁止租户创建该角色编码），平台调试另校验平台租户。
+- **门店隔离**：`store-id` 请求头必须登录且是该门店有效员工或有 `store:store:all`（按头租户查门店，跨租户门店查不到）；`executeIgnore` / `@TenantIgnore` 用法与隔离白名单一致。
+- **资金**：金额全部服务端计算（顾客付款额 = 应收 − 已收 − 付款中，幂等键按顾客令牌隔离）；可退额度条件累加 `refunded + amt ≤ paid`；储值条件扣减 + 流水 + 幂等；幂等唯一键全部以 `tenant_id` 开头（不会跨租户冲突）。
+- **注入**：Mapper 无 `${}` 拼接；手写 SQL 拼接的只有门店迁移里由库结构自动发现的表名；排序字段无用户输入；规则确认单 HTML 导出全部字段转义；前端 moozu 页面与小程序无 `v-html` / `rich-text`。
+- **秘密**：生产密钥均为配置注入（`application-prod.yaml` 由 D2 提供，均无默认值）；手机号只存密文 + 盲索引、接口默认脱敏、明文查看有审计；日志无令牌 / 密钥输出。
+- **令牌**：管理端访问令牌 30 分钟、刷新 30 天（芋道 OAuth2 客户端配置）；代登录令牌限时（默认 30 分钟）、每次请求校验状态与租户；顾客会话令牌最长 12 小时且随会话结束失效；登录令牌 7 天、可登出吊销。
+
+## 四、依赖漏洞（OSV 批量查询，2026-12-10）
+
+- 后端 `yudao-server` 运行期依赖 303 个（不含芋道自身模块）：**无已知漏洞**。
+- 网关 Go 模块：标准库 go1.24.7 命中 60+（见 S10）；`golang.org/x/mod`、`x/sys` 命中项为构建期 / Windows 专用，不影响。
+- 管理后台 lockfile 命中 214 条、小程序 65 条：运行时相关的见 S11，其余为构建 / 开发服务器依赖。
+- 复查方法：`mvn -o dependency:list -pl yudao-server -DincludeScope=runtime`、`go list -m all`、两个 `pnpm-lock.yaml` → `https://api.osv.dev/v1/querybatch`（只发送公开包名与版本）。
+
+## 五、上线清单（与部署文档合并）
+
+1. `SPRING_PROFILES_ACTIVE=prod`（安全闸会拒绝带调试 / 模拟配置的启动）。
+2. 首次启动后按提示执行 `backend/scripts/db/prod-harden.sql`（`admin_hash` 用 BCrypt 摘要传入），再启动。
+3. 网关：`listen` 非本机时配置 `localApiToken`，收银台带 `Authorization: Bearer`；配置文件 0640。
+4. 用 Go ≥ 1.26.12 编译网关；前端升级 axios / dompurify / vue-i18n 后再打生产包。

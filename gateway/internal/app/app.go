@@ -181,7 +181,7 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}
 	}()
-	srv := &http.Server{Addr: a.cfg.Listen, Handler: withCORS(a.Handler()), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: withCORS(guardLocalAPI(a.cfg, a.Handler())), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -219,7 +219,7 @@ func (a *App) Status() map[string]any {
 	return st
 }
 
-// Handler 本地接口：只监听店内网段（收银台、运维）；没有鉴权，部署时用防火墙限制来源
+// Handler 本地接口：只监听店内网段（收银台、运维）；鉴权见 guardLocalAPI（localApiToken），部署时仍用防火墙限制来源
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Status()) })

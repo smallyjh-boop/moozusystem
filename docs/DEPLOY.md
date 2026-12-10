@@ -95,6 +95,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps     # 全�
 
 - 首次启动 `backend-1` 跑完全部 Flyway 迁移（约 1–3 分钟），健康后才启动 `backend-2` 和 `web`
 - 验证：`https://<域名>/` 管理后台登录页（带图形验证码）；`https://<域名>/h5/` 顾客端；`https://<域名>/actuator/health` 必须 404
+- **加固芋道种子账号（必做，安全审查 E2）**：Flyway 建完表后，启动安全闸会因芋道演示账号 / 演示租户 / 演示 OAuth2 客户端拒绝提供服务（`backend-1` 不健康，属预期）。用表所有者执行：`HASH=$(htpasswd -nbBC 10 "" '<新口令>' | tr -d ':\n')` 后 `psql -v ON_ERROR_STOP=1 -v admin_hash="$HASH" -h <主机> -U moozu_owner -d <库> -f backend/scripts/db/prod-harden.sql`（重设平台超管 admin 口令、停用演示数据，可重复执行），再 `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d` 等全部 healthy。安全闸拒绝启动时按日志列出的配置项修 `.env`，不要关安全闸
 - 内网验证：`docker compose exec web wget -qO- http://backend-1:48081/actuator/health/readiness` → `{"status":"UP"}`
 - 平台超管登录后：建套餐、开通品牌（订阅策略生产是 `DENY`：没有订阅的品牌按套餐拦截）；在"基础设施 → 定时任务"新建 `marketingDailyJob`（建议每小时）、`platformBillingJob`（每小时）
 - 多台应用机：每台跑同一份 compose（`MOOZU_HOST_NAME` 不同），负载均衡指向各台 80 端口，健康检查路径 `/nginx-health`

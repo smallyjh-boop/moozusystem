@@ -44,7 +44,7 @@ public class SvcGuestController {
     @Data
     public static class LineReq {
         @NotNull private Long skuId;
-        @Min(1) private int quantity = 1;
+        @Min(1) @Max(99) private int quantity = 1;
     }
 
     @Data

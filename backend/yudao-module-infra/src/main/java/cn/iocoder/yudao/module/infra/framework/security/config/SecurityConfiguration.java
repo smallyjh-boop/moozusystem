@@ -24,8 +24,11 @@ public class SecurityConfiguration {
                         .requestMatchers("/swagger-ui.html").permitAll()
                         .requestMatchers("/swagger-ui/**").permitAll();
                 // Spring Boot Actuator 的安全配置
-                registry.requestMatchers("/actuator").permitAll()
-                        .requestMatchers("/actuator/**").permitAll();
+                // moozu 补丁：只放行健康检查与指标；env、heapdump、loggers 等一律拒绝（原来 /actuator/** 全部免登录，
+                // 配合 local 配置的 exposure.include='*' 会把堆转储（含全部密钥、令牌）暴露给任何人）
+                registry.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info",
+                                "/actuator/prometheus").permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").denyAll();
                 // Druid 监控
                 registry.requestMatchers("/druid/**").permitAll();
                 // 文件读取

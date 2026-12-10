@@ -16,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.util.UrlPathHelper;
 
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -89,7 +90,8 @@ public class ImpersonationGuardInterceptor implements HandlerInterceptor {
             audit(request, imp, IMPERSONATION_EXPIRED.getCode(), true, "代登录已结束或已过期");
             throw exception(IMPERSONATION_EXPIRED);
         }
-        String uri = request.getRequestURI();
+        // 用解码、规范化后的路径（与路由一致）：原始 URI 里 /admin-api/%74rade/... 会绕过前缀黑名单
+        String uri = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         if (!READ_METHODS.contains(request.getMethod().toUpperCase())) {
             String reason = null;
             if (SubscriptionGuardInterceptor.startsWithAny(uri, properties.getImpersonation().getDeniedWritePrefixes())) {

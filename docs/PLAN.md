@@ -90,6 +90,9 @@
 - [x] E4：已确认的小功能｜顾客自助结账（`trade.selfCheckout.enabled`，与店员开始结账同一套计价、幂等互斥，小程序账单页按钮）；超时转加钟（`clock.overtime.offerExtension`，系统邀请 → 确认码 + 订阅消息 / 包房页确认，按加钟计费，不确认不收费）；代理商门户登记设备（`/platform/agent-portal/device/*` + 后台页 `platform/agentDevice`）；收银对账跨零点（营业日 = 通道自然日区间，合并相邻两天）
   - 剩余：自助结账接入网关离线租约守卫（如需要，与 E3 一起）；超时邀请的钟数 / 有效期是否单独配置待产品确认
 
+- [x] E2：上线前安全审查｜报告 `docs/security-review.md`（问题清单 + 修复状态 + 依赖漏洞 + 上线清单）；修：启动安全闸（默认 local 配置 / 调试开关 / 模拟登录 / 开发密钥 / 种子演示账号）、URL 编码路径绕过租户越权与代登录 / 订阅 / 租约守卫、网关本地接口口令、访问日志脱敏、actuator 收紧｜验收：`security_e2e.py` 11 项 + platform / offline_drill / store_isolation / trade_concurrency / device / app / service 回归，隔离与改动模块测试、`gateway go test`
+  - 剩余：网关 Go 工具链升级、前端运行时依赖升级（D4 合入后）、网关一机一证（替代明文员工令牌与共享租约密钥）、幂等重放校验请求内容
+
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

@@ -35,6 +35,10 @@
 | 2026-12-10 | `yudao-server/pom.xml` | 加 `spring-boot-starter-actuator`、`micrometer-registry-prometheus` | 部署套件（D2）：健康检查与 Prometheus 指标（生产只在内网管理端口） |
 | 2026-12-10 | `yudao-server/src/main/resources/logback-spring.xml` | 文件日志保留天数 / 单文件大小可配（`moozu.log.*`，默认仍 30 天 / 10MB），加 `totalSizeCap`（默认 10GB） | 生产日志滚动 |
 | 2026-12-10 | 新增 `yudao-server/src/main/resources/application-prod.yaml` | 生产配置模板（见 docs/DEPLOY.md） | 部署套件 |
+| 2026-12-10 | `web` `ApiRequestFilter#shouldNotFilter` | 判断 API 前缀改用解码、规范化后的路径（`UrlPathHelper#getPathWithinApplication`） | 安全审查 E2：`/%61dmin-api/...` 能路由到接口却跳过租户越权校验 `TenantSecurityWebFilter` |
+| 2026-12-10 | `web` `ApiAccessLogFilter#SANITIZE_KEYS` | 加 mobile、phone、contactPhone、contactMobile、authCode、extToken、secretKey、apiV3Key | 访问日志 / 错误日志不记录手机号明文、授权码、令牌、商户密钥 |
+| 2026-12-10 | `infra` `SecurityConfiguration` | actuator 只放行 health、info、prometheus，其余 `/actuator/**` 拒绝 | 原来全部免登录，配合 `exposure.include='*'` 会暴露 heapdump / env |
+| 2026-12-10 | `yudao-server` 新增 `MoozuDeploymentSafetyConfiguration` | 启动安全闸（规则在 moozu-framework-store `DeploymentSafetyChecker`）+ 芋道种子演示账号检查 | 默认 local 配置、种子账号上线的防线（见 docs/security-review.md） |
 
 ## 合入上游记录
 （暂无）
