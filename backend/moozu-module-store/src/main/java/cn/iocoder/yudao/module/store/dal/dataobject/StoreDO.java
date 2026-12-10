@@ -31,6 +31,8 @@ public class StoreDO extends TenantBaseDO {
     private LocalTime businessDayCutover;
     /** 包房配额，null 不限 */
     private Integer roomQuota;
+    /** 绑定的房费规则编号，空则用默认按小时计价 */
+    private String roomPricingRuleId;
     private String address;
     private String contactPhone;
 }

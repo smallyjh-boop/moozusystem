@@ -1,6 +1,10 @@
 package cn.iocoder.yudao.module.trade.service.bill;
 
+import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
+import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
+import cn.iocoder.yudao.module.store.dal.mysql.StoreMapper;
 import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
+import cn.iocoder.yudao.module.trade.service.rule.RoomPricingService;
 import cn.iocoder.yudao.module.trade.dal.dataobject.*;
 import cn.iocoder.yudao.module.trade.dal.mysql.*;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
@@ -30,7 +34,13 @@ public class BillService {
     public static final String TYPE_SERVICE = "SERVICE";
     public static final String TYPE_ADJUST = "ADJUST";
     public static final String TYPE_VOID = "VOID";
+    public static final String TYPE_DISCOUNT = "DISCOUNT";
+    public static final String TYPE_MIN_CHARGE = "MIN_CHARGE";
     private static final Set<String> MANUAL_TYPES = Set.of(TYPE_PRODUCT, TYPE_SERVICE, TYPE_ADJUST);
+    /** 结账时系统生成的明细，取消结账时全部冲销 */
+    private static final Set<String> SETTLE_TYPES = Set.of(TYPE_ROOM_FEE, TYPE_DISCOUNT, TYPE_MIN_CHARGE);
+    /** 计入规则引擎"商品金额"（参与折扣和低消）的明细 */
+    private static final Set<String> GOODS_TYPES = Set.of(TYPE_PRODUCT, TYPE_SERVICE);
 
     public static final String PAY_CASH = "CASH";
     public static final String PAY_STORED_VALUE = "STORED_VALUE";
@@ -47,6 +57,10 @@ public class BillService {
     private RoomOccupancyMapper occupancyMapper;
     @Resource
     private RoomFeeCalculator feeCalculator;
+    @Resource
+    private RoomPricingService roomPricingService;
+    @Resource
+    private StoreMapper storeMapper;
     @Resource
     private StoredValueService storedValueService;
     @Resource
@@ -125,14 +139,37 @@ public class BillService {
             }
             List<Long> sessionIds = sessionGroup(sessionId);
             long settleMark = nowUtc.toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
-            for (RoomOccupancyDO seg : occupancyMapper.selectListBySessions(sessionIds)) {
-                LocalDateTime end = seg.getEndAtUtc() != null ? seg.getEndAtUtc() : nowUtc;
-                long fee = feeCalculator.fee(seg.getRoomType(), seg.getStartAtUtc(), end);
-                long minutes = RoomFeeCalculator.minutes(seg.getStartAtUtc(), end);
-                billMapper.nextItemSeq(bill.getId());
-                insertItem(bill.getId(), TYPE_ROOM_FEE,
-                        "房费（" + seg.getRoomType() + "，" + minutes + " 分钟）", 1, fee, null,
-                        "roomfee:" + bill.getId() + ":" + settleMark + ":" + seg.getId());
+            String keyPrefix = "settle:" + bill.getId() + ":" + settleMark + ":";
+            List<RoomOccupancyDO> segments = occupancyMapper.selectListBySessions(sessionIds);
+            StoreDO store = storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
+            if (store.getRoomPricingRuleId() != null) {
+                // 规则引擎计价：时段、日期类型、赠送、折扣、低消；账单存规则版本和计价过程
+                long goods = goodsAmount(billGroupIds(sessionIds));
+                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goods);
+                int n = 0;
+                for (RoomPricingService.Line line : priced.getRoomLines()) {
+                    billMapper.nextItemSeq(bill.getId());
+                    insertItem(bill.getId(), TYPE_ROOM_FEE, line.getName(), 1, line.getAmount(), null, keyPrefix + "fee" + n++);
+                }
+                if (priced.getDiscountAmount() > 0) {
+                    billMapper.nextItemSeq(bill.getId());
+                    insertItem(bill.getId(), TYPE_DISCOUNT, "折扣", 1, -priced.getDiscountAmount(), null, keyPrefix + "discount");
+                }
+                if (priced.getMinChargeTopUp() > 0) {
+                    billMapper.nextItemSeq(bill.getId());
+                    insertItem(bill.getId(), TYPE_MIN_CHARGE, "低消补足", 1, priced.getMinChargeTopUp(), null, keyPrefix + "min");
+                }
+                billMapper.setPricing(bill.getId(), priced.getRuleId(), priced.getRuleVersion(), priced.getDetailJson());
+            } else {
+                for (RoomOccupancyDO seg : segments) {
+                    LocalDateTime end = seg.getEndAtUtc() != null ? seg.getEndAtUtc() : nowUtc;
+                    long fee = feeCalculator.fee(seg.getRoomType(), seg.getStartAtUtc(), end);
+                    long minutes = RoomFeeCalculator.minutes(seg.getStartAtUtc(), end);
+                    billMapper.nextItemSeq(bill.getId());
+                    insertItem(bill.getId(), TYPE_ROOM_FEE,
+                            "房费（" + seg.getRoomType() + "，" + minutes + " 分钟）", 1, fee, null,
+                            keyPrefix + seg.getId());
+                }
             }
             long due = sumItems(billGroupIds(sessionIds));
             if (due < 0) {
@@ -160,10 +197,10 @@ public class BillService {
             Set<Long> voided = itemMapper.selectListByBillIds(List.of(billId)).stream()
                     .map(BillItemDO::getReversesItemId).filter(Objects::nonNull).collect(Collectors.toSet());
             for (BillItemDO item : itemMapper.selectListByBillIds(List.of(billId))) {
-                if (TYPE_ROOM_FEE.equals(item.getItemType()) && !voided.contains(item.getId())) {
+                if (SETTLE_TYPES.contains(item.getItemType()) && !voided.contains(item.getId())) {
                     billMapper.nextItemSeq(billId);
                     insertItem(billId, TYPE_VOID, "取消结账冲销：" + item.getName(), -1, item.getUnitPrice(),
-                            item.getId(), "void-roomfee:" + item.getId());
+                            item.getId(), "void-settle:" + item.getId());
                 }
             }
         });
@@ -264,6 +301,21 @@ public class BillService {
     private long sumItems(List<Long> billIds) {
         return itemMapper.selectListByBillIds(billIds).stream().mapToLong(BillItemDO::getAmount)
                 .reduce(0L, Math::addExact);
+    }
+
+    /** 商品金额 = 酒水、技师钟明细 + 它们的冲销行 */
+    private long goodsAmount(List<Long> billIds) {
+        List<BillItemDO> items = itemMapper.selectListByBillIds(billIds);
+        Map<Long, String> typeById = items.stream().collect(Collectors.toMap(BillItemDO::getId, BillItemDO::getItemType));
+        long sum = 0;
+        for (BillItemDO item : items) {
+            boolean goods = GOODS_TYPES.contains(item.getItemType())
+                    || (TYPE_VOID.equals(item.getItemType()) && GOODS_TYPES.contains(typeById.get(item.getReversesItemId())));
+            if (goods) {
+                sum = Math.addExact(sum, item.getAmount());
+            }
+        }
+        return sum;
     }
 
     private void closeSessions(Long sessionId, LocalDateTime nowUtc) {

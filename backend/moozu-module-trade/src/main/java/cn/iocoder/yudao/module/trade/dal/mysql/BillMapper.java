@@ -38,6 +38,11 @@ public interface BillMapper extends BaseMapperX<BillDO> {
     @Update("UPDATE moozu_bill SET amount_due = #{amountDue} WHERE id = #{id} AND status = 'SETTLING'")
     int setAmountDue(@Param("id") Long id, @Param("amountDue") long amountDue);
 
+    @Update("UPDATE moozu_bill SET pricing_rule_id = #{ruleId}, pricing_rule_version = #{version}, pricing_detail = #{detail} "
+            + "WHERE id = #{id} AND status = 'SETTLING'")
+    int setPricing(@Param("id") Long id, @Param("ruleId") String ruleId, @Param("version") long version,
+                   @Param("detail") String detail);
+
     /** 收款：不允许超付 */
     @Update("UPDATE moozu_bill SET paid_amount = paid_amount + #{amount} "
             + "WHERE id = #{id} AND status = 'SETTLING' AND paid_amount + #{amount} <= amount_due")

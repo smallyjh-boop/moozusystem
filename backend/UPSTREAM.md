@@ -20,6 +20,8 @@
 | 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-framework-store、moozu-module-store 模块 | 门店层级 |
 | 2026-12-10 | `application-local.yaml` | 加 `moozu.identity` 本地开发密钥 | 全局身份加密 |
 | 2026-12-10 | `pom.xml`、`yudao-server/pom.xml` | 加入 moozu-module-trade 模块 | 交易核心 |
+| 2026-12-10 | `pom.xml` | 加入 moozu-framework-rules 模块 | 规则引擎 |
+| 2026-12-10 | `application-local.yaml` | 加 `moozu.debug.clock-enabled: true` | 本地演练调试时钟 |
 
 ## 合入上游记录
 （暂无）

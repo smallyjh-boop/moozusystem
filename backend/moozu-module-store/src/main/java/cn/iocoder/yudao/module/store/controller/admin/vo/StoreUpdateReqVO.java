@@ -19,6 +19,8 @@ public class StoreUpdateReqVO {
     private LocalTime businessDayCutover;
     @Min(1)
     private Integer roomQuota;
+    /** 绑定的房费规则编号 */
+    private String roomPricingRuleId;
     private String address;
     private String contactPhone;
 }

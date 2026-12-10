@@ -321,6 +321,8 @@ justauth:
 --- #################### moozu 自有配置（仅本地开发；生产密钥必须由密钥管理服务注入） ####################
 
 moozu:
+  debug:
+    clock-enabled: true # 仅本地开发：允许平台超管前拨交易时钟做演练；其他环境不得开启
   identity:
     mobile-aes-key: cNHOf/caXuequmadgAEx4m7dGzK53XUTsqswgODdxN8= # 仅本地开发用
     blind-index-key: zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc= # 仅本地开发用

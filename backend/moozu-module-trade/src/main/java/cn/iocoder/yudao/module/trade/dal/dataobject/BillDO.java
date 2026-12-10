@@ -23,6 +23,9 @@ public class BillDO extends StoreBaseDO {
     private String status;
     private Long amountDue;
     private Long paidAmount;
+    private String pricingRuleId;
+    private Long pricingRuleVersion;
+    private String pricingDetail;
     private Integer itemSeq;
     private LocalDateTime settleStartedAtUtc;
     private LocalDateTime paidAtUtc;

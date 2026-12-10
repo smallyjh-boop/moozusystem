@@ -9,11 +9,12 @@
 - [x] T1c：启动服务，管理员登录接口可用｜验收：`/admin-api/system/auth/login` 返回 token
 - [x] T1d：新建 `moozu-framework-store` + `moozu-module-store`：经营主体、门店、区域、楼层、包房、客位；`store_id` 强制上下文；全局身份表｜验收："平台开通品牌 → 品牌建门店 → 店长只看本店"跑通
   - 剩余：全局身份的登录接入（小程序登录时查目录 → 找到全局账号 → 进入品牌）；PG 版 V2 脚本（等 T1e 结论）
-- [ ] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜验收：结论写入架构方案
+- [x] T1e：评估 PostgreSQL（行级安全做租户隔离第二道防线）｜结论见 `docs/eval-postgresql.md`：推荐 PG 16+，有三个前提，待用户决定
 - [ ] T2：租户、门店隔离测试框架 + Mapper SQL 静态扫描，接入 CI｜验收：故意漏租户条件的用例被拦下
 - [x] T3：交易核心：开台会话、转房并房、追加明细账单、储值条件扣减、幂等重放、每日对账｜验收：并发测试通过（`backend/scripts/e2e/trade_concurrency_e2e.py` 30 项）
   - 剩余：房费改用规则引擎（当前是按房型每小时单价的占位实现）；储值消费拆分规则（当前按余额比例）待产品确认；微信/支付宝支付与回调；技师钟"同一时段一个钟"约束（钟房模块）；对账改为定时任务
 - [x] T4：规则引擎原型（CEL + 决策表，Java/Go 一致）｜`rules-poc/`｜验收：45 条共享用例两边一致
+- [x] T8：房费接入规则引擎｜`moozu-framework-rules`（自 rules-poc 产品化，Jackson 3 下 45 条共享用例仍一致）、规则版本存库、门店绑定、结账按规则计价并存计价过程｜验收：`backend/scripts/e2e/rule_pricing_e2e.py` 18 项
 - [ ] T5：实时与设备原型（NATS + 设备影子 + WebSocket 压测）｜`realtime-poc/`｜验收：压测报告
 - [ ] T6：离线演练：网关断网 + 顾客 4G 下单，验证租约制
 - [x] T7：门店迁移演练：一家门店迁到另一租户，出余额核对报告（`backend/scripts/e2e/store_migration_e2e.py` 24 项）

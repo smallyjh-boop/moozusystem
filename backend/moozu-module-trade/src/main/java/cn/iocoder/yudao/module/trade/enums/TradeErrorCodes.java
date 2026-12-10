@@ -25,6 +25,9 @@ public interface TradeErrorCodes {
     ErrorCode SV_BALANCE_NOT_ENOUGH = new ErrorCode(1_101_003_001, "储值余额不足");
     ErrorCode SV_CURRENCY_MISMATCH = new ErrorCode(1_101_003_002, "储值账户币种与门店不一致");
     ErrorCode AMOUNT_INVALID = new ErrorCode(1_101_004_000, "金额必须大于 0");
+    ErrorCode RULE_INVALID = new ErrorCode(1_101_005_000, "规则不合法：{}");
+    ErrorCode RULE_VERSION_EXISTS = new ErrorCode(1_101_005_001, "该规则版本已发布，不能修改，请发布新版本");
+    ErrorCode PRICING_FAILED = new ErrorCode(1_101_005_002, "计价失败（{}）：{}");
     ErrorCode IDEMPOTENCY_CONFLICT = new ErrorCode(1_101_004_001, "幂等键已被另一操作使用");
 
 }
