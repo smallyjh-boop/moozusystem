@@ -67,38 +67,6 @@ CREATE TABLE IF NOT EXISTS "moozu_svc_store_sku" (
     PRIMARY KEY ("id")
 );
 
-CREATE TABLE IF NOT EXISTS "moozu_svc_room_qr" (
-    "id" bigint NOT NULL,
-    "tenant_id" bigint NOT NULL,
-    "store_id" bigint NOT NULL,
-    "room_id" bigint NOT NULL,
-    "qr_version" int NOT NULL DEFAULT 1,
-    "rotated_at_utc" timestamp(3) NULL,
-    "creator" varchar(64) DEFAULT '',
-    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updater" varchar(64) DEFAULT '',
-    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "deleted" bit NOT NULL DEFAULT FALSE,
-    PRIMARY KEY ("id")
-);
-
-CREATE TABLE IF NOT EXISTS "moozu_svc_guest_token" (
-    "id" bigint NOT NULL,
-    "tenant_id" bigint NOT NULL,
-    "store_id" bigint NOT NULL,
-    "token_hash" char(64) NOT NULL,
-    "session_id" bigint NOT NULL,
-    "room_id" bigint NOT NULL,
-    "issued_at_utc" timestamp(3) NOT NULL,
-    "expires_at_utc" timestamp(3) NOT NULL,
-    "creator" varchar(64) DEFAULT '',
-    "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updater" varchar(64) DEFAULT '',
-    "update_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "deleted" bit NOT NULL DEFAULT FALSE,
-    PRIMARY KEY ("id")
-);
-
 CREATE TABLE IF NOT EXISTS "moozu_svc_order" (
     "id" bigint NOT NULL,
     "tenant_id" bigint NOT NULL,

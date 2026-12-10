@@ -307,7 +307,9 @@
       </el-form-item>
       <el-form-item label="手机号">
         <el-input v-model="form.mobile" data-testid="rsv-mobile" @change="checkNoShow" />
-        <span v-if="noShow > 0" class="text-red-500 text-12px">历史爽约 {{ noShow }} 次</span>
+        <span v-if="noShow.brandCount > 0" class="text-red-500 text-12px"
+          >历史爽约：本店 {{ noShow.storeCount }} 次 / 本品牌 {{ noShow.brandCount }} 次</span
+        >
       </el-form-item>
       <el-form-item label="定金（元）">
         <el-input v-model="form.deposit" placeholder="0 = 不收定金" />
@@ -352,7 +354,7 @@ const rooms = ref<RoomStatusVO[]>([])
 const list = ref<ReservationViewVO[]>([])
 const current = ref<ReservationViewVO>()
 const detailVisible = ref(false)
-const noShow = ref(0)
+const noShow = ref<SvcApi.NoShowStatsVO>({ storeCount: 0, brandCount: 0 })
 const audits = ref<ReservationAuditVO[]>([])
 watch(current, async (v) => {
   detailVisible.value = !!v
@@ -436,10 +438,12 @@ const openCreate = (roomId?: string) => {
     deposit: '0',
     remark: ''
   })
-  noShow.value = 0
+  noShow.value = { storeCount: 0, brandCount: 0 }
 }
 const checkNoShow = async () => {
-  noShow.value = form.mobile.trim() ? await SvcApi.getNoShowCount(form.mobile.trim()) : 0
+  noShow.value = form.mobile.trim()
+    ? await SvcApi.getNoShowStats(form.mobile.trim())
+    : { storeCount: 0, brandCount: 0 }
 }
 const doCreate = async () => {
   if (!form.guestName.trim() || !form.start || !form.end)

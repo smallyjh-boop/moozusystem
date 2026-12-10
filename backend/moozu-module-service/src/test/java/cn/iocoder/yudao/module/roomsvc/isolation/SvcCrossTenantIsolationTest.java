@@ -540,6 +540,34 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
                 "没有租户上下文不能查");
     }
 
+    @Test
+    void brandNoShowCountSpansStoresButStaysInTenant() {
+        // C1：同一全局账号在 T1 两家门店各爽约 1 次（11 店再有 1 次已到店不计），在 T2 爽约 1 次
+        long account = 777L;
+        int[] seq = {0};
+        Map<Long, String[]> plan = Map.of(11L, new String[]{ReservationDO.NO_SHOW, ReservationDO.ARRIVED},
+                12L, new String[]{ReservationDO.NO_SHOW}, 21L, new String[]{ReservationDO.NO_SHOW});
+        plan.forEach((store, statuses) -> {
+            long tenant = store < 20 ? T1 : T2;
+            for (String status : statuses) {
+                in(tenant, store, () -> {
+                    ReservationDO r = reservation();
+                    r.setReservationNo("NS" + (++seq[0]));
+                    r.setIdempotencyKey("ns-" + seq[0]);
+                    r.setDepositPaymentRef(null);
+                    r.setAccountId(account);
+                    r.setStatus(status);
+                    return reservationMapper.insert(r);
+                });
+            }
+        });
+        assertEquals(1L, in(T1, 11L, () -> reservationMapper.selectCountByAccountAndStatus(account, ReservationDO.NO_SHOW)));
+        assertEquals(2L, in(T1, 11L, () -> StoreUtils.executeIgnore(
+                () -> reservationMapper.selectCountByAccountAndStatus(account, ReservationDO.NO_SHOW))), "本品牌两家门店");
+        assertEquals(1L, in(T2, 21L, () -> StoreUtils.executeIgnore(
+                () -> reservationMapper.selectCountByAccountAndStatus(account, ReservationDO.NO_SHOW))), "别的品牌只算自己的");
+    }
+
     // ========== 品牌级 ==========
 
     @Test

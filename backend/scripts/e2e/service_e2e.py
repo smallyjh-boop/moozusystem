@@ -19,6 +19,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import time
 import os
 import random
 import shlex
@@ -152,7 +153,7 @@ def main():
     base_menus = call("GET", "/system/tenant-package/get?id=111", platform, 1)["menuIds"]
     package_id = call("POST", "/system/tenant-package/create", platform, 1, body={
         "name": f"包房服务-{SUFFIX}", "status": 0,
-        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS) | set(MEMBER_MENUS) | set(SERVICE_MENUS) | set(APP_MENUS))})
+        "menuIds": sorted(set(base_menus) | set(STORE_MENUS) | set(TRADE_MENUS) | set(MAP_MENUS) | set(MEMBER_MENUS) | set(SERVICE_MENUS) | set(APP_MENUS) | {901700, 901701})})
 
     def new_brand(tag, mobile):
         t = call("POST", "/system/tenant/create", platform, 1, body={
@@ -476,6 +477,53 @@ def main():
     check("爽约次数按手机号统计", api("GET", "/service/reservation/no-show-count?mobile=13700005555") == 1)
     api("GET", f"/service/reservation/get?id={ns['reservation']['id']}", store_id=store2, expect_code=RESERVATION_NOT_EXISTS)
     check("二店看不到一店的预订", True)
+
+    # C1：并房——被并入会话的"已到店"预订，在主会话结清时一并完成
+    now2 = server_now_local()
+
+    def t2(minutes):
+        return (now2 + datetime.timedelta(minutes=minutes)).replace(second=0, microsecond=0).isoformat()
+
+    def reserve2(room_id, mobile, store_id=None):
+        return api("POST", "/service/reservation/create", {
+            "roomId": room_id, "startLocal": t2(5), "endLocal": t2(90), "guestName": "并房客", "guestCount": 4,
+            "mobile": mobile, "depositAmount": 0, "idempotencyKey": key()}, store_id=store_id)
+
+    mr = reserve2(ktv[8], "13700006666")
+    m_arr = api("POST", "/service/reservation/arrive", {"reservationId": mr["reservation"]["id"]})
+    src_session = m_arr["reservation"]["sessionId"]
+    main_session = open_session(ktv[9])
+    api("POST", "/trade/session/merge", {"targetSessionId": main_session, "sourceSessionId": src_session})
+    api("POST", "/trade/bill/add-item", {"sessionId": main_session, "itemType": "PRODUCT", "name": "果盘", "quantity": 1,
+                                         "unitPrice": 5000, "idempotencyKey": key()})
+    mbill = api("POST", f"/trade/bill/start-settle?sessionId={main_session}")
+    api("POST", "/trade/bill/pay", {"billId": mbill["id"], "method": "CASH", "amount": mbill["amountDue"] - mbill["paidAmount"],
+                                    "idempotencyKey": key()})
+    done = None
+    for _ in range(20):
+        done = api("GET", f"/service/reservation/get?id={mr['reservation']['id']}")["reservation"]
+        if done["status"] == "COMPLETED":
+            break
+        time.sleep(0.3)
+    check("C1：并房后主会话结清，被并入会话的已到店预订也改为 COMPLETED（释放时段）",
+          done["status"] == "COMPLETED" and "并房" in (done.get("releaseReason") or ""), str(done))
+    again_rsv = reserve2(ktv[8], "13700006666")
+    check("C1：并入会话原包房的预订时段已释放，可再订", again_rsv["reservation"]["status"] == "BOOKED")
+    api("POST", "/service/reservation/cancel", {"reservationId": again_rsv["reservation"]["id"], "reason": "测试完毕",
+                                                "refundDeposit": False})
+
+    # C1：品牌级爽约次数（按全局账号 = 手机号盲索引，统计本品牌所有门店）
+    ns2 = reserve2(rooms2[1], "13700005555", store_id=store2)
+    api("POST", "/service/reservation/no-show", {"reservationId": ns2["reservation"]["id"], "reason": "电话未接",
+                                                 "force": True}, store_id=store2)
+    st1 = api("GET", "/service/reservation/no-show-stats?mobile=13700005555")
+    st2 = api("GET", "/service/reservation/no-show-stats?mobile=13700005555", store_id=store2)
+    check("C1：品牌爽约次数跨门店统计（一店本店 1 / 品牌 2，二店本店 1 / 品牌 2）",
+          st1 == {"storeCount": 1, "brandCount": 2} and st2 == {"storeCount": 1, "brandCount": 2}, f"{st1} {st2}")
+    stb = call("GET", "/service/reservation/no-show-stats?mobile=13700005555", boss_b, tenant_b, store_b)
+    check("C1：别的品牌查同一手机号爽约次数为 0（只统计本品牌）", stb == {"storeCount": 0, "brandCount": 0}, str(stb))
+    check("C1：没有预订记录的手机号为 0",
+          api("GET", "/service/reservation/no-show-stats?mobile=13799990000") == {"storeCount": 0, "brandCount": 0})
 
     # ==================== 7. 企业挂账 ====================
     print("== 7. 企业挂账：额度、签单人、并发不超额、月结、还款核销")

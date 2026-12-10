@@ -31,6 +31,7 @@ public interface FloorMapMapper extends BaseMapperX<FloorMapDO> {
         return selectList(new LambdaQueryWrapperX<FloorMapDO>()
                 .select(FloorMapDO::getId, FloorMapDO::getVersion)
                 .eq(FloorMapDO::getFloorId, floorId).eq(FloorMapDO::getStatus, FloorMapDO.STATUS_PUBLISHED)
+                .isNull(FloorMapDO::getRetiredAtUtc)
                 .orderByDesc(FloorMapDO::getVersion))
                 .stream().findFirst().map(head -> selectById(head.getId())).orElse(null);
     }
@@ -40,7 +41,24 @@ public interface FloorMapMapper extends BaseMapperX<FloorMapDO> {
         return selectList(new LambdaQueryWrapperX<FloorMapDO>()
                 .select(FloorMapDO::getId, FloorMapDO::getFloorId, FloorMapDO::getVersion, FloorMapDO::getStatus,
                         FloorMapDO::getPublishedAtUtc)
-                .eq(FloorMapDO::getStatus, FloorMapDO.STATUS_PUBLISHED));
+                .eq(FloorMapDO::getStatus, FloorMapDO.STATUS_PUBLISHED)
+                .isNull(FloorMapDO::getRetiredAtUtc));
+    }
+
+    /** 删除楼层时：已发布版本标记失效（不删，只作历史保留；失效后不再对外提供），返回标记行数 */
+    default int retirePublishedByFloor(Long floorId, java.time.LocalDateTime nowUtc) {
+        FloorMapDO update = new FloorMapDO();
+        update.setRetiredAtUtc(nowUtc);
+        return update(update, new LambdaUpdateWrapper<FloorMapDO>()
+                .eq(FloorMapDO::getFloorId, floorId)
+                .eq(FloorMapDO::getStatus, FloorMapDO.STATUS_PUBLISHED)
+                .isNull(FloorMapDO::getRetiredAtUtc));
+    }
+
+    /** 删除楼层时：逻辑删除该楼层的草稿 */
+    default int deleteDraftByFloor(Long floorId) {
+        return delete(new LambdaQueryWrapperX<FloorMapDO>()
+                .eq(FloorMapDO::getFloorId, floorId).eq(FloorMapDO::getStatus, FloorMapDO.STATUS_DRAFT));
     }
 
     /** 乐观锁更新草稿：只有修订号仍为 expectedRevision 时成功 */

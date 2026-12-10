@@ -49,4 +49,7 @@ public interface ErrorCodeConstants {
     ErrorCode LEGAL_ENTITY_DISABLED = new ErrorCode(1_100_008_006, "经营主体已停用，不能用于开新店");
     ErrorCode LEGAL_ENTITY_STATUS_INVALID = new ErrorCode(1_100_008_007, "经营主体状态只能是 0 正常 / 1 停用");
 
+    // ========== C1 收尾 1_100_009_xxx ==========
+    ErrorCode ROOM_IN_USE = new ErrorCode(1_100_009_000, "包房 {} {}，不能删除");
+
 }

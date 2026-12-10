@@ -234,6 +234,17 @@ def main():
           and not any("staffOnly" in e or "roomType" in e or "staffNote" in e for e in els))
     loc = call("GET", f"/app-api/customer/floor-map/locator/resolve?code=L{SUFFIX}", tenant=T, headers=H1)
     check("定位码：位置、朝向、所在楼层顾客版地图", loc["x"] == 100 and loc["headingDeg"] == 90 and loc["map"]["audience"] == "CUSTOMER")
+    # C1：删除楼层后，该楼层已发布的顾客版地图不再提供给顾客
+    f5 = adm("POST", "/store/room/floor-create", {"floorNo": 5, "name": "5F 临时层"}, store=store)
+    adm("PUT", "/store/floor-map/save-draft", {"floorId": f5, "canvasWidth": 400, "canvasHeight": 300, "elements": [
+        {"id": "lm-5", "type": "LANDMARK", "shape": "RECT", "x": 10, "y": 10, "width": 30, "height": 30, "label": "观景台"}]},
+        store=store)
+    adm("POST", f"/store/floor-map/publish?floorId={f5}", store=store)
+    check("C1：新楼层发布后顾客看到三层", len(call("GET", "/app-api/customer/floor-map/list", tenant=T, headers=H1)) == 3)
+    adm("DELETE", f"/store/room/floor-delete?id={f5}", store=store)
+    after = call("GET", "/app-api/customer/floor-map/list", tenant=T, headers=H1)
+    check("C1：删除楼层后顾客版地图回到两层、不含已删楼层", len(after) == 2
+          and all(e.get("label") != "观景台" for m in after for e in m["elements"]))
 
     # ==================== 点歌 ====================
     print("== 点歌（会话取自令牌）")

@@ -40,6 +40,7 @@ SEAT_NOT_EXISTS = 1_100_008_001
 SEAT_IN_USE = 1_100_008_002
 SEAT_COUNT_INVALID = 1_100_008_003
 LEGAL_ENTITY_IN_USE = 1_100_008_005
+ROOM_IN_USE = 1_100_009_000
 LEGAL_ENTITY_DISABLED = 1_100_008_006
 CLOCK_STATUS_FILTER_INVALID = 1_103_002_013
 COUPON_STATUS_INVALID = 1_112_051_013
@@ -274,6 +275,21 @@ def main():
     upd["seatCount"] = 1
     a("PUT", "/store/room/update", upd, expect_code=SEAT_IN_USE)
     check("开台中减少客位被拒，客位一个没少", len(a("GET", f"/store/room/seat-list?roomId={room['id']}")) == 3)
+    code, _, msg, _ = raw("DELETE", f"/store/room/delete?id={room['id']}", boss, ta, s1)
+    check("C1：开台中、有进行中的钟的包房不能删", code == ROOM_IN_USE and ("开台" in (msg or "") or "钟" in (msg or "")),
+          f"{code} {msg}")
+    check("C1：删除被拒后包房与客位都还在", any(same(r["id"], room["id"]) for r in a("GET", "/store/room/list"))
+          and len(a("GET", f"/store/room/seat-list?roomId={room['id']}")) == 3)
+    ktv = next(r for r in a("GET", "/store/room/list") if r["roomType"] == "KTV_SMALL")
+    s_ktv = a("POST", "/trade/session/open", {"roomId": ktv["id"], "guestCount": 2, "idempotencyKey": key()})
+    code, _, msg, _ = raw("DELETE", f"/store/room/delete?id={ktv['id']}", boss, ta, s1)
+    check("C1：没有客位的 K 歌房开台中也不能删", code == ROOM_IN_USE and "开台" in (msg or ""), f"{code} {msg}")
+    a("POST", "/trade/session/cancel", {"sessionId": s_ktv, "reason": "C1 测试", "idempotencyKey": key()})
+    a("DELETE", f"/store/room/delete?id={ktv['id']}")
+    check("C1：会话取消后包房可以删除", not any(same(r["id"], ktv["id"]) for r in a("GET", "/store/room/list")))
+    a("POST", "/trade/session/open", {"roomId": ktv["id"], "guestCount": 2, "idempotencyKey": key()},
+      expect_code=1_101_000_000)
+    check("C1：已删除的包房不能再开台", True)
 
     day = o1["businessDate"]
     day = day if isinstance(day, str) else f"{day[0]:04d}-{day[1]:02d}-{day[2]:02d}"
@@ -306,7 +322,7 @@ def main():
     by_id = {str(x["id"]): x for x in lst}
     check("老板看到本品牌全部门店（含主体名称、包房 / 客位统计）",
           set(by_id) == {str(s1), str(s2)} and by_id[str(s1)]["legalEntityName"] == "B1 娱乐有限公司"
-          and by_id[str(s1)]["roomCount"] == 8 and by_id[str(s2)]["roomCount"] == 1, str(lst))
+          and by_id[str(s1)]["roomCount"] == 7 and by_id[str(s2)]["roomCount"] == 1, str(lst))
     check("客位统计 = 各包房客位数之和", by_id[str(s1)]["seatCount"] == sum(
         r["seatCount"] for r in a("GET", "/store/room/list")))
     check("关键字筛选", [x["code"] for x in a("GET", "/store/store/list?keyword=" + urllib.parse.quote("二店"), store=None)] == ["A02"])
@@ -327,7 +343,7 @@ def main():
     a("POST", "/store/store/setup", {"legalEntityId": entity, "code": "A03", "name": "B1 三店", "timezone": "Asia/Shanghai",
                                      "currency": "CNY", "floors": [{"floorNo": 1, "roomGroups": [{"roomType": "SPA", "count": 1}]}]},
       store=None, expect_code=LEGAL_ENTITY_DISABLED)
-    check("停用的主体不能开新店；已有门店照常可查", len(a("GET", "/store/room/list")) == 8)
+    check("停用的主体不能开新店；已有门店照常可查", len(a("GET", "/store/room/list")) == 7)
     a("PUT", "/store/legal-entity/update-status", {"id": entity, "status": 0}, token=boss_b, tenant=tb, store=None,
       expect_code=LEGAL_ENTITY_NOT_EXISTS)
     a("DELETE", f"/store/legal-entity/delete?id={entity}", token=boss_b, tenant=tb, store=None,

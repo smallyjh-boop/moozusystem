@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.util.object.BeanUtils;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.module.store.api.quota.BrandQuotaHook;
 import cn.iocoder.yudao.module.store.api.room.RoomSeatUsageChecker;
+import cn.iocoder.yudao.module.store.api.room.RoomUsageChecker;
 import cn.iocoder.yudao.module.store.controller.admin.vo.FloorSaveReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.RoomSaveReqVO;
 import cn.iocoder.yudao.module.store.controller.admin.vo.SeatSaveReqVO;
@@ -12,6 +13,9 @@ import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomSeatDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreFloorDO;
+import cn.iocoder.yudao.module.store.dal.dataobject.FloorMapLocatorDO;
+import cn.iocoder.yudao.module.store.dal.mysql.FloorMapLocatorMapper;
+import cn.iocoder.yudao.module.store.dal.mysql.FloorMapMapper;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomSeatMapper;
 import cn.iocoder.yudao.module.store.dal.mysql.StoreFloorMapper;
@@ -23,6 +27,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -49,12 +55,19 @@ public class RoomServiceImpl implements RoomService {
     private RoomMapper roomMapper;
     @Resource
     private RoomSeatMapper seatMapper;
+    @Resource
+    private FloorMapMapper floorMapMapper;
+    @Resource
+    private FloorMapLocatorMapper floorMapLocatorMapper;
     /** 订阅配额（平台模块实现）：包房超配额不阻断，只记超额 */
     @Resource
     private ObjectProvider<BrandQuotaHook> quotaHooks;
     /** 客位占用检查（钟房模块实现）：在用的客位不能删 */
     @Resource
     private ObjectProvider<RoomSeatUsageChecker> roomSeatUsageCheckers;
+    /** 包房占用检查（交易 / 钟房模块实现）：有开台会话或进行中的钟的包房不能删 */
+    @Resource
+    private ObjectProvider<RoomUsageChecker> roomUsageCheckers;
 
     // ==================== 楼层 ====================
 
@@ -115,6 +128,10 @@ public class RoomServiceImpl implements RoomService {
         if (rooms > 0) {
             throw exception(FLOOR_HAS_ROOMS, rooms);
         }
+        // 一并清理楼层地图：草稿逻辑删除；已发布版本保留（只追加的历史），标记失效后不再对外提供；定位码逻辑删除
+        floorMapMapper.deleteDraftByFloor(id);
+        floorMapMapper.retirePublishedByFloor(id, LocalDateTime.now(ZoneOffset.UTC));
+        floorMapLocatorMapper.delete(FloorMapLocatorDO::getFloorId, id);
         floorMapper.deleteById(id);
     }
 
@@ -215,18 +232,28 @@ public class RoomServiceImpl implements RoomService {
         }
     }
 
+    /**
+     * 删除包房：先锁包房行，再问占用检查（交易：进行中 / 结账中的开台会话；钟房：进行中的钟），
+     * 再逐个锁客位行并做客位占用检查，最后连同客位一起逻辑删除。开台 / 转台写占用段前对包房行加共享锁，与这里串行。
+     */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteRoom(Long id) {
-        validateRoom(id);
-        roomMapper.deleteById(id);
-    }
-
-    private RoomDO validateRoom(Long id) {
-        RoomDO room = id == null ? null : roomMapper.selectById(id);
-        if (room == null) {
-            throw exception(ROOM_NOT_EXISTS);
+        RoomDO room = lockRoom(id);
+        for (RoomUsageChecker checker : roomUsageCheckers.orderedStream().toList()) {
+            String reason = checker.roomInUseReason(room.getId());
+            if (reason != null) {
+                throw exception(ROOM_IN_USE, room.getRoomNo(), reason);
+            }
         }
-        return room;
+        List<RoomSeatDO> seats = seatMapper.selectListByRoom(room.getId());
+        for (RoomSeatDO seat : seats) {
+            lockAndCheckFree(seat);
+        }
+        for (RoomSeatDO seat : seats) {
+            seatMapper.deleteById(seat.getId());
+        }
+        roomMapper.deleteById(room.getId());
     }
 
     private RoomDO lockRoom(Long id) {

@@ -37,6 +37,12 @@ public interface ReservationMapper extends BaseMapperX<ReservationDO> {
                 .orderByAsc(ReservationDO::getStartUtc));
     }
 
+    /** 某全局账号在某状态的预订数（门店条件由拦截器拼接；品牌级统计时调用方在 StoreUtils.executeIgnore 下调用，仍受租户隔离） */
+    default long selectCountByAccountAndStatus(Long accountId, String status) {
+        return selectCount(new LambdaQueryWrapperX<ReservationDO>().eq(ReservationDO::getAccountId, accountId)
+                .eq(ReservationDO::getStatus, status));
+    }
+
     /** 即将到店（房态"预订将至"）：待到店且开始时间早于 until */
     default List<ReservationDO> selectBookedStartingBefore(LocalDateTime until) {
         return selectList(new LambdaQueryWrapperX<ReservationDO>().eq(ReservationDO::getStatus, ReservationDO.BOOKED)

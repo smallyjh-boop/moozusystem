@@ -43,4 +43,6 @@ public class FloorMapDO extends StoreBaseDO {
     /** 顾客版 JSON（jsonb，仅 PUBLISHED）：不含仅员工元素、员工备注、房型等内部信息 */
     private String customerJson;
     private LocalDateTime publishedAtUtc;
+    /** 失效时间（UTC，仅 PUBLISHED）：楼层被删除时打上，此后该版本不再对外提供，只作历史保留 */
+    private LocalDateTime retiredAtUtc;
 }
