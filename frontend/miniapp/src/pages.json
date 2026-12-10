@@ -23,7 +23,8 @@
       "pages": [
         { "path": "login", "style": { "navigationBarTitleText": "技师登录" } },
         { "path": "home", "style": { "navigationBarTitleText": "我的钟" } },
-        { "path": "performance", "style": { "navigationBarTitleText": "我的业绩" } }
+        { "path": "performance", "style": { "navigationBarTitleText": "我的业绩" } },
+        { "path": "watch", "style": { "navigationBarTitleText": "手表", "navigationStyle": "custom", "backgroundColor": "#0f0b1a" } }
       ]
     }
   ],

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">moozu 技师手表</string>
+    <string name="offline">网络断开，正在重连…</string>
+    <string name="channel_name">技师手表常驻</string>
+    <string name="service_running">保持连接中，有派钟会振动提醒</string>
+    <string name="settings_title">手表设置</string>
+    <string name="url_hint">手表版页面地址，例如 http://192.168.1.10:48098/</string>
+    <string name="url_invalid">地址不正确（需要 http:// 或 https:// 开头的门店服务器地址）</string>
+    <string name="scan">扫码填地址</string>
+    <string name="round">圆形屏幕</string>
+    <string name="always_on">始终常亮（默认只在有钟时常亮）</string>
+    <string name="save">保存并打开</string>
+    <string name="battery">加入电池优化白名单</string>
+    <string name="overlay">允许开机自动打开（显示在其他应用上层）</string>
+    <string name="overlay_manual">请在系统设置里手动允许"显示在其他应用上层"</string>
+    <string name="status">电池白名单：%1$s；开机自动打开：%2$s</string>
+    <string name="yes">已开启</string>
+    <string name="no">未开启</string>
+</resources>

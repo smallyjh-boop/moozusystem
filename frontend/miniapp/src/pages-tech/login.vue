@@ -37,10 +37,13 @@ const password = ref('')
 const error = ref('')
 const busy = ref(false)
 const stores = ref<StoreBrief[]>([])
+/** 登录后去哪：watch = 手表版页面（手表外壳打开 /pages-tech/watch，未登录时带 to=watch 跳来） */
+const target = ref('home')
 
 onLoad((q) => {
   const query = (q || {}) as Record<string, string>
   if (query.tenantName) tenantName.value = query.tenantName
+  if (query.to === 'watch') target.value = 'watch'
   tenantName.value = tenantName.value || (uni.getStorageSync('moozu.tech.tenantName') as string) || ''
 })
 
@@ -74,7 +77,7 @@ async function submit() {
 
 function pick(s: StoreBrief) {
   chooseStore(s)
-  uni.redirectTo({ url: '/pages-tech/home' })
+  uni.redirectTo({ url: target.value === 'watch' ? '/pages-tech/watch' : '/pages-tech/home' })
 }
 </script>
 

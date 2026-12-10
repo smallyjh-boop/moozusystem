@@ -254,6 +254,30 @@ export default {
       amount: 'ยอดบริการ',
       commission: 'ค่าคอมมิชชั่น',
       hint: 'นับตามวันทำการของร้าน หลังจบการให้บริการ'
+    },
+    watch: {
+      waiting: 'ยังไม่เริ่ม',
+      start: 'เริ่ม',
+      finish: 'จบ',
+      hold: 'กดค้าง 1 วินาที',
+      ext: 'ต่อเวลา',
+      extChoose: 'ต่อกี่รอบ?',
+      extUnits: '{n} รอบ',
+      cancel: 'ยกเลิก',
+      extScan: 'ให้ลูกค้าสแกนเพื่อยืนยัน',
+      extended: 'ต่อแล้ว {n} รอบ',
+      overtime: 'เกินเวลา',
+      queue: 'ลำดับ {pos}',
+      queueLabel: 'ลำดับคิว',
+      idleCount: 'ว่าง {n} คน',
+      status: { IDLE: 'รอคิว', BUSY: 'กำลังให้บริการ', RESTING: 'พัก', OFF: 'เลิกงาน' },
+      onDuty: 'เข้างาน',
+      rest: 'พัก',
+      offDuty: 'เลิกงาน',
+      alert: { NEW: 'มีงานใหม่', WARN5: 'เหลือ 5 นาที', DUE: 'หมดเวลา', EXT_OK: 'ต่อเวลาสำเร็จ' },
+      tapClose: 'แตะเพื่อปิด',
+      offline: 'เครือข่ายขาด กำลังเชื่อมต่อใหม่',
+      loading: 'กำลังโหลด…'
     }
   }
 }

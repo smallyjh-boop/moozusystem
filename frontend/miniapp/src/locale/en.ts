@@ -254,6 +254,30 @@ export default {
       amount: 'Service amount',
       commission: 'Commission',
       hint: 'Counted by business day after each session finishes'
+    },
+    watch: {
+      waiting: 'Not started',
+      start: 'Start',
+      finish: 'Finish',
+      hold: 'Hold 1 s',
+      ext: 'Extend',
+      extChoose: 'Extend by?',
+      extUnits: '{n} session(s)',
+      cancel: 'Cancel',
+      extScan: 'Ask the guest to scan',
+      extended: '+{n} extended',
+      overtime: 'Overtime',
+      queue: 'No. {pos}',
+      queueLabel: 'Queue position',
+      idleCount: '{n} available',
+      status: { IDLE: 'In queue', BUSY: 'In session', RESTING: 'On break', OFF: 'Off duty' },
+      onDuty: 'On duty',
+      rest: 'Break',
+      offDuty: 'Off duty',
+      alert: { NEW: 'New session', WARN5: '5 min left', DUE: "Time's up", EXT_OK: 'Extension confirmed' },
+      tapClose: 'Tap to close',
+      offline: 'Network lost, reconnecting',
+      loading: 'Loading…'
     }
   }
 }

@@ -74,16 +74,7 @@ import { onHide, onShow, onUnload } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
 import QrCode from '@/components/QrCode.vue'
 import { getTech } from '@/api/context'
-import {
-  extensionScene,
-  logout,
-  myStatus,
-  reportFinish,
-  reportStart,
-  requestExtension,
-  setWorkStatus,
-  type MyStatus
-} from '@/api/tech'
+import { logout, myStatus, reportFinish, reportStart, requestExtensionQr, setWorkStatus, type MyStatus } from '@/api/tech'
 import { t } from '@/locale'
 
 const me = ref<MyStatus | null>(null)
@@ -163,34 +154,15 @@ function finish() {
   })
 }
 
-/** H5 确认页链接（后端配置了 moozu.app.h5-entry-url 时用后端给的，否则按当前页面地址拼） */
-function h5Url(scene: string, fromBackend?: string | null) {
-  if (fromBackend) return fromBackend
-  let base = ''
-  // #ifdef H5
-  base = location.origin + location.pathname + '#/pages/index/index'
-  // #endif
-  return `${base}?scene=${encodeURIComponent(scene)}`
-}
-
-/**
- * 发起加钟：拿一次性令牌 → 换加钟确认码（小程序码 scene ≤ 32 字符；后端同时给本包房授权过的顾客发"加钟待确认"订阅消息）。
- * 小程序里显示后端生成的小程序码图片；H5 显示确认页链接的二维码。
- */
+/** 发起加钟：出加钟确认码（小程序码 / H5 链接二维码），见 requestExtensionQr */
 async function requestExt() {
   if (!clock.value) return
   try {
-    const r = await requestExtension(clock.value.orderId, 1)
+    const r = await requestExtensionQr(clock.value.orderId, 1)
     if (r.applied) {
       uni.showToast({ title: t('tech.home.extApplied'), icon: 'none' })
-    } else if (r.token) {
-      const s = await extensionScene(r.token)
-      const ttl = s.expiresAtUtc ? Math.max(1, Math.round((s.expiresAtUtc - Date.now()) / 60000)) : 10
-      ext.value = {
-        url: h5Url(s.scene, s.h5Url),
-        ttl,
-        wxacode: s.wxacodeBase64 ? 'data:image/png;base64,' + s.wxacodeBase64 : undefined
-      }
+    } else if (r.url) {
+      ext.value = { url: r.url, ttl: r.ttl || 10, wxacode: r.wxacode }
     }
     await load()
   } catch (e) {

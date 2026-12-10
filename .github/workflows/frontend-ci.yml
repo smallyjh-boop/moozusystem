@@ -52,6 +52,7 @@ jobs:
           cache-dependency-path: frontend/miniapp/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm i18n:check
+      - run: pnpm test:watch
       - run: pnpm type-check
       - run: pnpm build:h5
       - run: pnpm build:mp-weixin

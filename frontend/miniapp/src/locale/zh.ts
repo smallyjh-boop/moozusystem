@@ -254,6 +254,30 @@ export default {
       amount: '项目金额',
       commission: '提成',
       hint: '业绩按门店营业日统计，下钟后计入'
+    },
+    watch: {
+      waiting: '待上钟',
+      start: '开始',
+      finish: '结束',
+      hold: '按住 1 秒',
+      ext: '加钟',
+      extChoose: '加几个钟？',
+      extUnits: '{n} 个钟',
+      cancel: '取消',
+      extScan: '请顾客扫码确认',
+      extended: '已加 {n} 钟',
+      overtime: '超时',
+      queue: '第 {pos} 位',
+      queueLabel: '排队位置',
+      idleCount: '共 {n} 人空闲',
+      status: { IDLE: '排队中', BUSY: '上钟中', RESTING: '休息中', OFF: '已下班' },
+      onDuty: '上班',
+      rest: '休息',
+      offDuty: '下班',
+      alert: { NEW: '新钟', WARN5: '还剩 5 分钟', DUE: '到点了', EXT_OK: '加钟成功' },
+      tapClose: '点屏幕关闭',
+      offline: '网络断开，正在重连',
+      loading: '加载中…'
     }
   }
 }

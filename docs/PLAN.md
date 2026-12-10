@@ -60,6 +60,8 @@
 - [x] Q3：收尾整合｜顾客令牌统一为 room-token（交易 `CustomerRoomTokenApi`，包房服务顾客接口改用它，L 的签名二维码并入小程序码换码 `/app/scene/room/rotate`）；小程序付款走收银统一支付通道（JSAPI 支付单，回调 / 入账 / 交班 / 退款 / 对账 / 无法入账自动退款都在收银模块，去掉 `BillService.PAY_WXPAY`）；订阅消息走营销触达通道 MINI_APP（`WxSubscribeTouchChannel`）；顾客侧资产 / 存酒 / 绑定会员 / 用券接口；前端接 L / N 真实接口、删 mock；Flyway `V3.6.1`（注释 + 菜单）；废弃表 `moozu_app_pay_order`、`moozu_svc_room_qr`、`moozu_svc_guest_token` 保留待删｜验收：app_e2e 59、service_e2e 63、pay_e2e 87、marketing_e2e 74；冒烟 15 步（扫码 → 点单 → 呼叫 → 用券 → 小程序支付 → 结清）
   - 剩余：收银模块的真实微信支付通道客户端（`WechatPayV3Support` 已就绪）；确认无数据后删除三张废弃表；取酒目前是"呼叫服务员"，如需顾客自助发起取酒申请再加接口
 
+- [x] W：技师手表（简化方案 `docs/watch-app-plan.md`，后端不改）｜`frontend/miniapp` 技师分包新增手表版页面 `pages-tech/watch`（一屏、长按开始 / 结束、加钟二维码、轮询 + 振动去重、圆屏安全区、只显示钟数）、技师令牌自动续期；新目录 `watch-shell/`（Android 外壳：全屏 WebView、JS 桥振动 / 常亮、开机自启、前台服务保活、断网重连、批量装机脚本）｜验收：miniapp type-check / i18n:check / test:watch / build:h5 / build:mp-weixin，Playwright `smoke/watch-smoke.cjs` 四个手表视口全过；`watch-shell` `./gradlew testDebugUnitTest assembleDebug` 出 debug APK｜待样机：熄屏振动、续航、湿手操作、开机自启（清单见 HANDOVER）
+
 ## 不做的事
 - 前端只做管理后台的前台核心页（房态、收银台、地图编辑器），其余管理页面后补
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块
