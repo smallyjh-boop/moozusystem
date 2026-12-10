@@ -28,6 +28,9 @@
 - [x] T9：计价约定配置化 + 误开台取消｜配置注册表（门店 → 品牌 → 默认）、trade.session.cancelGraceMinutes（默认 5）、trade.sv.splitStrategy（默认按比例）、规则 minChargePolicy（MAX/LAST，Java/Go 共享用例 49 条一致）、取消接口与防飞单审计｜验收：`backend/scripts/e2e/config_cancel_e2e.py`
   - 剩余："店员端输入店长授权码"流程；0 时长结账是否收低消待产品确认
 
+- [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
+  - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；Android App 外壳；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
+
 ## 不做的事
 - 不做前端界面（验证阶段只做接口）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

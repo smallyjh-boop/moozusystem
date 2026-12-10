@@ -22,6 +22,12 @@
     - 规则 `minChargePolicy`：MAX（默认）/ LAST，Java、Go 同步实现；共享用例加 R32–R35（共 49 条），唯一权威副本在 `backend/moozu-framework-rules/src/test/resources/rules-poc`，Go 默认读它；`rules-poc/java` 原型源码与 `rules-poc/{rules,cases}` 副本已删除
     - 储值拆分改为读品牌配置（`SvSplitStrategy`）
     - Flyway 只写了 PG 版 `postgresql/V2.5.0__moozu_config_and_cancel.sql`（菜单 900140–900144）；端到端 `backend/scripts/e2e/config_cancel_e2e.py` 42 项在本地 PG 16 上通过（见下方"已知问题"的 PG 本地跑法）
+  - 子任务 R（2026-12-10）：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心
+    - `moozu-module-device`（Flyway V3.1.0 设备 / 影子 / 通电区间，V3.1.1 升级批次 / 任务 + 菜单 900800–900808）：设备注册（网关、继电器、播放盒、打印机；网关代管下级 parent_device_id）、一机一密钥（主密钥派生不入库，`moozu.device.master-key`）、签名 + nonce 防重放（与点歌层同格式）、吊销后一切请求拒绝、轮换密钥；设备影子（期望 + 版本 / 上报 + 已应用版本，内容不变不升版本）、对账（Redis 待对账门店集合 + 定时任务重发同一版本，离线记积压，晚高峰暂缓的升级不重发）；`DeviceChannel` 接口：`PollingDeviceChannel`（默认，HTTP 长轮询，事件内存队列 = QoS0）/ `NatsDeviceChannel`（`moozu.device.channel=nats`，paho MQTT 3.1.1，期望 = 保留消息，事件 QoS0，上行签名信封）；在线检测（心跳超时）、门店 / 多门店在线看板；继电器通电控制：交易模块新增 `RoomSessionEvent`（开台 / 转房 / 结清关台 / 取消，事务内发布，设备模块 AFTER_COMMIT 监听）+ 全量修正兜底；通电区间表 + "开台时长 vs 通电时长"核对接口；升级批次（品牌级批次、门店派发、灰度按设备编号 CRC32 稳定、门店当地 18:00–04:00 禁止派发且不下发）
+    - 测试：单元（签名向量、影子规则、长轮询通道）、H2 跨租户跨门店隔离（含手写 UPDATE）、NATS 集成测试（`MOOZU_NATS_IT=1` 时自动 go build realtime-poc 的嵌入式 NATS 起 11883；已在本机跑通）；隔离扫描 / 建表规范 / ArchUnit 通过
+    - 端到端 `backend/scripts/e2e/device_e2e.py` 72 项通过（`start_device_server.sh`：48089、库 moozu_r、Redis 13、离线阈值 6 秒）
+    - `gateway/`（Go，正式版，`gateway-poc/` 保留）：config / clock / cloud / store / cmdlog / lease / pos / relay / printer / devicechan / app；本地权威规则（开台本地合闸、结清本地分闸、有未重放离线命令时不执行云端通电期望）、上报断网缓冲（带离线时间补报）、事件按 msgId 幂等、ESC/POS 模拟打印、systemd 单元、交叉编译 Makefile；`go test ./...` 通过
+    - `playerbox/`（Kotlin/JVM，Maven）：队列状态机（与点歌层 QueueReducer 一致）、按指令 ID 幂等 / seq 顺序 / 缺口等待、resync、本地操作、快照 + 单调回报序号、断网缓冲与重连补齐、打分缓冲；HTTP 客户端按 J 工作树里的 `/karaoke/device-api/pull|report|score` 实现；模拟器 `--fake`；`docs/device-protocol.md` 定义两套协议与合并对齐点
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -31,6 +37,9 @@
   2. T6 遗留：4G 下单改排队转发、一机一证、两级租约、epoch 校验进事务（`gateway-poc/README.md` 第 6 节）
 
 ## 已知问题 / 坑
+- 并行任务共用 `~/.m2`：别的工作树 `mvn install` 会覆盖本地仓库里的 moozu 模块 jar；构建自己的服务包用 `mvn package -pl yudao-server -am`（从本工作树源码构建依赖）
+- `@Resource StringRedisTemplate redisTemplate` 会按名称注入芋道的 `RedisTemplate` 而启动失败，字段名用 `stringRedisTemplate`；`@Resource` 字段名不要和别的模块 Bean 撞名（如 `reconcileService` 撞 trade 的 ReconcileService）
+- 建表脚本里列名不要以 `key` 开头（隔离扫描器 SchemaModel 会当成索引定义），设备表用 `secret_version`
 - **数据库已切 PostgreSQL 16**（2026-12-10）：本地 `service postgresql start`，角色/库用 `backend/scripts/db/init-postgres.sql` 初始化；MySQL 不再使用
 - RLS：应用连接经 `TenantRlsConnections` 把 TenantContextHolder 写入 `app.tenant_id`（事务内 SET LOCAL，非事务会话级并在归还时重置）；没有租户上下文时 moozu 租户表返回 0 行；`@TenantIgnore` 不放开 RLS，跨租户必须走 platform 数据源（见 StoreMigrationService）
 - PG 坑：未加引号的列别名会被转小写；`deleted` 是 smallint；jsonb 列靠 URL `stringtype=unspecified`
@@ -76,6 +85,10 @@
 - 我们的类名避开芋道已有 bean 名（如 ConfigController/ConfigService → StoreConfigController/MoozuConfigService）
 
 ## 重要决定（以及原因）
+- 交易 → 设备用 Spring 应用事件（事务提交后）而不是发件箱：同进程模块化单体只需要"提交后通知"；丢事件由设备对账的"包房占用 vs 期望通电"全量修正兜底（见 `RoomPowerService`）。需要跨进程时再改发件箱
+- 设备密钥由主密钥派生不入库（数据库泄露拿不到设备密钥）；吊销判断放在验签之后（不给未持有密钥的人探测设备状态）
+- 设备时间：通电区间、升级、晚高峰用交易时钟（调试时钟可拨）；在线判断、签名时间窗用系统时间
+- 网关是店内通电的本地权威：断网结账必须能立即断电；有未重放离线命令时忽略云端旧期望，重放后云端期望自然收敛
 - StoreContextHolder 关闭"随新线程继承"（只经 TtlRunnable/TtlExecutors 显式传递），防止线程池工作线程永久带上某门店或 ignore=true；StoreDatabaseInterceptor 不缓存"表未注册"的结论
 - 自有模块 artifactId 用 `moozu-` 前缀、包名沿用 `cn.iocoder.yudao.*`：芋道按 base-package 扫描
 - store_id 用第二个 TenantLineInnerInterceptor 实现，只作用于继承 StoreBaseDO 的表；缺上下文报错不跳过；实体 storeId 不参与写入
