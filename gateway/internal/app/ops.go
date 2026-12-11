@@ -188,6 +188,18 @@ headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'` + toke
 	post("/admin-api/service/call/done", func(r *http.Request) (any, error) {
 		return p.SvcCallDone(bearerOf(r), r.URL.Query().Get("id"))
 	})
+	// 员工呼叫列表（G3）：在线转发云端；断网时列网关本地未完成的呼叫（含顾客经店内网络的呼叫）
+	get("/admin-api/service/call/active", func(r *http.Request) (any, error) {
+		return p.ProxyGet(bearerOf(r), "/service/call/active", func() any { return p.ActiveCallsLocal() })
+	})
+	// 顾客断网呼叫（G3）：凭断网点单凭证（X-Guest-Pass），只能呼叫自己的包房，同房同类型短时间内合并
+	post("/local/guest/call", func(r *http.Request) (any, error) {
+		var req pos.GuestCallReq
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return p.GuestCall(r.Header.Get(GuestPassHeader), req)
+	})
 	// 店内扫码点单（断网时，顾客手机连店内 Wi-Fi）：凭断网点单凭证（请求头 X-Guest-Pass）按凭证里的包房定位当前会话
 	post("/local/guest/order", func(r *http.Request) (any, error) {
 		var req pos.PlaceReq
@@ -231,6 +243,8 @@ headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'` + toke
 		}
 		return p.GuestStickers(a.guestBase), nil
 	})
+	// 运维（需本地口令）：出品单打印记录（同一点单键 + 档口只打一张，G3）
+	get("/local/ops/printed-tickets", func(r *http.Request) (any, error) { return p.PrintedTickets(), nil })
 	// 运维：本地钟单 / 点单（演练、排障）
 	get("/local/clock/orders", func(r *http.Request) (any, error) { return p.LocalOrders(), nil })
 	get("/local/ops/sync", func(r *http.Request) (any, error) {

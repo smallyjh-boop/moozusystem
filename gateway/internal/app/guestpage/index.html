@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>店内点单 In-store ordering</title>
+<title>店内点单 / 呼叫 In-store ordering &amp; service</title>
 <style>
 body{margin:0;font:16px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f4f8;color:#222}
 header{background:#3b2a63;color:#fff;padding:12px 16px;font-size:18px}
@@ -20,6 +20,8 @@ header{background:#3b2a63;color:#fff;padding:12px 16px;font-size:18px}
 .qty button{width:30px;height:30px;border-radius:15px;border:none;background:#ece8f7;color:#6b4fbb;font-size:18px}
 .btn{display:block;width:100%;padding:12px;border:none;border-radius:10px;background:#6b4fbb;color:#fff;font-size:17px}
 .btn[disabled]{background:#bbb}
+.calls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.calls button{padding:12px;border:1px solid #d9d2ef;border-radius:10px;background:#f7f5fc;color:#3b2a63;font-size:15px}
 input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ddd;border-radius:8px;margin-bottom:10px;font-size:15px}
 a{color:#6b4fbb}
 </style>
@@ -29,6 +31,15 @@ a{color:#6b4fbb}
 <div class="wrap">
   <div id="notice" class="card" hidden data-testid="gw-notice"></div>
   <div id="error" class="card err" hidden data-testid="gw-error"></div>
+  <div class="card" id="callBox" hidden data-testid="gw-call-box">
+    <div class="title">呼叫服务 Call service</div>
+    <div class="calls">
+      <button data-call="WATER" data-testid="gw-call-WATER">加水 Water</button>
+      <button data-call="WAITER" data-testid="gw-call-WAITER">服务员 Waiter</button>
+      <button data-call="TECHNICIAN" data-testid="gw-call-TECHNICIAN">技师 Therapist</button>
+      <button data-call="BILL" data-testid="gw-call-BILL">结账 Bill</button>
+    </div>
+  </div>
   <div id="menu"></div>
   <div class="card" id="cartBox" hidden>
     <input id="remark" maxlength="200" placeholder="备注（口味、座位）Remark">
@@ -54,7 +65,7 @@ a{color:#6b4fbb}
   var h = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (h.has('room')) {
     st = { room: h.get('room'), pass: h.get('pass') || '', k: h.get('k') || '', order: h.get('order') || '',
-      back: h.get('back') || '' };
+      call: h.get('call') || '', back: h.get('back') || '' };
   }
   sessionStorage.setItem(KEY, JSON.stringify(st));
   if (location.hash) history.replaceState(null, '', location.pathname);
@@ -101,6 +112,25 @@ a{color:#6b4fbb}
   function placed() {
     show($('notice'), '网络中断，已通过店内网络下单 / Network down, ordered via in-store network');
     $('notice').className = 'card ok';
+  }
+
+  // 呼叫服务（G3）：断网时经店内网关呼叫，员工在网关呼叫列表 / 呼叫单上收到；同房同类型 60 秒内连按合并
+  function called() {
+    show($('notice'), '网络中断，已通过店内网络呼叫 / Network down, called via in-store network');
+    $('notice').className = 'card ok';
+  }
+  function callService(type) {
+    fail('');
+    return api('POST', '/local/guest/call', { roomId: st.room, callType: type }).then(called);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-call]'), function (b) {
+    b.onclick = function () { callService(b.getAttribute('data-call')).catch(function (e) { fail(e.message); }); };
+  });
+  function callPending() {
+    if (!/^(WATER|WAITER|TECHNICIAN|BILL|OTHER)$/.test(st.call || '')) return Promise.resolve();
+    var type = st.call;
+    st.call = ''; sessionStorage.setItem(KEY, JSON.stringify(st)); // 刷新页面不重复呼叫
+    return callService(type);
   }
 
   function placePending() {
@@ -187,11 +217,12 @@ a{color:#6b4fbb}
     .then(function (d) {
       maxQty = d.maxQuantity || 99;
       renderMenu(Array.isArray(d.menu) ? d.menu : []);
+      $('callBox').hidden = false;
       if (d.online) {
         show($('notice'), '网络正常，请返回原页面在线点单 / Network is back, please order on the previous page');
         $('notice').className = 'card';
       }
-      return placePending();
+      return placePending().then(callPending);
     })
     .then(loadOrders)
     .catch(function (e) { fail(e.message); });

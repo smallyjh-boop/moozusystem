@@ -123,7 +123,9 @@ export default {
     offlineConnectWifi: '网络中断：请连接店内 Wi-Fi 后再点一次',
     offlineMode: '门店网络中断，已切换到店内网络点单（网络恢复后自动同步）',
     offlineOrders: '店内网络下的单',
-    offlineCallHint: '网络中断时呼叫请按包房呼叫按钮或告知服务员'
+    offlineCallHint: '网络中断时呼叫请按包房呼叫按钮或告知服务员',
+    offlineCalled: '网络中断，已通过店内网络呼叫',
+    offlineCallWifi: '网络中断：请连接店内 Wi-Fi 后再呼叫'
   },
   extension: {
     title: '确认加钟',

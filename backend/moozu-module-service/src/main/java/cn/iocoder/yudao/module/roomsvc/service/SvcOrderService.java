@@ -218,7 +218,7 @@ public class SvcOrderService {
             throw exception(ORDER_IDEMPOTENCY_CONFLICT);
         }
         if (printedRef == null) {
-            print(tickets);
+            print(tickets, order);
         } else {
             LocalDateTime printedAt = svcContext.nowUtc();
             tickets.forEach(t -> svcTicketMapper.markPrinted(t.getId(), printedAt, printedRef));
@@ -242,14 +242,14 @@ public class SvcOrderService {
     }
 
     /** 提交后打印（扩展点）：失败或没有打印机时保持待出品 */
-    private void print(List<SvcTicketDO> tickets) {
+    private void print(List<SvcTicketDO> tickets, SvcOrderDO order) {
         SvcTicketPrinter printer = svcTicketPrinters.getIfAvailable();
         if (printer == null) {
             return;
         }
         for (SvcTicketDO t : tickets) {
             try {
-                String ref = printer.print(t);
+                String ref = printer.print(t, order);
                 if (ref != null) {
                     svcTicketMapper.markPrinted(t.getId(), svcContext.nowUtc(), ref);
                 }
@@ -311,6 +311,25 @@ public class SvcOrderService {
         List<String> statuses = includeDone ? List.of(SvcTicketDO.PENDING, SvcTicketDO.PRINTED, SvcTicketDO.DONE)
                 : List.of(SvcTicketDO.PENDING, SvcTicketDO.PRINTED);
         return svcTicketMapper.selectListByStation(StrUtil.isBlank(station) ? null : station.toUpperCase(), statuses);
+    }
+
+    // ==================== 出品单异步打印确认（G3，供 SvcTicketPrinter 实现用） ====================
+
+    /** 出品单已下发给打印端（如门店网关），记任务号，等待确认；仍是待出品 */
+    public void markTicketDispatched(Long ticketId, String ref) {
+        svcTicketMapper.markDispatched(ticketId, ref);
+    }
+
+    /** 打印端确认已打印（幂等；已出品完成 / 已标记的不变） */
+    public boolean confirmTicketPrinted(Long ticketId, String ref) {
+        return svcTicketMapper.markPrinted(ticketId, svcContext.nowUtc(), ref) == 1;
+    }
+
+    /** 已下发、未确认的出品单（任务号前缀 refPrefix，创建于 minAgeMs 到 maxAgeMs 之前，每次最多 50 张），供打印端重发 */
+    public List<SvcTicketDO> listUnconfirmedTickets(String refPrefix, long minAgeMs, long maxAgeMs) {
+        LocalDateTime now = svcContext.nowUtc();
+        return svcTicketMapper.selectListUnconfirmed(refPrefix, now.minusNanos(maxAgeMs * 1_000_000L),
+                now.minusNanos(minAgeMs * 1_000_000L));
     }
 
     /** 补打 / 手工标记已打印 */

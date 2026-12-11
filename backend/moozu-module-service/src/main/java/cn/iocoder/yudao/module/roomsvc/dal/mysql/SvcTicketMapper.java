@@ -35,6 +35,18 @@ public interface SvcTicketMapper extends BaseMapperX<SvcTicketDO> {
             + "WHERE id = #{id} AND status = 'PENDING' AND deleted = 0")
     int markPrinted(@Param("id") Long id, @Param("now") LocalDateTime now, @Param("ref") String ref);
 
+    /** 已下发给打印端、等待确认（G3）：只记任务号，状态仍是 PENDING（确认后 markPrinted） */
+    @Update("UPDATE moozu_svc_ticket SET printer_ref = #{ref} WHERE id = #{id} AND status = 'PENDING' AND deleted = 0")
+    int markDispatched(@Param("id") Long id, @Param("ref") String ref);
+
+    /** 已下发、还没确认的出品单（任务号以 refPrefix 开头、创建时间在区间内，最早的 50 张），用于重发 */
+    default List<SvcTicketDO> selectListUnconfirmed(String refPrefix, LocalDateTime from, LocalDateTime to) {
+        return selectList(new LambdaQueryWrapperX<SvcTicketDO>().eq(SvcTicketDO::getStatus, SvcTicketDO.PENDING)
+                .likeRight(SvcTicketDO::getPrinterRef, refPrefix)
+                .between(SvcTicketDO::getCreatedAtUtc, from, to)
+                .orderByAsc(SvcTicketDO::getCreatedAtUtc).last("LIMIT 50"));
+    }
+
     @Update("UPDATE moozu_svc_ticket SET status = 'DONE', done_at_utc = #{now} "
             + "WHERE id = #{id} AND status IN ('PENDING', 'PRINTED') AND deleted = 0")
     int markDone(@Param("id") Long id, @Param("now") LocalDateTime now);

@@ -161,6 +161,11 @@ public class DeviceUplinkService implements MqttUplinkHandler {
         Map<Long, DeviceDO> byId = new HashMap<>();
         scope.forEach(d -> byId.put(d.getId(), d));
         registryService.updateGuestBaseUrl(device, req.getGuestBaseUrl());
+        try {
+            eventPublisher.publishEvent(new DevicePolledEvent(device));
+        } catch (RuntimeException e) {
+            log.warn("[device] 轮询收敛监听失败（不影响轮询）：{}", e.getMessage());
+        }
         while (true) {
             heartbeat(device, req.getChildrenOnline(), scope, via);
             long gen = pollingChannel.generation(device.getId());

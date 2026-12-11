@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS svc_orders(key TEXT PRIMARY KEY, cloud_id INTEGER, se
 CREATE TABLE IF NOT EXISTS svc_calls(ref TEXT PRIMARY KEY, cloud_id INTEGER, session_ref TEXT NOT NULL,
   cloud_session_id INTEGER, room_id INTEGER, call_type TEXT NOT NULL, note TEXT, status TEXT NOT NULL,
   at_ms INTEGER NOT NULL, done_at_ms INTEGER, offline INTEGER NOT NULL);
+-- v3 出品单打印记录（G3）：同一点单幂等键 + 档口只打一张。网关离线本地打印（LOCAL）与云端经设备通道下发的出品单（CLOUD）
+-- 先到的打印并登记，后到的识别为已打印、只累加 skipped（在线超时其实已成功、又经网关下单时不出两张）
+CREATE TABLE IF NOT EXISTS printed_tickets(order_key TEXT NOT NULL, station TEXT NOT NULL, source TEXT NOT NULL,
+  msg_id TEXT, at_ms INTEGER NOT NULL, skipped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(order_key, station));
+-- v3 顾客断网呼叫（G3）的会话索引：同房同类型合并窗口查询
+CREATE INDEX IF NOT EXISTS svc_calls_session ON svc_calls(session_ref, call_type, at_ms);
 -- 目录缓存（服务项目、技师、菜单）：在线时定期从云端拉取，断网时只读
 CREATE TABLE IF NOT EXISTS catalog(kind TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at_ms INTEGER NOT NULL);
 `
@@ -79,11 +85,43 @@ func Open(dataDir string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("建表：%w", err)
 	}
+	// v3：呼叫渠道列（STAFF / GUEST，G3）。只加列，旧库补上
+	if err := addColumn(db, "svc_calls", "channel", "TEXT"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("加列：%w", err)
+	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+// addColumn 表里没有该列时 ALTER TABLE ADD COLUMN（SQLite 不支持 IF NOT EXISTS）
+func addColumn(db *sql.DB, table, column, typ string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	rows.Close()
+	if found {
+		return nil
+	}
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + typ)
+	return err
 }
 
 // B2I bool → 0/1

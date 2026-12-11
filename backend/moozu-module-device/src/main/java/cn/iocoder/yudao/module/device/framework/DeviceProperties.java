@@ -68,6 +68,12 @@ public class DeviceProperties {
     /** 包房级断网点单凭证有效期（分钟，G2）：网关断网、云端没有该房会话时顾客扫包房码签发 */
     private long guestRoomPassTtlMinutes = 240;
 
+    /**
+     * 包房服务出品单经门店网关打印（G3）：门店登记了网关时，云端出品单经设备通道下发 svc.ticket 给网关，
+     * 由网关按档口打印并按点单幂等键去重（与网关离线本地打印共用一份"已打印"记录）。关掉则出品单只进档口待出品列表
+     */
+    private boolean svcTicketViaGateway = true;
+
     @Data
     public static class Nats {
         /** NATS 的 MQTT 端口，如 tcp://127.0.0.1:1883 */

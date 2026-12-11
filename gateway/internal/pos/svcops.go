@@ -127,16 +127,18 @@ func (p *POS) place(bearer string, s *opSession, r PlaceReq, channel string) (an
 	}
 	sort.Strings(stations)
 	for _, st := range stations {
-		dev := p.ops.StationPrinters[st]
-		if dev == "" {
-			dev = p.ops.TicketPrinter
+		// 同一点单键 + 档口只打一张（G3）：云端经设备通道下发的同键出品单先到过则不再打印
+		if !p.claimTicket(key, st, "LOCAL", ticketMsgID(key, st)) {
+			p.log("离线出品单 %s（%s）云端已下发打印过，不重复打印", key, st)
+			continue
 		}
+		dev := p.stationPrinter(st)
 		head := fmt.Sprintf("包房 %d｜%s｜离线单 %s", s.RoomID, map[string]string{"GUEST": "扫码", "STAFF": "代下单"}[channel], key)
 		body := append([]string{head}, byStation[st]...)
 		if r.Remark != "" {
 			body = append(body, "备注："+r.Remark)
 		}
-		p.print(dev, printer.Job{MsgID: "svc-" + key + "-" + st, Title: "出品单 " + st, Lines: body})
+		p.print(dev, printer.Job{MsgID: ticketMsgID(key, st), Title: "出品单 " + st, Lines: body})
 	}
 	p.log("离线点单：会话 %s 总额 %d（%s）", s.Ref, total, channel)
 	return p.svcOrderView(key, "OFFLINE"), nil
@@ -233,8 +235,8 @@ func (p *POS) SvcCallCreate(bearer string, r CallReq) (any, error) {
 				cmd := p.newOpCommand(CmdSvcCall, ref+":"+clock.NewUUIDv7(p.clock.NowMs()), false, s)
 				cmd.CallRef, cmd.CallID, cmd.CallType = ref, int64(c.ID), r.CallType
 				_ = p.commitOp(cmd, cmdlog.Synced, func(tx *sql.Tx) error {
-					_, err := tx.Exec(`INSERT OR IGNORE INTO svc_calls(ref, cloud_id, session_ref, cloud_session_id, room_id, call_type, note, status, at_ms, offline)
-						VALUES(?,?,?,?,?,?,?,?,?,0)`, ref, int64(c.ID), s.Ref, nullInt(s.CloudID), s.RoomID, r.CallType, r.Note, c.Status, cmd.OccurredAtMs)
+					_, err := tx.Exec(`INSERT OR IGNORE INTO svc_calls(ref, cloud_id, session_ref, cloud_session_id, room_id, call_type, note, status, at_ms, offline, channel)
+						VALUES(?,?,?,?,?,?,?,?,?,0,'STAFF')`, ref, int64(c.ID), s.Ref, nullInt(s.CloudID), s.RoomID, r.CallType, r.Note, c.Status, cmd.OccurredAtMs)
 					return err
 				})
 			}
@@ -255,18 +257,27 @@ func (p *POS) SvcCallCreate(bearer string, r CallReq) (any, error) {
 		s.Ref, r.CallType).Scan(&existing) == nil {
 		return p.callView(existing, "DUPLICATE"), nil
 	}
-	ref := clock.NewUUIDv7(p.clock.NowMs())
-	cmd := p.newOpCommand(CmdSvcCall, ref, true, s)
-	cmd.CallRef, cmd.CallType, cmd.Note, cmd.Channel = ref, r.CallType, r.Note, "STAFF"
-	if err := p.commitOp(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO svc_calls(ref, cloud_id, session_ref, cloud_session_id, room_id, call_type, note, status, at_ms, offline)
-			VALUES(?,NULL,?,?,?,?,?,'PENDING',?,1)`, ref, s.Ref, nullInt(s.CloudID), s.RoomID, r.CallType, r.Note, cmd.OccurredAtMs)
-		return err
-	}); err != nil {
+	ref, err := p.createLocalCall(s, r.CallType, r.Note, "STAFF")
+	if err != nil {
 		return nil, err
 	}
-	p.log("离线呼叫：包房 %d %s", s.RoomID, r.CallType)
 	return p.callView(ref, "OFFLINE"), nil
+}
+
+// createLocalCall 离线登记一条呼叫（本地 + 命令日志，恢复后重放 SVC_CALL，幂等键 = 本地编号）
+func (p *POS) createLocalCall(s *opSession, callType, note, channel string) (string, error) {
+	ref := clock.NewUUIDv7(p.clock.NowMs())
+	cmd := p.newOpCommand(CmdSvcCall, ref, true, s)
+	cmd.CallRef, cmd.CallType, cmd.Note, cmd.Channel = ref, callType, note, channel
+	if err := p.commitOp(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO svc_calls(ref, cloud_id, session_ref, cloud_session_id, room_id, call_type, note, status, at_ms, offline, channel)
+			VALUES(?,NULL,?,?,?,?,?,'PENDING',?,1,?)`, ref, s.Ref, nullInt(s.CloudID), s.RoomID, callType, note, cmd.OccurredAtMs, channel)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	p.log("离线呼叫：包房 %d %s（%s）", s.RoomID, callType, channel)
+	return ref, nil
 }
 
 // SvcCallDone 呼叫完成（id = 云端编号或本地编号）
@@ -320,6 +331,44 @@ func (p *POS) SvcCallDone(bearer, id string) (any, error) {
 		return nil, err
 	}
 	return p.callView(ref, "OFFLINE"), nil
+}
+
+// ActiveCallsLocal 网关本地未完成的呼叫（断网时员工经网关看呼叫列表；字段同云端 /service/call/active）
+func (p *POS) ActiveCallsLocal() []map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rows, err := p.db.Query(`SELECT ref, cloud_id, cloud_session_id, session_ref, room_id, call_type, note, status, at_ms, channel
+		FROM svc_calls WHERE status IN ('PENDING','ACCEPTED') ORDER BY at_ms`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var ref, sref, callType, status string
+		var cid, csid, room sql.NullInt64
+		var note, channel sql.NullString
+		var at int64
+		if rows.Scan(&ref, &cid, &csid, &sref, &room, &callType, &note, &status, &at, &channel) != nil {
+			continue
+		}
+		var id any = ref
+		if cid.Valid {
+			id = strconv.FormatInt(cid.Int64, 10)
+		}
+		var sid any = sref
+		if csid.Valid {
+			sid = strconv.FormatInt(csid.Int64, 10)
+		}
+		ch := channel.String
+		if ch == "" {
+			ch = "STAFF"
+		}
+		out = append(out, map[string]any{"id": id, "ref": ref, "sessionId": sid, "sessionRef": sref,
+			"roomId": strconv.FormatInt(room.Int64, 10), "callType": callType, "note": note.String, "channel": ch,
+			"status": status, "timedOut": false, "createdAtUtc": at, "mode": "OFFLINE"})
+	}
+	return out
 }
 
 func (p *POS) findCall(id string) (ref string, cloudID int64, status string) {

@@ -154,6 +154,34 @@ func TestGuestPageAndOrderOverHTTP(t *testing.T) {
 	if m["code"].(float64) != 0 || !strings.Contains(raw, `http://192.168.1.2:8090/guest/#room=100\u0026k=`) {
 		t.Fatalf("桌贴码清单：%s", raw)
 	}
+	// G3 顾客断网呼叫：免本地口令、凭证、同房同类型合并；员工经网关（与云端同路径）看到未完成的呼叫并完成
+	if _, m, _ := do("POST", "/local/guest/call", "", "", `{"callType":"WATER"}`); m["code"].(float64) != 401 {
+		t.Fatalf("呼叫无凭证 401：%v", m)
+	}
+	_, m, raw = do("POST", "/local/guest/call", room, "", `{"roomId":"200","callType":"WATER"}`)
+	if m["code"].(float64) != 403 {
+		t.Fatalf("呼叫别的包房 403：%s", raw)
+	}
+	_, m, raw = do("POST", "/local/guest/call", sticker, "", `{"callType":"WATER","note":"热水"}`)
+	if m["code"].(float64) != 0 || !strings.Contains(raw, `"OFFLINE"`) {
+		t.Fatalf("店内码凭证呼叫：%s", raw)
+	}
+	callRef := m["data"].(map[string]any)["ref"].(string)
+	_, m, raw = do("POST", "/local/guest/call", room, "", `{"callType":"WATER"}`)
+	if !strings.Contains(raw, `"DUPLICATE"`) || m["data"].(map[string]any)["ref"] != callRef {
+		t.Fatalf("同房同类型合并：%s", raw)
+	}
+	if code, _, _ := do("GET", "/admin-api/service/call/active", "", "", ""); code != 200 {
+		t.Fatalf("员工呼叫列表免本地口令（带员工自己的令牌）：%d", code)
+	}
+	_, m, raw = do("GET", "/admin-api/service/call/active", "", "", "")
+	if list, _ := m["data"].([]any); len(list) != 1 || !strings.Contains(raw, `"GUEST"`) || !strings.Contains(raw, `"热水"`) {
+		t.Fatalf("断网时员工经网关看到顾客呼叫：%s", raw)
+	}
+	_, m, raw = do("POST", "/admin-api/service/call/done?id="+callRef, "", "", "")
+	if m["code"].(float64) != 0 || !strings.Contains(raw, `"DONE"`) {
+		t.Fatalf("员工完成：%s", raw)
+	}
 	// 结账后凭证失效
 	if _, err := a.pos.SettleCash(open["sessionRef"].(string)); err != nil {
 		t.Fatal(err)

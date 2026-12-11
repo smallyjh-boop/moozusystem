@@ -11,6 +11,10 @@ E3 门店网关离线扩展到钟房与点单（正式网关 gateway/ + 后端�
      G2：顾客 4G 扫码时云端下发网关店内地址（网关随设备通道上报，只给私网地址），用它 + 凭证下单；
      同一幂等键在线已成功的单再经网关下单识别为重复（不重复记账 / 打印）；断网后才开台的 B 房顾客 4G 扫码拿到
      包房级凭证（会话 LOCAL）下单成功；云端已有会话的 A 房用包房级凭证被拒；没开台的 C 房被拒
+  G3：出品单不重复打印——在线点单云端出品单经设备通道下发网关打印（D 房 d-online 只打一张）；断网瞬间顾客在线点单
+     其实已成功（late-online）、网关还没镜像 → 顾客端同一幂等键转网关下单，网关本地打印，恢复后云端同键出品单到达被识别为
+     已打印（网关打印记录 skipped=1），打印机上该键只有一张；顾客断网呼叫经店内网关（凭证、只能本房、连按合并），
+     员工经网关呼叫列表看到 → 完成，打印呼叫单提醒
   4. 恢复：网关按序重放 → 云端钟单（技师、派钟类型、上下钟时间、加钟、计费）、提成、点单（出品单不重打、标记网关已打印）、
      呼叫、账单与网关本地一致，命令全部 OK 且无"应收不一致"；同一批命令再上传全部按幂等键去重；网关哈希链完整
 
@@ -147,7 +151,7 @@ def main():
     entity = call("POST", "/store/legal-entity/save", boss, tenant, body={"name": "离线钟房公司", "entityType": 1})
     store = call("POST", "/store/store/setup", boss, tenant, body={
         "legalEntityId": entity, "code": "E3", "name": "离线钟房店", "timezone": "Asia/Shanghai", "currency": "CNY",
-        "floors": [{"floorNo": 1, "roomGroups": [{"roomType": "KTV_MEDIUM", "count": 3, "seatCount": 2}]}]})
+        "floors": [{"floorNo": 1, "roomGroups": [{"roomType": "KTV_MEDIUM", "count": 4, "seatCount": 2}]}]})
     rooms = [r["id"] for r in call("GET", "/store/room/list", boss, tenant, store)]
     room_a, room_b = rooms[0], rooms[1]
     seats_a = [s["id"] for s in call("GET", f"/store/room/seat-list?roomId={room_a}", boss, tenant, store)]
@@ -317,8 +321,28 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     check("网关把顾客在云端的点单镜像到本地账单（离线结账应收完整）", n == 1, str(n))
     con.close()
 
+    # G3：D 房（经网关在线开台，不在断网时结账）：顾客在线点单的云端出品单经设备通道下发网关打印
+    room_d = rooms[3]
+    d = lpost("/pos/open", {"roomId": room_d, "guestCount": 2})
+    check("G3：经网关开台 D（在线）", d["mode"] == "ONLINE" and d.get("cloudId"), str(d))
+    scene_d = api("POST", "/app/scene/room", {"roomId": room_d})["scene"]
+    guest_d = call("POST", "/app-api/customer/room/enter", None, tenant, body={"scene": scene_d})
+    gtd, pass_d = {"room-token": guest_d["roomToken"]}, guest_d["offlinePass"]
+    call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": beer_sku, "quantity": 1}],
+                                                             "idempotencyKey": "d-online"}, extra=gtd)
+    mark_d_online = f"#svc-g:{d['cloudId']}:d-online-BAR"
+    wait_until("云端出品单经设备通道到网关打印", lambda: printed_count(printer_path, mark_d_online) == 1, timeout=20)
+    tk = wait_until("网关回报后云端出品单标记已打印", lambda: (lambda x: x if len(x) == 1 and x[0]["status"] == "PRINTED" else None)(
+        [t for t in api("GET", "/service/ticket/list") if str(t["roomId"]) == str(room_d)]), timeout=20)
+    check("G3：在线点单的云端出品单经网关打印（网关打印机一张，网关回报后云端出品单标记已打印）",
+          printed_count(printer_path, mark_d_online) == 1 and tk[0]["printerRef"].startswith("svct-"), str(tk)[:300])
+
     print("== 3. 断网：顾客 4G 被拒；网关本地派钟 / 上钟 / 加钟 / 确认 / 下钟 / 点单 / 呼叫 / 结账")
     lpost("/debug/network", {"up": False})
+    # G3：断网瞬间（网关心跳还新鲜）顾客在线点单其实成功了，但网关已收不到云端出品单、也没镜像这张单
+    late = call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": beer_sku, "quantity": 1}],
+                                                                     "idempotencyKey": "late-online"}, extra=gtd)
+    check("G3：断网瞬间顾客在线点单云端已成功（顾客端以为超时）", late["totalAmount"] == 1500, str(late))
     time.sleep(6.5)  # 超过顾客写入新鲜窗口（5 秒），但在租约有效期（15 秒）内
     code = call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": beer_sku, "quantity": 1}],
                                                                      "idempotencyKey": "g2"}, extra=gt, expect=None)[0]
@@ -376,6 +400,34 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
                       "idempotencyKey": "dup-online"}, {"X-Guest-Pass": offline_pass})
     check("G2：在线已成功的同一幂等键再经网关下单 → 识别为重复（网关镜像了云端点单的幂等键），不记账",
           r["code"] == 0 and r["data"]["mode"] == "DUPLICATE" and r["data"]["order"]["key"] == f"g:{a['cloudId']}:dup-online", str(r))
+    check("G3：dup-online（云端先打印、网关已镜像）在网关打印机上只有一张",
+          printed_count(printer_path, f"#svc-g:{a['cloudId']}:dup-online-BAR") == 1)
+    mark_late = f"#svc-g:{d['cloudId']}:late-online-BAR"
+    r = via_guest_url(guest_d["offlineGatewayUrl"], "/local/guest/order", {"lines": [{"skuId": beer_sku, "quantity": 1}],
+                      "idempotencyKey": "late-online"}, {"X-Guest-Pass": pass_d})
+    check("G3：顾客端同一幂等键转网关下单（网关没镜像到这张单）→ 网关本地记账并打印出品单一张",
+          r["code"] == 0 and r["data"]["mode"] == "OFFLINE" and printed_count(printer_path, mark_late) == 1, str(r))
+    # G3：顾客断网呼叫经店内网关
+    r = via_guest_url(guest_d["offlineGatewayUrl"], "/local/guest/call", {"callType": "WATER"})
+    check("G3：断网呼叫不带凭证被拒", r["code"] == 401, str(r))
+    r = via_guest_url(guest_d["offlineGatewayUrl"], "/local/guest/call", {"roomId": room_a, "callType": "WATER"},
+                      {"X-Guest-Pass": pass_d})
+    check("G3：断网呼叫只能呼叫自己的包房", r["code"] == 403, str(r))
+    gcall = via_guest_url(guest_d["offlineGatewayUrl"], "/local/guest/call", {"roomId": room_d, "callType": "WATER",
+                          "note": "热水"}, {"X-Guest-Pass": pass_d})
+    check("G3：顾客断网呼叫经店内网关登记（OFFLINE）", gcall["code"] == 0 and gcall["data"]["mode"] == "OFFLINE"
+          and gcall["data"]["status"] == "PENDING", str(gcall))
+    again_call = via_guest_url(guest_d["offlineGatewayUrl"], "/local/guest/call", {"callType": "WATER"},
+                               {"X-Guest-Pass": pass_d})
+    check("G3：同房同类型连按合并为同一条（DUPLICATE）", again_call["data"]["mode"] == "DUPLICATE"
+          and again_call["data"]["ref"] == gcall["data"]["ref"], str(again_call))
+    check("G3：呼叫单在店内打印一次（提醒员工）", printed_count(printer_path, "呼叫 加水") == 1)
+    active = gw("GET", "/admin-api/service/call/active", token=boss)
+    mine = [c for c in active if c["ref"] == gcall["data"]["ref"]]
+    check("G3：员工经网关呼叫列表（与云端同路径）看到顾客断网呼叫", len(mine) == 1 and mine[0]["channel"] == "GUEST"
+          and str(mine[0]["roomId"]) == str(room_d) and mine[0]["note"] == "热水", str(active))
+    done_d = gw("POST", f"/admin-api/service/call/done?id={gcall['data']['ref']}", token=boss)
+    check("G3：员工照常完成呼叫", done_d["status"] == "DONE")
     menu_r = via_guest_url(guest["offlineGatewayUrl"], "/local/guest/menu", headers={"X-Guest-Pass": offline_pass})
     check("G2：店内点单页菜单（网关缓存的本店菜单，凭证读取）", menu_r["code"] == 0 and "啤酒" in json.dumps(menu_r, ensure_ascii=False))
     menu_r = via_guest_url(guest["offlineGatewayUrl"], "/local/guest/menu")
@@ -426,8 +478,9 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     check("离线现金结账 A：应收含在线点单镜像、离线店内扫码点单与离线下钟", pay_a["status"] == "CLOSED"
           and pay_a["amountDue"] >= 19800 + 6800 + 6800, str(pay_a))
     st = lget("/status")
-    # B：开台、派钟、上钟、加钟、确认、点单、顾客包房级凭证点单、呼叫、呼叫完成、下钟、结账、收款；A：扫码点单、下钟、结账、收款
-    check("离线命令在本地排队（16 条），哈希链完整", st["pending"] == 16 and st["hashChainOk"], str(st["pending"]))
+    # B：开台、派钟、上钟、加钟、确认、点单、顾客包房级凭证点单、呼叫、呼叫完成、下钟、结账、收款；A：扫码点单、下钟、结账、收款；
+    # D（G3）：顾客同键点单、顾客呼叫、呼叫完成
+    check("离线命令在本地排队（19 条），哈希链完整", st["pending"] == 19 and st["hashChainOk"], str(st["pending"]))
 
     print("== 4. 恢复：按序重放，云端与网关一致")
     lpost("/debug/network", {"up": True})
@@ -435,8 +488,32 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     st = lget("/status")
     sync = st["lastSync"]
     check("重放结果全部 OK、无拒绝、无应收 / 金额不一致", sync["rejected"] == 0 and sync["notProcessed"] == 0
-          and sync["amountMismatch"] == 0 and sync["ok"] == 16, json.dumps(sync, ensure_ascii=False)[:600])
-    check("网关哈希链完整", st["hashChainOk"] and st["hashChainLength"] >= 16 + 3, str(st["hashChainLength"]))
+          and sync["amountMismatch"] == 0 and sync["ok"] == 19, json.dumps(sync, ensure_ascii=False)[:600])
+    check("网关哈希链完整", st["hashChainOk"] and st["hashChainLength"] >= 19 + 3, str(st["hashChainLength"]))
+    # G3：恢复后断网瞬间那张单的云端出品单（设备通道积压）到达网关 → 识别为已打印，不再打
+    def late_skipped():
+        c2 = sqlite3.connect(f"file:{os.path.join(work, 'gateway.db')}?mode=ro", uri=True)
+        try:
+            return c2.execute("SELECT source, skipped FROM printed_tickets WHERE order_key=? AND station='BAR'",
+                              (f"g:{d['cloudId']}:late-online",)).fetchone()
+        finally:
+            c2.close()
+    row = wait_until("云端同键出品单到达网关", lambda: (lambda x: x if x and x[1] >= 1 else None)(late_skipped()), timeout=30)
+    check("G3：同一点单键只出一张出品单（网关先打、云端那张到达后跳过；网关打印记录 LOCAL / skipped=1）",
+          row == ("LOCAL", 1) and printed_count(printer_path, mark_late) == 1, str(row))
+    orders_d = api("GET", f"/service/order/list-by-session?sessionId={d['cloudId']}")
+    keys_d = sorted(x["order"]["idempotencyKey"] for x in orders_d)
+    check("G3：云端 D 房 late-online 只有一张点单（重放按幂等键去重）",
+          keys_d == sorted([f"g:{d['cloudId']}:d-online", f"g:{d['cloudId']}:late-online"]), str(keys_d))
+    late_tickets = wait_until("网关回报重复后云端出品单确认", lambda: (lambda x: x if x and x[0]["status"] == "PRINTED" else None)(
+        [t for t in api("GET", "/service/ticket/list?includeDone=true") if str(t["orderId"]) == str(late["orderId"])]),
+        timeout=20)
+    check("G3：late-online 云端只有一张出品单（断网时在途丢失、恢复后网关轮询时重发、网关识别为已打印并回报，云端确认）",
+          len(late_tickets) == 1 and late_tickets[0]["printerRef"].startswith("svct-"), str(late_tickets)[:300])
+    calls_d = [c for c in api("GET", f"/service/call/list?businessDate={cloud_biz(api, d['cloudId'])}")
+               if str(c["sessionId"]) == str(d["cloudId"])]
+    check("G3：恢复后云端可见顾客断网呼叫（渠道 GUEST、已完成、不重复）", len(calls_d) == 1 and calls_d[0]["channel"] == "GUEST"
+          and calls_d[0]["status"] == "DONE" and calls_d[0]["note"] == "热水", str(calls_d))
 
     con = sqlite3.connect(f"file:{os.path.join(work, 'gateway.db')}?mode=ro", uri=True)
     local_b = con.execute("SELECT cloud_id, technician_id, dispatch_type, extension_units, started_at_ms, finished_at_ms, bill_amount "
@@ -511,11 +588,31 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
         resp = api("POST", path, {"batchId": "dup-" + key(), "commands": cmds},
                    extra=sign_headers(store, lease["gatewayId"], lease["token"], "POST", path), expect=None)
     results = resp[1]["results"]
-    check("重复上传 16 条全部 duplicate、结果与首次一致", len(results) == 16 and all(r["duplicate"] and r["status"] == "OK" for r in results),
+    check("重复上传 19 条全部 duplicate、结果与首次一致", len(results) == 19 and all(r["duplicate"] and r["status"] == "OK" for r in results),
           str(resp)[:300])
     cb2 = order_detail(local_b[0])
     check("重复上传后云端钟单 / 提成不变", cb2["order"]["billAmount"] == 39600 and cb2["commission"]["commissionAmount"] == 7920)
     check("重复上传后云端账单明细不变", sorted(i["amount"] for i in api("GET", f"/trade/session/get?id={session_b}")["items"]) == cloud_items)
+    calls_d = [c for c in api("GET", f"/service/call/list?businessDate={cloud_biz(api, d['cloudId'])}")
+               if str(c["sessionId"]) == str(d["cloudId"])]
+    check("G3：重复上传后云端呼叫仍只有一条", len(calls_d) == 1, str(calls_d))
+    check("G3：重复上传后打印机上 late-online 仍只有一张", printed_count(printer_path, mark_late) == 1)
+
+
+def printed_count(path, mark):
+    """模拟打印机（ESC/POS 字节追加写文件）里某个标记出现的次数（出品单末尾打印 #任务号）"""
+    try:
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", "ignore").count(mark)
+    except FileNotFoundError:
+        return 0
+
+
+def cloud_biz(api, session_id):
+    biz = api("GET", f"/trade/session/get?id={session_id}")["bill"]["businessDate"]
+    if isinstance(biz, list):
+        biz = "%04d-%02d-%02d" % tuple(biz)
+    return biz
 
 
 if __name__ == "__main__":

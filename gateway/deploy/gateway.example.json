@@ -25,7 +25,7 @@
     "extensionConfirmTtlMinutes": 10, "requireCustomerConfirm": true,
     "ticketPrinter": "printer-front", "stationPrinters": { "BAR": "printer-front" }, "clockPrinter": "",
     "confirmUrl": "http://192.168.1.2:8090/local/clock/confirm?token=", "catalogRefreshMs": 30000, "maxQuantity": 99,
-    "guestBaseUrl": "http://192.168.1.2:8090"
+    "guestBaseUrl": "http://192.168.1.2:8090", "guestCallMergeSeconds": 60, "callPrinter": ""
   },
   "dataDir": "/var/lib/moozu-gateway",
   "listen": "0.0.0.0:8090",

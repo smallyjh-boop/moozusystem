@@ -85,7 +85,7 @@
 import { computed, reactive, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
-  callService,
+  callServiceAuto,
   cancelCall,
   clearOfflineOrders,
   gotoGatewayPage,
@@ -183,11 +183,13 @@ onShow(() =>
 function switchTab(v: 'call' | 'wine') {
   tab.value = v
   if (isOfflineOnly()) {
-    error.value = v === 'call' ? t('service.offlineCallHint') : ''
+    // 断网后才开台：呼叫照常可按（自动走店内网关），存酒等需要云端
+    error.value = ''
     return
   }
   guard(async () => {
-    if (v === 'call') calls.value = await listCalls()
+    // 断网时呼叫记录拉不到：不报错，呼叫按钮照常可用（自动走店内网关）
+    if (v === 'call') calls.value = await listCalls().catch((e) => (isStoreOfflineError(e) ? calls.value : Promise.reject(e)))
     else if (loggedIn.value) wines.value = await listWine()
   })
 }
@@ -241,11 +243,23 @@ function submit() {
 
 function call(type: CallType) {
   guard(async () => {
+    // 在线失败且门店断网时自动改走店内网关（G3）：小程序直连网关，H5 跳到网关店内页自动呼叫；员工经网关自动收到
+    let r
     try {
-      await callService(type)
+      r = await callServiceAuto(type)
     } catch (e) {
-      if (isStoreOfflineError(e) || isOfflineOnly()) throw new Error(t('service.offlineCallHint'))
+      if (e instanceof OfflineOrderError) {
+        offline.value = true
+        throw new Error(t(e.reason === 'NO_PASS' ? 'service.offlineCallHint' : 'service.offlineCallWifi'))
+      }
       throw e
+    }
+    if (r.mode === 'REDIRECTED') return
+    if (r.mode === 'OFFLINE') {
+      offline.value = true
+      notice.value = t('service.offlineCalled')
+      uni.showToast({ title: t('service.offlineCalled'), icon: 'none' })
+      return
     }
     calls.value = await listCalls()
     uni.showToast({ title: t('service.called'), icon: 'success' })

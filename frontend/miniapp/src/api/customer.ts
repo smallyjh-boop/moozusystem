@@ -402,18 +402,20 @@ function b64url(text: string): string {
  * 网关自带的店内点单页地址（H5 用）：凭证、包房、待下的单、返回地址都放在 # 片段里（不发给服务器、不进访问日志）
  */
 export function gatewayPageUrl(pending?: { lines: Array<{ skuId: Id; quantity: number }>; remark?: string; key: string },
-  back?: string): string {
+  back?: string, call?: CallType): string {
   const c = getCustomer()
   const parts = [`room=${encodeURIComponent(String(c?.roomId || ''))}`, `pass=${encodeURIComponent(c?.offlinePass || '')}`]
   if (pending) parts.push(`order=${b64url(JSON.stringify(pending))}`)
+  if (call) parts.push(`call=${encodeURIComponent(call)}`)
   if (back) parts.push(`back=${encodeURIComponent(back)}`)
   return `${offlineGatewayBase()}/guest/#${parts.join('&')}`
 }
 
-/** H5 顶层跳转到店内点单页（https → http 的顶层导航不属于混合内容） */
-export function gotoGatewayPage(pending?: { lines: Array<{ skuId: Id; quantity: number }>; remark?: string; key: string }) {
+/** H5 顶层跳转到店内点单页（https → http 的顶层导航不属于混合内容）；call = 到页后自动呼叫（G3） */
+export function gotoGatewayPage(pending?: { lines: Array<{ skuId: Id; quantity: number }>; remark?: string; key: string },
+  call?: CallType) {
   // #ifdef H5
-  window.location.href = gatewayPageUrl(pending, window.location.href)
+  window.location.href = gatewayPageUrl(pending, window.location.href, call)
   // #endif
 }
 
@@ -473,6 +475,52 @@ export const callService = (callType: CallType, note?: string) =>
   request<GuestCall>('/service/guest/call', { method: 'POST', body: { callType, note }, auth: roomAuth() })
 
 export const listCalls = () => request<GuestCall[]>('/service/guest/calls', { auth: roomAuth() })
+
+// ==================== 断网呼叫走店内网关（G3） ====================
+
+/** 断网呼叫：POST <网关>/local/guest/call（X-Guest-Pass）；只能呼叫自己的包房，同房同类型 60 秒内连按合并为同一条 */
+export function callServiceOffline(callType: CallType, note?: string) {
+  const base = offlineGatewayBase()
+  if (!getCustomer()?.offlinePass || !base) return Promise.reject(new Error('no offline pass'))
+  return request<{ id: Id; ref: string; callType: CallType; status: GuestCall['status']; createdAtUtc: number; mode: string }>(
+    '/local/guest/call', {
+      method: 'POST',
+      body: { roomId: getCustomer()?.roomId, callType, note },
+      auth: gatewayAuth(),
+      baseUrl: base,
+      timeout: 10000
+    })
+}
+
+export type SmartCallResult = { mode: 'ONLINE' } | { mode: 'OFFLINE' } | { mode: 'REDIRECTED' }
+
+/**
+ * 呼叫服务（自动切换，同点单）：先在线；门店断网时有凭证与网关地址就自动改走店内网关（员工经网关的呼叫列表 / 呼叫单打印收到），
+ * 小程序直接请求网关，H5 顶层跳到网关店内页并自动呼叫；没有凭证抛 OfflineOrderError('NO_PASS')，连不上网关抛 'WIFI'
+ */
+export async function callServiceAuto(callType: CallType, note?: string): Promise<SmartCallResult> {
+  if (!isOfflineOnly()) {
+    try {
+      await request<GuestCall>('/service/guest/call', { method: 'POST', body: { callType, note }, auth: roomAuth(),
+        timeout: 8000 })
+      return { mode: 'ONLINE' }
+    } catch (e) {
+      if (!isStoreOfflineError(e)) throw e
+    }
+  }
+  if (!canOrderOffline()) throw new OfflineOrderError('NO_PASS', 'no offline pass')
+  if (isH5()) {
+    gotoGatewayPage(undefined, callType)
+    return { mode: 'REDIRECTED' }
+  }
+  try {
+    await callServiceOffline(callType, note)
+    return { mode: 'OFFLINE' }
+  } catch (e) {
+    if ((e as ApiError)?.code === -1) throw new OfflineOrderError('WIFI', 'gateway unreachable')
+    throw e
+  }
+}
 
 export const cancelCall = (callId: Id) =>
   request<GuestCall>('/service/guest/call/cancel', { method: 'POST', query: { callId: String(callId) }, auth: roomAuth() })

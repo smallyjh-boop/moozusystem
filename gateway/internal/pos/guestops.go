@@ -10,13 +10,16 @@ package pos
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"moozu/gateway/internal/clock"
+	"moozu/gateway/internal/cmdlog"
 	"moozu/gateway/internal/guestpass"
+	"moozu/gateway/internal/printer"
 )
 
 const (
@@ -145,6 +148,85 @@ func (p *POS) GuestPlace(pass string, r PlaceReq) (any, error) {
 	r.IdempotencyKey = "g:" + scope + ":" + client
 	return p.place("", s, r, "GUEST")
 }
+
+// GuestCallReq 顾客断网呼叫（G3）
+type GuestCallReq struct {
+	RoomID   cmdlog.ID `json:"roomId"`
+	CallType string    `json:"callType"`
+	Note     string    `json:"note"`
+}
+
+// maxCallNote 呼叫备注长度上限（与云端一致，按字符）
+const maxCallNote = 200
+
+// GuestCall 顾客断网呼叫服务（G3）：凭断网点单凭证（同点单：会话 / 包房级 / 店内码），只能呼叫自己的包房；
+// 同房同类型在 GuestCallMerge（默认 60 秒）内重复呼叫、或已有未完成的同类型呼叫 → 合并返回同一条（DUPLICATE，不再打印）。
+// 新呼叫本地登记（员工经网关的呼叫列表 /admin-api/service/call/active 可见）、在呼叫单打印机打印提醒，恢复后重放 SVC_CALL（渠道 GUEST）
+func (p *POS) GuestCall(pass string, r GuestCallReq) (any, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	gp, _, err := p.guestResolve(pass, false)
+	if err != nil {
+		return nil, err
+	}
+	if int64(r.RoomID) != 0 && int64(r.RoomID) != gp.RoomID {
+		return nil, perr(403, "断网凭证只能呼叫自己的包房")
+	}
+	callType := strings.ToUpper(strings.TrimSpace(r.CallType))
+	if !callTypes[callType] {
+		return nil, perr(400, "呼叫类型不正确：%s", r.CallType)
+	}
+	if p.online() {
+		return nil, perr(409, "网络正常，请直接在线呼叫")
+	}
+	gp, s, err := p.guestResolve(pass, true)
+	if err != nil {
+		return nil, err
+	}
+	if int64(r.RoomID) != 0 && int64(r.RoomID) != gp.RoomID {
+		return nil, perr(403, "断网凭证只能呼叫自己的包房")
+	}
+	if err := p.offlineAllowed(); err != nil {
+		return nil, err
+	}
+	since := p.clock.NowMs() - p.ops.GuestCallMerge.Milliseconds()
+	var existing string
+	if p.db.QueryRow(`SELECT ref FROM svc_calls WHERE session_ref=? AND call_type=?
+		AND (status IN ('PENDING','ACCEPTED') OR at_ms >= ?) ORDER BY at_ms DESC LIMIT 1`, s.Ref, callType, since).Scan(&existing) == nil {
+		return p.callView(existing, "DUPLICATE"), nil
+	}
+	note := strings.TrimSpace(r.Note)
+	if rs := []rune(note); len(rs) > maxCallNote {
+		note = string(rs[:maxCallNote])
+	}
+	ref, err := p.createLocalCall(s, callType, note, "GUEST")
+	if err != nil {
+		return nil, err
+	}
+	// 呼叫单：打印提醒员工（不新增员工操作；处理后照常在呼叫列表点"完成"）
+	if dev := p.callPrinter(); dev != "" {
+		body := []string{fmt.Sprintf("包房 %d｜扫码呼叫（店内网络）", s.RoomID), "类型：" + callTypeNames[callType]}
+		if note != "" {
+			body = append(body, "备注："+note)
+		}
+		body = append(body, "时间："+time.UnixMilli(p.clock.NowMs()).In(time.Local).Format("15:04:05"))
+		p.print(dev, printer.Job{MsgID: "call-" + ref, Title: "呼叫 " + callTypeNames[callType], Lines: body})
+	}
+	return p.callView(ref, "OFFLINE"), nil
+}
+
+// callPrinter 顾客断网呼叫的呼叫单打印机："none" 不打印，空用出品默认打印机
+func (p *POS) callPrinter() string {
+	switch p.ops.CallPrinter {
+	case "none":
+		return ""
+	case "":
+		return p.ops.TicketPrinter
+	}
+	return p.ops.CallPrinter
+}
+
+var callTypeNames = map[string]string{"WATER": "加水", "BILL": "结账", "WAITER": "服务员", "TECHNICIAN": "技师", "OTHER": "其他"}
 
 // GuestMenu 店内点单页的菜单（网关缓存的本店菜单，只读）：凭断网点单凭证
 func (p *POS) GuestMenu(pass string) (any, error) {

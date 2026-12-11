@@ -107,6 +107,8 @@ func New(cfg *config.Config) (*App, error) {
 		ClockPrinter:           cfg.Ops.ClockPrinter,
 		ConfirmURL:             cfg.Ops.ConfirmURL,
 		MaxQuantity:            cfg.Ops.MaxQuantity,
+		GuestCallMerge:         time.Duration(cfg.Ops.GuestCallMergeSeconds) * time.Second,
+		CallPrinter:            cfg.Ops.CallPrinter,
 		GuestPass: pos.GuestPassIdentity{TenantID: cfg.Cloud.TenantID, StoreID: cfg.Cloud.StoreID,
 			DeviceCode: cfg.Cloud.DeviceCode, DeviceSecret: cfg.Cloud.DeviceSecret},
 	}, printers)
@@ -114,6 +116,7 @@ func New(cfg *config.Config) (*App, error) {
 		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion,
 		GuestBaseURL: a.guestBase}, a.event)
 	a.channel.LocalAuthority = func() bool { return a.pos.PendingCount() > 0 }
+	a.channel.SvcTicket = a.pos.PrintCloudTicket
 	return a, nil
 }
 

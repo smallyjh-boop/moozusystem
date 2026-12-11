@@ -64,7 +64,7 @@
 
 ## 本地接口（只监听店内网段，部署时用防火墙限制来源）
 
-鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。技师 / 顾客的店内接口自带身份、不要求该口令：`/admin-api/*`（调用方自己的登录令牌，断网只认网关见过的令牌）、`/local/clock/confirm`（一次性确认码）、`/local/guest/order`（只在断网时受理，凭断网点单凭证 `X-Guest-Pass`）；其余 `/local/*`、`/pos/*`、`/status` 都要口令。
+鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。技师 / 顾客的店内接口自带身份、不要求该口令：`/admin-api/*`（调用方自己的登录令牌，断网只认网关见过的令牌）、`/local/clock/confirm`（一次性确认码）、`/local/guest/order` / `/local/guest/call`（只在断网时受理，凭断网点单凭证 `X-Guest-Pass`）；其余 `/local/*`、`/pos/*`、`/status` 都要口令。
 
 | 接口 | 说明 |
 |---|---|
@@ -75,8 +75,10 @@
 | `POST /debug/network` `{"up": false}` | 演练：断网 / 恢复 |
 | `/admin-api/clock/...`、`/admin-api/service/...` | 钟房与点单：与云端同路径的最小子集，见下节 |
 | `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` + 请求头 `X-Guest-Pass` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST；必须带断网点单凭证（见下「断网点单凭证」），`roomId` 可省略（按凭证里的包房） |
+| `POST /local/guest/call` `{"roomId","callType","note"}` + 请求头 `X-Guest-Pass` | 断网时顾客呼叫服务（G3，见下「出品单去重与断网呼叫」） |
 | `GET /local/clock/confirm?token=` | 离线加钟顾客确认页（店内 Wi-Fi） |
 | `GET /local/clock/orders`、`GET /local/ops/sync` | 运维：本地钟单；立即拉目录 / 镜像云端未结会话 |
+| `GET /local/ops/printed-tickets` | 运维：出品单打印记录（点单键 + 档口、先打的来源 LOCAL / CLOUD、被跳过次数，G3） |
 
 ## 钟房与点单离线（E3）
 
@@ -97,6 +99,7 @@
 | `GET /admin-api/clock/board`、`/clock/tech/my`、`/clock/item/list`、`/clock/technician/list` | 转发 | 本地看板 / 我的钟 / 目录缓存 |
 | `POST /admin-api/service/order/place` | 转发 | 按缓存菜单报价（门店价、售罄），记本地账单，按档口本地打印出品单（`ops.stationPrinters` / `ops.ticketPrinter`） |
 | `POST /admin-api/service/call/create`、`/service/call/done?id=` | 转发 | 本地登记 / 完成（同会话同类型连按返回同一条） |
+| `GET /admin-api/service/call/active` | 转发 | 网关本地未完成的呼叫（含顾客经店内网络的呼叫，`channel` = GUEST，G3） |
 | `GET /admin-api/service/store-menu` | 转发 | 缓存菜单 |
 
 - **断网点单凭证（G1，安全审查 S13）**：顾客在网络正常时扫包房码进入（`/app-api/customer/room/enter`），门店登记了网关（设备类型 GATEWAY、未吊销；多台取最近在线）时云端额外返回 `offlinePass`；顾客断网点单时放在请求头 `X-Guest-Pass`。
@@ -114,13 +117,31 @@
   - **手机只有店内 Wi-Fi（无 4G）**：包房桌贴码。安装时用 `GET /local/guest/stickers`（需本地口令）导出每间包房的地址 `http://<网关>/guest/#room=<包房>&k=<包房密钥>` 打印成二维码贴在包房桌上（一次性；网关设备密钥轮换后需重印）。断网时顾客扫它 → 网关在本房正在消费时即时签发绑定本次本地会话的凭证（2 小时、结账即失效），在线时提示扫包房码在线点单。风险评估见 `docs/security-review.md` S14。
   - **小程序局域网规则（官方文档 [局域网通信](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/mDNS.html)）**：`wx.request` / `connectSocket` / `uploadFile` / `downloadFile` 的 url 可用 `${IP}:${PORT}/${PATH}`，**当且仅当该 IP 与手机处于同一网段且不是本机 IP** 时成功；局域网请求**不校验安全域名（不受服务器域名白名单限制），可以用 http / ws**。因此网关地址必须是 IP 字面地址（不能用主机名），顾客手机须连店内 Wi-Fi（与网关同网段）；mDNS 发现在 iOS 微信 7.0.18 起不可用，所以地址由云端下发而不靠发现。
   - **H5 注意**：https 页面不能 `fetch` 店内 http 网关（混合内容），所以用顶层导航；Chrome 的"私有网络访问"目前只限制子资源请求，顶层导航到私网地址不受限（如以后收紧，可给网关配店内证书）。
+- **出品单去重与断网呼叫（G3，顾客 / 员工都不增加操作）**：
+  - **云端出品单经网关打印**：门店登记了网关时，云端点单（顾客 4G 扫码、经网关转发的员工点单）的出品单经设备通道下发 `svc.ticket` 事件给网关自身
+    （云端 `moozu-module-device` `GatewaySvcTicketPrinter`，实现包房服务扩展点 `SvcTicketPrinter`；开关 `moozu.device.svc-ticket-via-gateway`，默认开），
+    网关按与离线点单相同的档口 → 打印机配置（`ops.stationPrinters` / `ops.ticketPrinter`）打印。之前云端出品单没有打印实现，只进档口待出品列表。
+  - **同一点单键只出一张**：网关本地表 `printed_tickets(order_key, station)`；离线本地下单打印前、云端出品单到达打印前都先登记，**先到的打印、后到的只累加 `skipped` 不再打印**。
+    两种顺序都覆盖：① 顾客在线点单超时但云端已成功、网关还没镜像 → 顾客端同一幂等键转网关下单，网关先打；恢复后云端那张（断网时在途丢失的会重发）到达被跳过；
+    ② 云端那张先到并打印，之后断网、网关还没镜像这张单时顾客转网关下单 → 记账（恢复后云端按键去重），已打印的档口不再打印。
+    重放到云端不会再打印：云端同键点单已存在时直接返回原单（不建出品单），新建的按 `printedRef` 标记"网关已打印"、不下发。
+  - **确认与重发**（事件通道 QoS0）：云端下发后出品单仍是待出品、任务号 `svct-<出品单编号>`；网关处理后上行 `svc.ticket.done`（`PRINTED` / `DUPLICATE` → 云端标记已打印；
+    `NO_PRINTER` → 停止重发、留在档口列表），上行有本地缓冲。网关每次来轮询时云端把下发超过 `moozu.device.resend-after-ms`（默认 5 秒）、还没确认、
+    在事件有效期内的出品单按同一消息 ID 重发（惰性收敛，无定时任务；网关按消息 ID 与点单键双重幂等）。
+  - **顾客断网呼叫**：`POST /local/guest/call`，凭与点单相同的断网凭证（会话 / 包房级 / 桌贴码换得的店内码），只能呼叫自己的包房（`roomId` 可省略），只在断网时受理（在线 409）；
+    同房同类型有未完成的呼叫、或 `ops.guestCallMergeSeconds`（默认 60）秒内呼叫过 → 合并返回同一条（`DUPLICATE`，不再打印）。
+    新呼叫本地登记（渠道 GUEST）并在 `ops.callPrinter`（空 = `ticketPrinter`，`"none"` = 不打印）打印呼叫单提醒员工；员工在店内把接口基址指向网关的呼叫列表
+    `GET /admin-api/service/call/active` 里看到，照常 `POST /admin-api/service/call/done`。恢复后重放 `SVC_CALL`（渠道 GUEST，幂等键 = 本地编号）+ `SVC_CALL_DONE`，云端呼叫记录可见、不重复
+    （云端同会话同类型已有未完成呼叫时合并为那一条）。
+  - **顾客端**：在线呼叫失败且判定门店断网时自动改走网关（判定同点单）：小程序直连 `POST /local/guest/call`，H5 顶层跳到网关店内页（片段带 `call=<类型>`），
+    网关页自动呼叫并提示"网络中断，已通过店内网络呼叫 / Network down, called via in-store network"；网关店内页新增"呼叫服务"按钮（加水 / 服务员 / 技师 / 结账）。
 - **技师身份（断网）**：网关在线转发技师端请求时记住"登录令牌摘要 → 技师"；断网时只认见过的令牌，且只能报自己的钟。没见过的令牌请前台操作。
 - **加钟顾客确认（断网）**：确认码与云端令牌同格式，技师端照常出二维码，内容是网关确认页；顾客手机连店内 Wi-Fi 扫码确认。连不上店内 Wi-Fi 的顾客无法确认，加钟不生效、不计费（与云端"未确认不计费"一致）。恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认，渠道 `GATEWAY`。
 - **到点提醒**：网关每秒检查本地进行中的钟，到点记事件并在 `ops.clockPrinter` 打印到点单（只提醒一次，加钟后重新计）。
 - **目录缓存与镜像**：在线且没有待重放命令时每 `ops.catalogRefreshMs` 拉取服务项目、技师与技能、排钟看板、门店菜单；并把云端未结会话上不是经网关写入的明细（顾客 4G 扫码点单等）、顾客在云端已确认的加钟镜像到本地，断网结账应收才完整。
 - **命令与重放**：新命令类型 `CLOCK_DISPATCH / CLOCK_START / CLOCK_EXTEND / CLOCK_CONFIRM / CLOCK_FINISH / CLOCK_WORK / SVC_ORDER / SVC_CALL / SVC_CALL_DONE` 与收银命令写同一命令日志（同一哈希链、同一序号），恢复后一起按序上传；云端 `EdgeStoreOpsReplayer` 按网关记录的业务时间、幂等键重放（派钟按网关选定的技师与派钟类型，影响提成；点单不再打印、出品单标记 `gateway-offline`），下钟 / 点单金额与网关不一致标记 `amountMismatch` 进离线日报。重放成功后网关回填云端编号，本地明细键改为云端账单的键。
 - **前端切换到网关**：技师端 / 手表 / 收银台把接口基址指向网关（`http://<网关>:8090`），路径不变；小程序技师端可在本地存储 `moozu.apiBase` 设置基址（见 `frontend/miniapp/src/api/request.ts`）。注意 https 页面不能直接请求店内 http 网关（混合内容）：手表外壳 App / 店内平板用 http 页面或给网关配店内证书。
-- **不支持离线**：退钟（需授权）、撤回加钟、转房并房、存取酒、预订、挂账；不是经本网关开台的会话断网时不能派钟 / 点单。
+- **不支持离线**：呼叫"接单"（`/service/call/accept`，断网时直接完成即可）、退钟（需授权）、撤回加钟、转房并房、存取酒、预订、挂账；不是经本网关开台的会话断网时不能派钟 / 点单。
 
 端到端：`backend/scripts/e2e/offline_clock_service_e2e.py`（见脚本头部，后端 48096 / 库 moozu_e3 / Redis 10）。
 

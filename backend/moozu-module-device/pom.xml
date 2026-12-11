@@ -27,6 +27,12 @@
             <artifactId>moozu-module-platform</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- G3：实现包房服务出品单打印扩展点 SvcTicketPrinter（经设备通道下发给门店网关）；包房服务模块不依赖设备模块 -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-service</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>yudao-spring-boot-starter-redis</artifactId>

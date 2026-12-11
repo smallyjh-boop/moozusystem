@@ -38,6 +38,9 @@ type Client struct {
 	log      func(string, ...any)
 	// LocalAuthority 返回 true 时跳过云端的通电期望（有未重放的离线命令）
 	LocalAuthority func() bool
+	// SvcTicket 处理云端出品单事件 svc.ticket（G3，发给网关自身）：按点单幂等键 + 档口去重后按档口打印；
+	// 返回处理结果（PRINTED / DUPLICATE / NO_PRINTER），上行 svc.ticket.done 回报云端（云端据此确认、未确认的会重发）
+	SvcTicket func(payload json.RawMessage) (string, error)
 
 	mu        sync.Mutex
 	known     map[string]int64
@@ -244,6 +247,19 @@ func (c *Client) handleEvent(code, msgID, typ string, payload json.RawMessage) {
 		done, _ := json.Marshal(map[string]any{"msgId": msgID, "status": status})
 		_, _ = c.db.Exec(`INSERT OR IGNORE INTO uplink_outbox(msg_id, device_code, type, payload) VALUES(?,?,?,?)`,
 			"done-"+msgID, code, "printer.done", string(done))
+	case "svc.ticket":
+		if c.SvcTicket == nil {
+			c.log("出品单事件 %s：网关没有启用点单模块，忽略", msgID)
+			return
+		}
+		status, err := c.SvcTicket(payload)
+		if err != nil {
+			c.log("出品单事件 %s 处理失败：%v", msgID, err)
+			status = "FAILED"
+		}
+		done, _ := json.Marshal(map[string]any{"msgId": msgID, "status": status})
+		_, _ = c.db.Exec(`INSERT OR IGNORE INTO uplink_outbox(msg_id, device_code, type, payload) VALUES(?,?,?,?)`,
+			"done-"+msgID, code, "svc.ticket.done", string(done))
 	default:
 		c.log("未知事件类型 %s（%s），忽略", typ, msgID)
 	}

@@ -36,6 +36,10 @@ type OpsOptions struct {
 	ConfirmURL string
 	// MaxQuantity 点单每行最大数量（与云端 service.order.maxQuantity 一致）
 	MaxQuantity int
+	// GuestCallMerge 顾客断网呼叫：同房同类型在该时间内重复呼叫合并（默认 60 秒）
+	GuestCallMerge time.Duration
+	// CallPrinter 顾客断网呼叫的呼叫单打印机（空 = 出品默认打印机 TicketPrinter；"none" = 不打印）
+	CallPrinter string
 	// GuestPass 断网点单凭证校验用的本网关身份（租户、门店、设备编号、设备密钥）；设备密钥为空则一律拒绝店内扫码点单
 	GuestPass GuestPassIdentity
 }
@@ -56,6 +60,9 @@ func (p *POS) SetOps(o OpsOptions, printers map[string]printer.Driver) {
 	}
 	if o.MaxQuantity <= 0 {
 		o.MaxQuantity = 99
+	}
+	if o.GuestCallMerge <= 0 {
+		o.GuestCallMerge = 60 * time.Second
 	}
 	p.ops = o
 	p.printers = printers

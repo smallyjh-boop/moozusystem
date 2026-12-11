@@ -176,3 +176,30 @@ func TestPollReportsGuestBaseURL(t *testing.T) {
 		t.Fatalf("轮询应带店内访问地址：%v", f.pollReq[1])
 	}
 }
+
+// G3：云端出品单事件 svc.ticket（发给网关自身）交给点单模块按点单键 + 档口去重打印；同一消息 ID 只处理一次
+func TestSvcTicketEventDispatched(t *testing.T) {
+	f, ch, _, _, _ := setup(t)
+	var got []string
+	ch.SvcTicket = func(payload json.RawMessage) (string, error) {
+		var v struct {
+			OrderKey string `json:"orderKey"`
+			Station  string `json:"station"`
+		}
+		_ = json.Unmarshal(payload, &v)
+		got = append(got, v.OrderKey+"|"+v.Station)
+		return "DUPLICATE", nil
+	}
+	ev := map[string]any{"deviceCode": "gw", "msgId": "svct-1", "type": "svc.ticket",
+		"payload": map[string]any{"orderKey": "g:9001:k1", "station": "BAR", "lines": []string{"啤酒 × 1"}}}
+	f.polls = append(f.polls, map[string]any{"events": []any{ev}}, map[string]any{"events": []any{ev}})
+	_ = ch.Once(context.Background())
+	_ = ch.Once(context.Background())
+	if strings.Join(got, ",") != "g:9001:k1|BAR" {
+		t.Fatalf("出品单事件交给点单模块一次：%v", got)
+	}
+	if len(f.uplinks) != 1 || f.uplinks[0]["type"] != "svc.ticket.done" || f.uplinks[0]["msgId"] != "done-svct-1" ||
+		f.uplinks[0]["payload"].(map[string]any)["status"] != "DUPLICATE" {
+		t.Fatalf("处理结果回报云端（svc.ticket.done）：%v", f.uplinks)
+	}
+}

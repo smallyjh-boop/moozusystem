@@ -138,6 +138,10 @@ type Ops struct {
 	// GuestBaseURL 顾客手机在店内 Wi-Fi 下访问网关的地址（如 http://192.168.1.2:8090），随设备通道轮询上报云端，
 	// 顾客扫包房码时下发（断网自动切换到网关点单，G2）。不填则自动取监听网卡的私网 IPv4 + 监听端口；云端只下发私网地址
 	GuestBaseURL string `json:"guestBaseUrl"`
+	// GuestCallMergeSeconds 顾客断网呼叫（G3）：同一包房同一类型在该秒数内重复呼叫合并为一条（默认 60）
+	GuestCallMergeSeconds int `json:"guestCallMergeSeconds"`
+	// CallPrinter 顾客断网呼叫打印呼叫单提醒员工的打印机（空 = 用 ticketPrinter；"none" = 不打印，只在呼叫列表里）
+	CallPrinter string `json:"callPrinter"`
 }
 
 type Pricing struct {
@@ -193,6 +197,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Ops.CatalogRefreshMs <= 0 {
 		c.Ops.CatalogRefreshMs = 30_000
+	}
+	if c.Ops.GuestCallMergeSeconds <= 0 {
+		c.Ops.GuestCallMergeSeconds = 60
 	}
 	if c.Ops.MaxQuantity <= 0 {
 		c.Ops.MaxQuantity = 99

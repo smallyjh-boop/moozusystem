@@ -68,7 +68,15 @@
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
-import { callService, confirmOvertime, isLoggedIn, overtimeOffers, type OvertimeOffer, type RoomInfo } from '@/api/customer'
+import {
+  callServiceAuto,
+  confirmOvertime,
+  isLoggedIn,
+  OfflineOrderError,
+  overtimeOffers,
+  type OvertimeOffer,
+  type RoomInfo
+} from '@/api/customer'
 import type { Id } from '@/api/request'
 import { getCustomer } from '@/api/context'
 import { canLogin, subscribe } from '@/api/wx'
@@ -122,9 +130,15 @@ function go(page: string) {
 
 async function callWaiter() {
   try {
-    await callService('WAITER')
-    uni.showToast({ title: t('service.called'), icon: 'success' })
+    // 门店断网时自动改走店内网关（G3）
+    const r = await callServiceAuto('WAITER')
+    if (r.mode === 'REDIRECTED') return
+    uni.showToast({ title: t(r.mode === 'OFFLINE' ? 'service.offlineCalled' : 'service.called'), icon: r.mode === 'OFFLINE' ? 'none' : 'success' })
   } catch (e) {
+    if (e instanceof OfflineOrderError) {
+      error.value = t(e.reason === 'NO_PASS' ? 'service.offlineCallHint' : 'service.offlineCallWifi')
+      return
+    }
     error.value = errorText(e)
   }
 }

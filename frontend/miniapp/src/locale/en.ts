@@ -123,7 +123,9 @@ export default {
     offlineConnectWifi: 'Network down: connect to the in-store Wi-Fi and try again',
     offlineMode: 'Store network is down; ordering via in-store network (syncs automatically when back)',
     offlineOrders: 'Orders via in-store network',
-    offlineCallHint: 'While the network is down, please use the room call button or tell the staff'
+    offlineCallHint: 'While the network is down, please use the room call button or tell the staff',
+    offlineCalled: 'Network down, called via in-store network',
+    offlineCallWifi: 'Network down: connect to the in-store Wi-Fi and call again'
   },
   extension: {
     title: 'Confirm extension',
