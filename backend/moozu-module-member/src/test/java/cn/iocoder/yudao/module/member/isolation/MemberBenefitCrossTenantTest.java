@@ -340,6 +340,19 @@ class MemberBenefitCrossTenantTest extends BaseDbUnitTest {
     }
 
     @Test
+    void pointsLedgerTimeFollowsApplyOrderEvenWhenCallerClockIsEarlier() {
+        Long m = open(A, "13800002077");
+        // 先入账的一笔用较晚的时间；后入账的一笔调用方时间更早（并发时在加锁前取的时间）
+        in(A, () -> transactionTemplate.execute(s -> brandMemberPointsService.earnInTransaction(m, 50,
+                BrandMemberPointsLedgerDO.EARN, "BILL", 71L, 11L, "pts", 1L, null, TODAY.plusDays(30), "earn:order:1",
+                NOW.plusNanos(5_000_000))));
+        BrandMemberPointsLedgerDO second = in(A, () -> transactionTemplate.execute(s -> brandMemberPointsService.earnInTransaction(m, 30,
+                BrandMemberPointsLedgerDO.EARN, "BILL", 72L, 11L, "pts", 1L, null, TODAY.plusDays(30), "earn:order:2", NOW)));
+        assertFalse(second.getCreatedAtUtc().isBefore(NOW.plusNanos(5_000_000)), "后入账的流水时间不能早于上一条");
+        assertEquals(80L, second.getBalanceAfter());
+    }
+
+    @Test
     void importPrecheckResumeAndRetry() {
         open(A, "13800002003"); // 已是品牌 A 会员
         in(A, () -> {

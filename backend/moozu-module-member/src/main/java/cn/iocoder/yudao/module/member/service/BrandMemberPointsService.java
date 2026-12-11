@@ -268,7 +268,9 @@ public class BrandMemberPointsService {
         ledger.setRuleVersion(ruleVersion);
         ledger.setDetail(detail);
         ledger.setIdempotencyKey(key);
-        ledger.setCreatedAtUtc(nowUtc);
+        // nowUtc 由调用方在加锁前取得；并发时可能早于刚入账的上一条。持锁写入时不早于上一条，保证"按时间排序 = 入账顺序"
+        LocalDateTime latest = pointsLedgerMapper.selectLatestCreatedAt(memberId);
+        ledger.setCreatedAtUtc(latest != null && latest.isAfter(nowUtc) ? latest : nowUtc);
         pointsLedgerMapper.insert(ledger);
         return ledger;
     }

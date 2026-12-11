@@ -25,4 +25,14 @@ public interface BrandMemberPointsLedgerMapper extends BaseMapperX<BrandMemberPo
                 .last("LIMIT 500"));
     }
 
+
+    /** 该会员最后一条流水的时间（调用方已持会员行锁），用于保证流水时间与入账顺序一致 */
+    default java.time.LocalDateTime selectLatestCreatedAt(Long memberId) {
+        BrandMemberPointsLedgerDO last = selectOne(new LambdaQueryWrapperX<BrandMemberPointsLedgerDO>()
+                .eq(BrandMemberPointsLedgerDO::getMemberId, memberId)
+                .orderByDesc(BrandMemberPointsLedgerDO::getCreatedAtUtc)
+                .last("LIMIT 1"));
+        return last == null ? null : last.getCreatedAtUtc();
+    }
+
 }
