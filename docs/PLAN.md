@@ -93,6 +93,9 @@
 - [x] E2：上线前安全审查｜报告 `docs/security-review.md`（问题清单 + 修复状态 + 依赖漏洞 + 上线清单）；修：启动安全闸（默认 local 配置 / 调试开关 / 模拟登录 / 开发密钥 / 种子演示账号）、URL 编码路径绕过租户越权与代登录 / 订阅 / 租约守卫、网关本地接口口令、访问日志脱敏、actuator 收紧｜验收：`security_e2e.py` 11 项 + platform / offline_drill / store_isolation / trade_concurrency / device / app / service 回归，隔离与改动模块测试、`gateway go test`
   - 剩余：网关 Go 工具链升级、前端运行时依赖升级（D4 合入后）、网关一机一证（替代明文员工令牌与共享租约密钥）、幂等重放校验请求内容
 
+- [x] E1：容量压测与性能优化｜压测脚本 `backend/scripts/perf/`、报告 `docs/perf-report.md`；修房态 N+1、计价引擎重复编译、两个缺失索引（V4.5.0）；单实例 75 店稳定（原约 25 店）
+  - 剩余（建议，待主线决定）：芋道 SQL 解析缓存深拷贝、RLS set_config 往返、门店 / 配置 / 套餐缓存、轮询改推送、读写分离与按营业日分区
+
 ## 不做的事
 - 前端管理后台：前台核心页（房态、收银台、地图编辑器）+ A1 / A2 管理页面（均已完成）
 - 不启用芋道的商城、ERP、CRM、BPM、AI、IoT 等模块

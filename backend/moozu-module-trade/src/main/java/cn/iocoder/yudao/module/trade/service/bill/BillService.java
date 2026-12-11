@@ -591,7 +591,11 @@ public class BillService {
 
     /** 商品金额 = 酒水、技师钟明细 + 它们的冲销行 */
     private long goodsAmount(List<Long> billIds) {
-        List<BillItemDO> items = itemMapper.selectListByBillIds(billIds);
+        return goodsAmountOf(itemMapper.selectListByBillIds(billIds));
+    }
+
+    /** 商品类金额（计低消用）：商品 / 服务明细 + 冲销它们的 VOID 明细。items 为同一组账单的全部明细（批量估算共用） */
+    static long goodsAmountOf(List<BillItemDO> items) {
         Map<Long, String> typeById = items.stream().collect(Collectors.toMap(BillItemDO::getId, BillItemDO::getItemType));
         long sum = 0;
         for (BillItemDO item : items) {
