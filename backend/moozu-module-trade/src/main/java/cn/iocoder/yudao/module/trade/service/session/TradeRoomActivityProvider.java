@@ -9,9 +9,10 @@ import cn.iocoder.yudao.module.trade.dal.mysql.BillMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import cn.iocoder.yudao.module.trade.service.TradeClock;
-import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.bill.BillDueEstimator;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.*;
@@ -32,7 +33,7 @@ public class TradeRoomActivityProvider implements RoomActivityProvider {
     @Resource
     private BillMapper billMapper;
     @Resource
-    private BillService billService;
+    private BillDueEstimator dueEstimator;
     @Resource
     private TradeClock clock;
 
@@ -41,7 +42,12 @@ public class TradeRoomActivityProvider implements RoomActivityProvider {
         return clock.now();
     }
 
+    /**
+     * 只读事务：房态每 8 秒轮询一次、一次十几条 SQL，放进同一个连接 / 事务里，
+     * 行级安全的租户变量只设一次（SET LOCAL），不再每条 SQL 借还连接各设 / 清一次
+     */
     @Override
+    @Transactional(readOnly = true)
     public List<RoomActivity> activeRooms() {
         List<RoomOccupancyDO> active = occupancyMapper.selectList(new LambdaQueryWrapperX<RoomOccupancyDO>()
                 .isNotNull(RoomOccupancyDO::getActiveRoomId));
@@ -57,8 +63,21 @@ public class TradeRoomActivityProvider implements RoomActivityProvider {
         ownerIds.removeAll(sessions.keySet());
         sessions.putAll(sessionsById(ownerIds));
 
+        // 结账会话的账单一次查出，应收预估批量算（原来每间包房各查账单 + 估算 7–8 条 SQL，见 docs/perf-report.md）
+        Set<Long> billingIds = new LinkedHashSet<>();
+        for (RoomOccupancyDO seg : active) {
+            RoomSessionDO occupying = sessions.get(seg.getSessionId());
+            if (occupying != null) {
+                billingIds.add(sessions.getOrDefault(owner(occupying), occupying).getId());
+            }
+        }
         Map<Long, BillDO> bills = new HashMap<>();
-        Map<Long, Long> estimates = new HashMap<>();
+        billingIds.forEach(id -> bills.put(id, null));
+        if (!billingIds.isEmpty()) {
+            billMapper.selectList(new LambdaQueryWrapperX<BillDO>().in(BillDO::getSessionId, billingIds))
+                    .forEach(b -> bills.putIfAbsent(b.getSessionId(), b));
+        }
+        Map<Long, Long> estimates = dueEstimator.estimate(bills);
         List<RoomActivity> result = new ArrayList<>();
         for (RoomOccupancyDO seg : active) {
             RoomSessionDO occupying = sessions.get(seg.getSessionId());
@@ -66,8 +85,8 @@ public class TradeRoomActivityProvider implements RoomActivityProvider {
                 continue;
             }
             RoomSessionDO session = sessions.getOrDefault(owner(occupying), occupying);
-            BillDO bill = bills.computeIfAbsent(session.getId(), billMapper::selectBySessionId);
-            Long estimate = estimates.computeIfAbsent(session.getId(), id -> billService.estimateDue(id, bill));
+            BillDO bill = bills.get(session.getId());
+            Long estimate = estimates.get(session.getId());
             result.add(new RoomActivity(seg.getRoomId(), session.getId(), occupying.getId(), session.getStatus(),
                     bill != null ? bill.getId() : null, session.getGuestCount(), session.getOpenedAtUtc(),
                     bill != null ? bill.getSettleStartedAtUtc() : null, estimate,
