@@ -217,6 +217,7 @@ def main():
     check("扫包房码进入：签发会话令牌，包房 / 会话 / 楼层 / 门店正确，关联了会员",
           rt1.startswith("r.") and e1["room"]["roomNo"] == r1["roomNo"] and str(e1["room"]["sessionId"]) == str(sess1)
           and e1["room"]["member"] and e1["room"]["storeName"].startswith("小程序验收店"))
+    check("门店没有登记网关：不返回断网点单凭证（G1）", not e1.get("offlinePass"), str(e1.get("offlinePass")))
     rt2 = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s2["scene"]})["roomToken"]
     H1 = {"room-token": rt1}
     H2 = {"room-token": rt2}

@@ -64,7 +64,7 @@
 
 ## 本地接口（只监听店内网段，部署时用防火墙限制来源）
 
-鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。技师 / 顾客的店内接口自带身份、不要求该口令：`/admin-api/*`（调用方自己的登录令牌，断网只认网关见过的令牌）、`/local/clock/confirm`（一次性确认码）、`/local/guest/order`（只在断网时受理）；其余 `/local/*`、`/pos/*`、`/status` 都要口令。
+鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。技师 / 顾客的店内接口自带身份、不要求该口令：`/admin-api/*`（调用方自己的登录令牌，断网只认网关见过的令牌）、`/local/clock/confirm`（一次性确认码）、`/local/guest/order`（只在断网时受理，凭断网点单凭证 `X-Guest-Pass`）；其余 `/local/*`、`/pos/*`、`/status` 都要口令。
 
 | 接口 | 说明 |
 |---|---|
@@ -74,7 +74,7 @@
 | `POST /pos/settle-cash` `{"sessionRef"}` | 现金结账 |
 | `POST /debug/network` `{"up": false}` | 演练：断网 / 恢复 |
 | `/admin-api/clock/...`、`/admin-api/service/...` | 钟房与点单：与云端同路径的最小子集，见下节 |
-| `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST |
+| `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` + 请求头 `X-Guest-Pass` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST；必须带断网点单凭证（见下「断网点单凭证」），`roomId` 可省略（按凭证里的包房） |
 | `GET /local/clock/confirm?token=` | 离线加钟顾客确认页（店内 Wi-Fi） |
 | `GET /local/clock/orders`、`GET /local/ops/sync` | 运维：本地钟单；立即拉目录 / 镜像云端未结会话 |
 
@@ -99,6 +99,12 @@
 | `POST /admin-api/service/call/create`、`/service/call/done?id=` | 转发 | 本地登记 / 完成（同会话同类型连按返回同一条） |
 | `GET /admin-api/service/store-menu` | 转发 | 缓存菜单 |
 
+- **断网点单凭证（G1，安全审查 S13）**：顾客在网络正常时扫包房码进入（`/app-api/customer/room/enter`），门店登记了网关（设备类型 GATEWAY、未吊销；多台取最近在线）时云端额外返回 `offlinePass`；顾客断网点单时放在请求头 `X-Guest-Pass`。
+  - 格式：`base64url(载荷) "." base64url(HMAC-SHA256(子密钥, base64url(载荷)))`（不带填充，约 130 字符），载荷 `v1|租户|门店|网关设备编号|云端会话|包房|过期毫秒`
+  - 密钥：子密钥 = `hex(HMAC-SHA256(设备密钥, "moozu-guest-offline-pass|v1"))`，设备密钥就是配置里的 `cloud.deviceSecret`（云端由设备主密钥派生，不入库）；**不向网关下发任何云端共享密钥**。实现 `internal/guestpass`，Java 侧 `moozu-module-device` `GuestOfflinePassCrypto`，共享测试向量 `backend/moozu-module-device/src/test/resources/guest-offline-pass/vectors.json`（两边测试读同一份）
+  - 网关校验：签名（常量时间）→ 租户 / 门店 / 网关设备编号 = 本网关配置（否则 403 "不属于本门店"）→ 未过期（401）→ 请求的 `roomId` = 凭证包房（否则 403 "只能给自己的包房点单"）→ 断网中 → 该包房网关本地当前打开的会话的云端编号 = 凭证会话（否则 403）。无凭证 / 签名不对返回 401。
+  - 有效期 = min(顾客会话令牌过期（默认 12 小时）, 24 小时)；结账后会话不再是当前会话，凭证自然失效。网关密钥轮换后旧凭证失效，顾客重新扫码即可。
+  - 限制：断网后才开台的包房（云端没有会话）顾客拿不到凭证，只能请服务员代点；没装网关的门店不返回凭证。重放到云端的行为不变（渠道 GUEST）。
 - **技师身份（断网）**：网关在线转发技师端请求时记住"登录令牌摘要 → 技师"；断网时只认见过的令牌，且只能报自己的钟。没见过的令牌请前台操作。
 - **加钟顾客确认（断网）**：确认码与云端令牌同格式，技师端照常出二维码，内容是网关确认页；顾客手机连店内 Wi-Fi 扫码确认。连不上店内 Wi-Fi 的顾客无法确认，加钟不生效、不计费（与云端"未确认不计费"一致）。恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认，渠道 `GATEWAY`。
 - **到点提醒**：网关每秒检查本地进行中的钟，到点记事件并在 `ops.clockPrinter` 打印到点单（只提醒一次，加钟后重新计）。

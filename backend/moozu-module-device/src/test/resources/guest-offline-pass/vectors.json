@@ -1,0 +1,34 @@
+{
+  "_comment": "断网点单凭证共享测试向量：Java（GuestOfflinePassCryptoTest）与 Go 网关（gateway/internal/guestpass）读同一份，改算法必须同时改两边",
+  "masterKey": "master-key-for-test",
+  "tenantId": "101",
+  "storeId": "202",
+  "gatewayCode": "gw-01",
+  "secretVersion": 1,
+  "deviceSecret": "0775dfd836a0094beae8b76879fdcbd5ae927f70ec37760d408f9998207940d1",
+  "passKey": "2c00b4c0045cfb9f867f92f90191b3d9cabb779e66360b665b05ea778038519f",
+  "cases": [
+    {
+      "sessionId": "1900000000000000001",
+      "roomId": "1800000000000000011",
+      "expiresAtMs": 1700086400000,
+      "payload": "v1|101|202|gw-01|1900000000000000001|1800000000000000011|1700086400000",
+      "pass": "djF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDAxfDE4MDAwMDAwMDAwMDAwMDAwMTF8MTcwMDA4NjQwMDAwMA.7Rrz7IXDieWbsY8jjzouucjsMZy9Q3JjpwtP7LbbFiQ"
+    },
+    {
+      "sessionId": "5",
+      "roomId": "7",
+      "expiresAtMs": 1700000000000,
+      "payload": "v1|101|202|gw-01|5|7|1700000000000",
+      "pass": "djF8MTAxfDIwMnxndy0wMXw1fDd8MTcwMDAwMDAwMDAwMA.5qQ3Ew9J7onyCz_r6zYUXNanWmhqGuMeASrHitL3i1M"
+    }
+  ],
+  "invalid": [
+    "djF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDAxfDE4MDAwMDAwMDAwMDAwMDAwMTF8MTcwMDA4NjQwMDAwMA.7Rrz7IXDieWbsY8jjzouucjsMZy9Q3JjpwtP7LbbFiA",
+    "djF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDAxfDE4MDAwMDAwMDAwMDAwMDAwMTF8MTcwMDA4NjQwMDAwMA",
+    "",
+    "x.y",
+    "djF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDAyfDE4MDAwMDAwMDAwMDAwMDAwMTF8MTcwMDA4NjQwMDAwMA.7Rrz7IXDieWbsY8jjzouucjsMZy9Q3JjpwtP7LbbFiQ",
+    "djF8MTAxfDIwMnxndy0wMXw1fDd8MTcwMDAwMDAwMDAwMA.x5qQ3Ew9J7onyCz_r6zYUXNanWmhqGuMeASrHitL3i1M"
+  ]
+}

@@ -1,7 +1,7 @@
 # 交接记录（每次会话结束更新，下次新会话只读这里）
 
 ## 最后更新
-2026-12-10
+2026-12-11
 
 ## 当前状态
 - 已完成：
@@ -323,6 +323,16 @@
     - 结论：单实例（本机约 2 核）优化后 75 店 / 3,000 间稳定（290 req/s，P95 72ms、P99 183ms），100 店到顶；优化前约 25 店；推算生产 8 vCPU 单实例约 200 店、双实例约 400 店
     - 修复：房态 N+1（新 `BillDueEstimator` 批量估算 + `TradeRoomActivityProvider` 只读事务）、`RuleService.engine()` 按已发布行编号缓存引擎（不再每次编译 CEL）、Flyway `V4.5.0__moozu_perf_index.sql`（并入会话部分索引、技师进行中钟单部分索引）
     - 未改、待决定：芋道 SQL 解析缓存 Java 反序列化（应用 CPU 34%）、RLS set_config 往返（语句数 59%）、门店 / 配置 / 套餐查询缓存、轮询改推送（见报告第 5、7 节）
+- 子任务 G1（2026-12-11）：网关断网店内扫码点单凭证（安全审查 S13，见 `docs/security-review.md`；无 Flyway、无菜单、无新错误码）
+  - 问题：断网时 `POST /local/guest/order` 免本地口令、只凭 roomId，店内 Wi-Fi 上任何人可往任意包房账单加单
+  - 方案（用户已确认）：顾客在线扫包房码 `/app-api/customer/room/enter` 时额外返回 `offlinePass`（`CustomerRoomService.EnterResult`）：设备模块新 `service/GatewayGuestPassService` 取本店未吊销的 GATEWAY 设备（多台取 `lastSeenAtUtc` 最新），由设备主密钥派生该网关的设备密钥（与注册时下发给网关的同一个），再派生子密钥 `hex(HMAC(设备密钥, "moozu-guest-offline-pass|v1"))` 签 `v1|租户|门店|网关编号|会话|包房|过期毫秒`（`framework/GuestOfflinePassCrypto`，base64url 两段，约 130 字符）；有效期 min(会话令牌过期, 24h)；门店无网关 / 未配主密钥返回空，签发异常只记日志不影响进入。**app 模块新增依赖 moozu-module-device**（设备不依赖 app，无环）
+  - 网关：新包 `internal/guestpass`（验签）；`pos.GuestPlace(pass, req)`：无凭证 / 签名错 / 过期 401，租户 / 门店 / 网关编号不符 403，请求 roomId ≠ 凭证包房 403，在线 409（原行为），该包房网关本地当前打开会话的云端编号 ≠ 凭证会话 403；`OpsOptions.GuestPass` 由 `cloud.tenantId/storeId/deviceCode/deviceSecret` 填；请求头 `X-Guest-Pass`（已加进 CORS 允许头）。不下发任何云端共享密钥
+  - 共享测试向量：`backend/moozu-module-device/src/test/resources/guest-offline-pass/vectors.json`（Java `GuestOfflinePassCryptoTest`、Go `internal/guestpass` 测试读同一份；由第三方 Python 实现生成）
+  - 小程序：只做接口层（顾客端原来没有断网点单页面）：`CustomerContext.offlinePass`（进入包房时保存，重新扫码替换，会话失效清空）、`customer.ts` 的 `offlineGatewayBase()`（本地存储 `moozu.gatewayBase`）/ `canOrderOffline()` / `placeOrderOffline()`，`request()` 新增 `baseUrl` 选项
+  - 测试：Go `TestSharedVectors`、`TestGuestPlaceRequiresOfflinePass`（无凭证、伪造签名、篡改、乱码、过期、别的包房、别的会话、凭证包房与会话不符、别的门店 / 租户 / 网关、正常通过、按凭证定位包房、结账后失效、网关没配密钥）；Java `GuestOfflinePassCryptoTest` 2、`GatewayGuestPassServiceTest` 4（无网关为空、无主密钥为空、字段与网关密钥验签 / 旧版本密钥与别店验不过、多台取最近在线）
+  - 验收（48096 / moozu_g1 / Redis 10，`DRILL_PORT=48096 DRILL_DB=moozu_g1 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 start_offline_drill_server.sh`，`JDK_JAVA_OPTIONS=-Xmx1536m`）：`offline_clock_service_e2e.py` 56 项（店内扫码点单改为 A 房凭证点 A 房；新增凭证内容、无凭证 401、A 房凭证点 B 房 403、篡改 401；云端 A 房两张 GUEST 点单）；`app_e2e.py` 81 项（+1：无网关门店不返回凭证）；`go vet` + `go test ./...` 通过；framework-store 64 / store 62（隔离扫描、ArchUnit）/ device 27 / app 30 单测通过；小程序 `type-check` 通过
+  - 合并注意：`offline_clock_service_e2e.py` 的店内扫码点单从 B 房（断网后开台，拿不到凭证）改到 A 房，B 房应收与云端点单断言相应调整；E3 的 `/local/guest/order` 调用方（若别的分支新增）必须带 `X-Guest-Pass`
+  - 遗留：顾客端界面未接断网点单（在线点单遇 1_102_000_000 时改调 `placeOrderOffline`，并需店内网关地址的下发方式，目前靠本地存储 `moozu.gatewayBase`；https 页面请求店内 http 网关有混合内容问题，同 E3）；断网后才开台的包房顾客无凭证，只能服务员代点；一店多网关时只签给最近在线的那台
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
@@ -488,6 +498,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- G1 断网点单凭证：`gateway/`（新 `internal/guestpass/`、`internal/pos/svcops.go`、`ops.go`、新 `guestpass_test.go`、`internal/app/ops.go`、`app.go`、`localauth.go`、README）；`moozu-module-device`（新 `framework/GuestOfflinePassCrypto`、`service/GatewayGuestPassService` + 测试、共享向量 `src/test/resources/guest-offline-pass/vectors.json`）；`moozu-module-app`（pom 依赖 device、`CustomerRoomService`）；`frontend/miniapp/src/api/{context,customer,request}.ts`；`backend/scripts/e2e/offline_clock_service_e2e.py`、`app_e2e.py`；`docs/security-review.md`、PLAN.md、HANDOVER.md、CLAUDE.md
 - D3 真实外部通道：`moozu-module-pay/src/main/java/.../pay/channel/alipay/`（新）+ 测试 `channel/alipay/AlipayChannelClientContractTest`；`moozu-module-marketing/src/main/java/.../marketing/channel/real/`（新）+ 测试 `channel/real/RealTouchChannelContractTest`；`yudao-server/src/main/resources/application-local.yaml`（`moozu.pay.alipay`、`moozu.marketing.touch`，默认 MOCK）；CLAUDE.md、PLAN.md、HANDOVER.md
 - D4 零散缺口：`frontend/admin/src/views/clock/tech/index.vue`（新）、`views/platform/agentPortal/index.vue`、`views/member/cardType/index.vue`、`views/report/ai/index.vue`、`src/api/moozu/{clock,platform,member,audit}.ts`；`moozu-module-platform`（AgentPortalController、PlatformAgentService）；`moozu-module-audit`（AiReportGenerator、ClaudeAiReportGenerator 返回值、AiDailyReportService 存档、新 AiReportUsageDO / Mapper / Service / Controller、AiReportController usage-list、测试与 H2 建表）；`moozu-module-trade`（BillService.addItem 重载）；`moozu-module-clock`（ClockOrderService 下钟写账）；`moozu-module-service`（SvcOrderService 写账）；`moozu-module-member`（BrandMemberCardService、BrandMemberCardBalanceDO、测试与 H2）；`moozu-module-marketing`（MemberBenefitCheckoutService、H2）；隔离白名单；Flyway `V4.2.0`、`V4.2.1`；端到端 audit_report / clock / service / marketing / platform；`gateway/`（relay/modbus.go、printer/tcp.go 及测试、config、app、README）
 - E3 网关离线扩展到钟房与点单：`moozu-module-trade`（新扩展点 `service/guard/StoreLeaseWriteGuard`）、`moozu-module-edge`（pom 依赖钟房 / 包房服务、`EdgeProperties` 守卫前缀与 customerWriteFreshMs、`EdgeCustomerWriteGuard`、`StoreLeaseService.isGatewayOffline`、`EdgeSyncService` 命令字段、新 `EdgeStoreOpsReplayer`、`EdgeRulesTest`）、`moozu-module-clock`（`ClockOrderService.dispatchReplayed / confirmReplayed`、扫码确认过租约守卫、`ClockExtensionDO.CHANNEL_GATEWAY`、测试）、`moozu-module-service`（`SvcOrderService.placeReplayed`、`SvcGuestFacade` 过租约守卫）、`gateway/`（store v2 表、cmdlog 字段、cloud.CallAs、pos/ops.go / clockops.go / svcops.go / ops_test.go、app/ops.go、config ops、README、deploy 示例）、`frontend/miniapp/src/api/request.ts`（接口基址可设为网关）、`backend/scripts/e2e/offline_clock_service_e2e.py`、`start_offline_drill_server.sh`（DRILL_CUSTOMER_FRESH_MS）、CLAUDE.md、PLAN.md、HANDOVER.md；无 Flyway、无新菜单

@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.module.app.dal.dataobject.MiniSceneDO;
 import cn.iocoder.yudao.module.app.service.MiniTokenService.MemberPrincipal;
 import cn.iocoder.yudao.module.app.service.MiniTokenService.RoomPrincipal;
+import cn.iocoder.yudao.module.device.service.GatewayGuestPassService;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreFloorDO;
@@ -17,10 +18,12 @@ import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
 import cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.*;
@@ -30,7 +33,11 @@ import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.*;
  * 包房没开台时不签发（返回"未开台"），顾客只能操作签发时的那个会话。
  */
 @Service
+@Slf4j
 public class CustomerRoomService {
+
+    /** 断网点单凭证最长有效期；实际取 min(顾客会话令牌过期, 本值)，会话结束后网关按会话不符拒绝 */
+    static final long OFFLINE_PASS_MAX_HOURS = 24;
 
     @Resource
     private MiniSceneService miniSceneService;
@@ -46,6 +53,8 @@ public class CustomerRoomService {
     private RoomSessionMapper roomSessionMapper;
     @Resource
     private StoreService storeService;
+    @Resource
+    private GatewayGuestPassService gatewayGuestPassService;
 
     @Data
     public static class RoomInfo {
@@ -70,6 +79,11 @@ public class CustomerRoomService {
         private String roomToken;
         private LocalDateTime expiresAtUtc;
         private RoomInfo room;
+        /**
+         * 断网点单凭证（G1）：门店网关断网时，顾客连店内 Wi-Fi 在网关点单须带上（请求头 X-Guest-Pass），
+         * 只能给本包房当前会话点单；门店没有登记网关时为空
+         */
+        private String offlinePass;
     }
 
     public EnterResult enter(String scene, MemberPrincipal member) {
@@ -94,8 +108,21 @@ public class CustomerRoomService {
             result.setRoomToken(issued.token());
             result.setExpiresAtUtc(issued.expiresAtUtc());
             result.setRoom(info(r.storeId(), room, session, member != null && member.memberId() != null));
+            result.setOfflinePass(offlinePass(room.getId(), session.getId(), issued.expiresAtUtc()));
             return result;
         });
+    }
+
+    /** 断网点单凭证：签发失败不影响扫码进入（顾客断网时只能请服务员代点） */
+    private String offlinePass(Long roomId, Long sessionId, LocalDateTime tokenExpiresAtUtc) {
+        LocalDateTime cap = miniTokenService.nowUtc().plusHours(OFFLINE_PASS_MAX_HOURS);
+        LocalDateTime exp = tokenExpiresAtUtc == null || tokenExpiresAtUtc.isAfter(cap) ? cap : tokenExpiresAtUtc;
+        try {
+            return gatewayGuestPassService.issue(roomId, sessionId, exp.toInstant(ZoneOffset.UTC).toEpochMilli());
+        } catch (RuntimeException e) {
+            log.warn("[offlinePass] 断网点单凭证签发失败 room={} session={}：{}", roomId, sessionId, e.getMessage());
+            return null;
+        }
     }
 
     /** 当前包房信息（令牌已校验） */

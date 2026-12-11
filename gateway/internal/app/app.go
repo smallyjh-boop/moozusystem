@@ -104,6 +104,8 @@ func New(cfg *config.Config) (*App, error) {
 		ClockPrinter:           cfg.Ops.ClockPrinter,
 		ConfirmURL:             cfg.Ops.ConfirmURL,
 		MaxQuantity:            cfg.Ops.MaxQuantity,
+		GuestPass: pos.GuestPassIdentity{TenantID: cfg.Cloud.TenantID, StoreID: cfg.Cloud.StoreID,
+			DeviceCode: cfg.Cloud.DeviceCode, DeviceSecret: cfg.Cloud.DeviceSecret},
 	}, printers)
 	a.channel = devicechan.New(db, a.cloud, a.clock, a.relays, printers, devicechan.Options{
 		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion}, a.event)
