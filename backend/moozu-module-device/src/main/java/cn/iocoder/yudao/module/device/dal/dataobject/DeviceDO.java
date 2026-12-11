@@ -41,6 +41,8 @@ public class DeviceDO extends StoreBaseDO {
     private String firmwareVersion;
     private LocalDateTime lastSeenAtUtc;
     private String lastSeenVia;
+    /** 网关店内访问地址（G2，只存私网地址，见 {@link cn.iocoder.yudao.module.device.framework.GuestBaseUrls}） */
+    private String guestBaseUrl;
     private LocalDateTime registeredAtUtc;
 
     public boolean isRevoked() {

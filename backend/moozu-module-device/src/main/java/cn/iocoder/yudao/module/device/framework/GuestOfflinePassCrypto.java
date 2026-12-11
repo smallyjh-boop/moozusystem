@@ -13,7 +13,8 @@ import java.util.Base64;
  *
  * <pre>
  * 子密钥 = hex(HMAC-SHA256(设备密钥, "moozu-guest-offline-pass|v1"))
- * 载荷   = "v1|租户|门店|网关设备编号|会话|包房|过期毫秒"
+ * 载荷   = "v1|租户|门店|网关设备编号|会话|包房|过期毫秒"                  （会话凭证）
+ *        = "v1|租户|门店|网关设备编号|LOCAL|包房|过期毫秒|签发毫秒"       （包房级凭证 G2：网关断网、云端没有该房会话时签发）
  * 凭证   = base64url(载荷) "." base64url(HMAC-SHA256(子密钥, base64url(载荷)))   （base64url 不带填充）
  * </pre>
  * 共享测试向量：src/test/resources/guest-offline-pass/vectors.json（Go 网关测试读同一份）。
@@ -30,6 +31,36 @@ public final class GuestOfflinePassCrypto {
     public record Pass(Long tenantId, Long storeId, String gatewayCode, Long sessionId, Long roomId, long expiresAtMs) {
     }
 
+    /** 包房级凭证内容（G2）：会话字段固定 LOCAL；网关只接受断网期间本地开台、云端还不知道的会话，且签发时间不早于开台时间 - 容差 */
+    public record RoomPass(Long tenantId, Long storeId, String gatewayCode, Long roomId, long expiresAtMs, long issuedAtMs) {
+    }
+
+    public static final String LOCAL_SESSION = "LOCAL";
+
+    public static String roomPayload(RoomPass p) {
+        return String.join("|", VERSION, String.valueOf(p.tenantId()), String.valueOf(p.storeId()), p.gatewayCode(),
+                LOCAL_SESSION, String.valueOf(p.roomId()), String.valueOf(p.expiresAtMs()), String.valueOf(p.issuedAtMs()));
+    }
+
+    public static String signRoom(String deviceSecret, RoomPass p) {
+        String body = b64(roomPayload(p).getBytes(StandardCharsets.UTF_8));
+        return body + "." + b64(mac(deriveKey(deviceSecret), body));
+    }
+
+    /** 包房级凭证验签（测试与排障）；不通过或不是包房级凭证返回 null */
+    public static RoomPass verifyRoom(String deviceSecret, String token) {
+        String[] f = verifiedFields(deviceSecret, token);
+        if (f == null || f.length != 8 || !LOCAL_SESSION.equals(f[4])) {
+            return null;
+        }
+        try {
+            return new RoomPass(Long.valueOf(f[1]), Long.valueOf(f[2]), f[3], Long.valueOf(f[5]), Long.parseLong(f[6]),
+                    Long.parseLong(f[7]));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     public static String deriveKey(String deviceSecret) {
         return DeviceCrypto.hmacHex(deviceSecret, DERIVE_LABEL);
     }
@@ -44,8 +75,21 @@ public final class GuestOfflinePassCrypto {
         return body + "." + b64(mac(deriveKey(deviceSecret), body));
     }
 
-    /** 只验格式与签名（云端用于测试与排障；网关侧另有 Go 实现）；不通过返回 null */
+    /** 只验格式与签名（云端用于测试与排障；网关侧另有 Go 实现）；不通过或不是会话凭证返回 null */
     public static Pass verify(String deviceSecret, String token) {
+        String[] f = verifiedFields(deviceSecret, token);
+        if (f == null || f.length != 7) {
+            return null;
+        }
+        try {
+            return new Pass(Long.valueOf(f[1]), Long.valueOf(f[2]), f[3], Long.valueOf(f[4]), Long.valueOf(f[5]),
+                    Long.parseLong(f[6]));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String[] verifiedFields(String deviceSecret, String token) {
         if (deviceSecret == null || deviceSecret.isEmpty() || token == null || token.isBlank() || token.length() > 512) {
             return null;
         }
@@ -60,11 +104,7 @@ public final class GuestOfflinePassCrypto {
                 return null;
             }
             String[] f = new String(Base64.getUrlDecoder().decode(body), StandardCharsets.UTF_8).split("\\|", -1);
-            if (f.length != 7 || !VERSION.equals(f[0])) {
-                return null;
-            }
-            return new Pass(Long.valueOf(f[1]), Long.valueOf(f[2]), f[3], Long.valueOf(f[4]), Long.valueOf(f[5]),
-                    Long.parseLong(f[6]));
+            return VERSION.equals(f[0]) ? f : null;
         } catch (IllegalArgumentException e) {
             return null;
         }

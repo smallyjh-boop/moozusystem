@@ -39,6 +39,8 @@ export interface RequestOptions {
   api?: 'admin' | 'app'
   /** 完整基址（不拼 /admin-api、/app-api），如店内网关 http://192.168.1.2:8090；给了就忽略 api */
   baseUrl?: string
+  /** 超时毫秒（默认 uni 的 60 秒）；顾客点单用短超时，断网时尽快自动切换到店内网关 */
+  timeout?: number
 }
 
 /**
@@ -85,6 +87,7 @@ export function request<T>(url: string, opts: RequestOptions = {}): Promise<T> {
       data: opts.body as UniApp.RequestOptions['data'],
       // 雪花编号：后端已把 Long 序列化为字符串，这里不再转换
       dataType: 'json',
+      ...(opts.timeout ? { timeout: opts.timeout } : {}),
       success: (res) => {
         const r = res.data as CommonResult<T>
         if (res.statusCode >= 400 || !r || typeof r !== 'object') {

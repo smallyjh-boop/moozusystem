@@ -12,10 +12,12 @@ import cn.iocoder.yudao.module.device.dal.mysql.DeviceMapper;
 import cn.iocoder.yudao.module.device.enums.DeviceType;
 import cn.iocoder.yudao.module.device.framework.DeviceCrypto;
 import cn.iocoder.yudao.module.device.framework.DeviceProperties;
+import cn.iocoder.yudao.module.device.framework.GuestBaseUrls;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,6 +35,7 @@ import static cn.iocoder.yudao.module.device.enums.DeviceErrorCodes.*;
  * 一机一密钥：设备密钥由主密钥派生（不入库），注册 / 轮换时只返回一次；吊销不可恢复（换机重新注册）。
  */
 @Service
+@Slf4j
 public class DeviceRegistryService {
 
     @Resource
@@ -169,6 +172,25 @@ public class DeviceRegistryService {
     public void touch(DeviceDO d, String via) {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         deviceMapper.touch(d.getId(), now, now.minusNanos(deviceProperties.getTouchIntervalMs() * 1_000_000), via);
+    }
+
+    /**
+     * 网关上报的店内访问地址（G2）：只存私网 IPv4 地址（{@link GuestBaseUrls}），变化才写库。
+     * reported == null（老网关没带这个字段）不变；空串或不合规的地址清空
+     */
+    public void updateGuestBaseUrl(DeviceDO d, String reported) {
+        if (reported == null || !DeviceType.GATEWAY.name().equals(d.getDeviceType())) {
+            return;
+        }
+        String url = GuestBaseUrls.normalize(reported);
+        if (Objects.equals(url, d.getGuestBaseUrl())) {
+            return;
+        }
+        if (url == null && !reported.isBlank()) {
+            log.warn("[guestBaseUrl] 网关 {} 上报的店内访问地址不是私网地址，不下发：{}", d.getDeviceCode(), reported);
+        }
+        deviceMapper.updateGuestBaseUrl(d.getId(), url);
+        d.setGuestBaseUrl(url);
     }
 
     public boolean isOnline(DeviceDO d) {

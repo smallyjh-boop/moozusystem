@@ -156,3 +156,23 @@ func TestFirmwareSimulatedUpgrade(t *testing.T) {
 		t.Fatalf("升级后上报新版本：%v", f.reports)
 	}
 }
+
+// G2：轮询带上网关店内访问地址（云端存最新值，顾客扫包房码时下发）；没有地址时带空串（云端清空旧值）
+func TestPollReportsGuestBaseURL(t *testing.T) {
+	f, ch, _, _, _ := setup(t)
+	if err := ch.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ch.opts.GuestBaseURL = "http://192.168.1.2:8090"
+	if err := ch.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.pollReq[0]["guestBaseUrl"]; !ok || v != "" {
+		t.Fatalf("没有地址时带空串：%v", f.pollReq[0])
+	}
+	if got := f.pollReq[1]["guestBaseUrl"]; got != "http://192.168.1.2:8090" {
+		t.Fatalf("轮询应带店内访问地址：%v", f.pollReq[1])
+	}
+}

@@ -15,4 +15,12 @@ public interface StoreLeaseWriteGuard {
      */
     void checkCustomerWrite();
 
+    /**
+     * 门店网关是否已离线（持有租约且心跳不新鲜，判断口径同 {@link #checkCustomerWrite()}）。
+     * 顾客扫包房码时用来决定是否签发包房级断网点单凭证（G2）；没有实现时视为不离线。
+     */
+    default boolean isGatewayOffline() {
+        return false;
+    }
+
 }

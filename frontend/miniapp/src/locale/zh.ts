@@ -117,7 +117,13 @@ export default {
     wineRemain: '剩 {n}{unit}，{date} 到期',
     retrieve: '取酒',
     retrieveSent: '已通知服务员取酒',
-    noWine: '没有存酒'
+    noWine: '没有存酒',
+    offlineOrdered: '网络中断，已通过店内网络下单',
+    offlineNoPass: '网络中断，暂时无法点单，请呼叫服务员协助',
+    offlineConnectWifi: '网络中断：请连接店内 Wi-Fi 后再点一次',
+    offlineMode: '门店网络中断，已切换到店内网络点单（网络恢复后自动同步）',
+    offlineOrders: '店内网络下的单',
+    offlineCallHint: '网络中断时呼叫请按包房呼叫按钮或告知服务员'
   },
   extension: {
     title: '确认加钟',

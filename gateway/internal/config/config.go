@@ -135,6 +135,9 @@ type Ops struct {
 	CatalogRefreshMs int `json:"catalogRefreshMs"`
 	// MaxQuantity 点单每行最大数量
 	MaxQuantity int `json:"maxQuantity"`
+	// GuestBaseURL 顾客手机在店内 Wi-Fi 下访问网关的地址（如 http://192.168.1.2:8090），随设备通道轮询上报云端，
+	// 顾客扫包房码时下发（断网自动切换到网关点单，G2）。不填则自动取监听网卡的私网 IPv4 + 监听端口；云端只下发私网地址
+	GuestBaseURL string `json:"guestBaseUrl"`
 }
 
 type Pricing struct {
@@ -262,3 +265,6 @@ func ListenIsLoopback(listen string) bool {
 	host = strings.Trim(host, "[]")
 	return host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
 }
+
+// ApplyDefaults 补默认值（测试 / 程序内构造配置时用；Load 已调用）
+func (c *Config) ApplyDefaults() { c.applyDefaults() }

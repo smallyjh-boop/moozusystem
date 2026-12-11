@@ -24,6 +24,8 @@ import (
 type Options struct {
 	PollWait        time.Duration
 	FirmwareVersion string
+	// GuestBaseURL 网关店内访问地址（G2）：每次轮询带上（guestBaseUrl，空串表示没有，云端清空），云端存最新值，顾客扫包房码时下发
+	GuestBaseURL string
 }
 
 type Client struct {
@@ -112,7 +114,7 @@ func (c *Client) Once(ctx context.Context) error {
 		return c.fail(err)
 	}
 	body := map[string]any{"waitMs": c.opts.PollWait.Milliseconds(), "known": c.knownCopy(),
-		"childrenOnline": c.childrenOnline()}
+		"childrenOnline": c.childrenOnline(), "guestBaseUrl": c.opts.GuestBaseURL}
 	data, _, err := c.cloud.Device("poll", body)
 	if err != nil {
 		return c.fail(err)
@@ -359,5 +361,5 @@ func (c *Client) Status() map[string]any {
 	defer c.mu.Unlock()
 	return map[string]any{"online": online, "polls": c.polls, "events": c.events, "lastError": c.lastErr,
 		"bufferedReports": buffered, "bufferedUplinks": uplinks, "skippedByLocalAuthority": c.skipped,
-		"known": c.known, "firmware": c.firmware, "revoked": c.revoked}
+		"known": c.known, "firmware": c.firmware, "revoked": c.revoked, "guestBaseUrl": c.opts.GuestBaseURL}
 }

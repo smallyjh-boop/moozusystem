@@ -18,6 +18,15 @@ export interface CustomerContext {
    * 门店断网时连店内 Wi-Fi 在网关点单要带上（请求头 X-Guest-Pass），见 customer.ts placeOrderOffline
    */
   offlinePass?: string
+  /**
+   * 签发凭证的店内网关地址（G2，私网，如 http://192.168.1.2:8090）：扫包房码时云端下发，会话级保存；
+   * 在线点单因门店断网失败时自动改走它（顾客不做任何设置）
+   */
+  offlineGatewayUrl?: string
+  /** 只能断网点单（G2）：门店网关离线、云端没有该包房会话（断网后才开台），没有 roomToken */
+  offlineOnly?: boolean
+  /** 进入时的包房（断网点单要带上） */
+  roomId?: Id
 }
 
 export interface MemberContext {

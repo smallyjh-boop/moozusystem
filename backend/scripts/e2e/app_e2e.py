@@ -10,8 +10,13 @@
 moozu.debug.app-pay-enabled=true、moozu.debug.pay-mock-enabled=true、moozu.marketing.mock-channel.enabled 默认开）。
 用法：BASE_URL=http://localhost:48088 python3 -I backend/scripts/e2e/app_e2e.py
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import time
 import random
 import string
 import sys
@@ -218,6 +223,47 @@ def main():
           rt1.startswith("r.") and e1["room"]["roomNo"] == r1["roomNo"] and str(e1["room"]["sessionId"]) == str(sess1)
           and e1["room"]["member"] and e1["room"]["storeName"].startswith("小程序验收店"))
     check("门店没有登记网关：不返回断网点单凭证（G1）", not e1.get("offlinePass"), str(e1.get("offlinePass")))
+    # G2：网关随设备通道轮询上报店内访问地址，扫包房码时只下发签凭证那台网关的私网地址
+    def gw_poll(dev, url):
+        body = {"waitMs": 0, "guestBaseUrl": url}
+        data = json.dumps(body).encode()
+        ts, nonce = int(time.time() * 1000), secrets.token_hex(12)
+        text = "\n".join([dev["deviceCode"], str(store), str(ts), nonce, "POST", "/admin-api/device/channel/poll",
+                          hashlib.sha256(data).hexdigest()])
+        sign = hmac.new(dev["secret"].encode(), text.encode(), hashlib.sha256).hexdigest()
+        return call("POST", "/admin-api/device/channel/poll", tenant=T, body=body, headers={
+            "X-Device-Store": str(store), "X-Device-Id": dev["deviceCode"], "X-Device-Ts": str(ts),
+            "X-Device-Nonce": nonce, "X-Device-Sign": sign})
+
+    def pass_gateway(p):
+        b = p.split(".")[0]
+        return base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode().split("|")[3]
+
+    gw1 = adm("POST", "/device/register", {"deviceCode": "gwa-" + SUFFIX, "deviceType": "GATEWAY", "name": "网关 1"}, store=store)
+    eg = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s1["scene"]})
+    check("G2：登记了网关但网关还没上报店内地址：返回凭证、不返回网关地址", eg.get("offlinePass") and not eg.get("offlineGatewayUrl")
+          and not eg.get("offlineOnly"), str(eg.get("offlineGatewayUrl")))
+    gw_poll(gw1, "http://203.0.113.9:8090")
+    eg = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s1["scene"]})
+    check("G2：网关上报公网地址：不下发", not eg.get("offlineGatewayUrl"), str(eg.get("offlineGatewayUrl")))
+    gw_poll(gw1, "http://192.168.10.2:8090/")
+    eg = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s1["scene"]})
+    check("G2：网关上报私网地址：随凭证下发（规范化）", eg.get("offlineGatewayUrl") == "http://192.168.10.2:8090"
+          and pass_gateway(eg["offlinePass"]) == gw1["deviceCode"], str(eg.get("offlineGatewayUrl")))
+    gw2 = adm("POST", "/device/register", {"deviceCode": "gwb-" + SUFFIX, "deviceType": "GATEWAY", "name": "网关 2"}, store=store)
+    time.sleep(1.1)
+    gw_poll(gw2, "")
+    eg = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s1["scene"]})
+    check("G2：一店两台网关：凭证由最近在线的网关 2 签，它没有店内地址 → 不拿网关 1 的地址顶替",
+          pass_gateway(eg["offlinePass"]) == gw2["deviceCode"] and not eg.get("offlineGatewayUrl"), str(eg.get("offlineGatewayUrl")))
+    gw_poll(gw2, "http://10.9.8.7:8090")
+    eg = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s1["scene"]})
+    check("G2：网关 2 上报私网地址后下发它的地址", pass_gateway(eg["offlinePass"]) == gw2["deviceCode"]
+          and eg.get("offlineGatewayUrl") == "http://10.9.8.7:8090", str(eg.get("offlineGatewayUrl")))
+    r4 = [r for r in rooms if r["roomType"] == "KTV_MEDIUM"][0]
+    s4 = adm("POST", "/app/scene/room", {"roomId": r4["id"]}, store=store)
+    call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s4["scene"]}, expect_code=ROOM_NOT_OPEN)
+    check("G2：网关没持门店租约（不算离线）时未开台的包房照常提示未开台，不签包房级凭证", True)
     rt2 = call("POST", "/app-api/customer/room/enter", tenant=T, body={"scene": s2["scene"]})["roomToken"]
     H1 = {"room-token": rt1}
     H2 = {"room-token": rt2}

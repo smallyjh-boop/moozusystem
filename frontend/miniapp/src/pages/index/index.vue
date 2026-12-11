@@ -27,7 +27,7 @@ import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import LangSwitch from '@/components/LangSwitch.vue'
 import { getTech } from '@/api/context'
-import { enterRoom, hasRoomToken, resolveScene } from '@/api/customer'
+import { enterRoom, gotoGatewayPage, hasRoomToken, isH5, isOfflineOnly, resolveScene } from '@/api/customer'
 import { sceneTenant } from '@/api/request'
 import { ensureLogin } from '@/api/wx'
 import { setLocale, t, type Locale } from '@/locale'
@@ -64,6 +64,12 @@ async function handle(q: Record<string, string | undefined>) {
       return
     }
     await enterRoom(scene, q.loc)
+    // 断网后才开台（G2）：没有会话令牌，只能经店内网关点单——H5 直接到网关店内点单页，小程序到点单页（走网关）
+    if (isOfflineOnly()) {
+      if (isH5()) gotoGatewayPage()
+      else uni.redirectTo({ url: '/pages-customer/service' })
+      return
+    }
     uni.redirectTo({ url: q.to === 'bill' ? '/pages-customer/bill' : '/pages-customer/home' })
   } catch (e) {
     error.value = errorText(e)

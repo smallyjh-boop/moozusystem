@@ -5,6 +5,7 @@ package app
 // 断网时在白名单内本地处理、恢复后重放。只是云端接口的最小子集，见 README「钟房与点单离线」。
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"html"
@@ -15,6 +16,9 @@ import (
 	"moozu/gateway/internal/cloud"
 	"moozu/gateway/internal/pos"
 )
+
+//go:embed guestpage/index.html
+var guestPage []byte
 
 // GuestPassHeader 断网点单凭证请求头（顾客在线扫包房码时云端返回的 offlinePass）
 const GuestPassHeader = "X-Guest-Pass"
@@ -191,6 +195,41 @@ headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'` + toke
 			return nil, err
 		}
 		return p.GuestPlace(r.Header.Get(GuestPassHeader), req)
+	})
+	// 店内点单页（G2）：顾客 H5 在线点单失败时自动跳转到这里（凭证、包房、待下的单放 URL 片段 #，不发给服务器）；
+	// 或顾客手机只有店内 Wi-Fi 时扫包房桌贴码打开（#room=&k=）。只读静态页，免本地口令
+	mux.HandleFunc("GET /guest/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "+
+			"img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		_, _ = w.Write(guestPage)
+	})
+	mux.HandleFunc("GET /guest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/guest/", http.StatusFound)
+	})
+	// 店内点单页的菜单（网关缓存的本店菜单）与本房已点：凭断网点单凭证
+	get("/local/guest/menu", func(r *http.Request) (any, error) { return p.GuestMenu(r.Header.Get(GuestPassHeader)) })
+	get("/local/guest/orders", func(r *http.Request) (any, error) { return p.GuestOrders(r.Header.Get(GuestPassHeader)) })
+	// 包房桌贴码换店内码凭证（断网中、本房正在消费；绑定本次消费，结账即失效）
+	post("/local/guest/pass", func(r *http.Request) (any, error) {
+		var req struct {
+			RoomID cloud.FlexInt `json:"roomId"`
+			K      string        `json:"k"`
+		}
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return p.GuestStickerPass(int64(req.RoomID), req.K)
+	})
+	// 运维（需本地口令）：包房桌贴码清单，安装时打印一次贴在包房桌上
+	get("/local/guest/stickers", func(r *http.Request) (any, error) {
+		if a.guestBase == "" {
+			return nil, &pos.Error{Code: 409, Msg: "网关没有店内访问地址：配置 ops.guestBaseUrl 或监听店内网卡"}
+		}
+		return p.GuestStickers(a.guestBase), nil
 	})
 	// 运维：本地钟单 / 点单（演练、排障）
 	get("/local/clock/orders", func(r *http.Request) (any, error) { return p.LocalOrders(), nil })

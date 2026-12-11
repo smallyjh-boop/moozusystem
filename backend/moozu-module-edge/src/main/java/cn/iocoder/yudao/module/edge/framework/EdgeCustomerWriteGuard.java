@@ -38,4 +38,9 @@ public class EdgeCustomerWriteGuard implements StoreLeaseWriteGuard {
         }
     }
 
+    @Override
+    public boolean isGatewayOffline() {
+        return leaseService.isGatewayOffline(properties.getCustomerWriteFreshMs());
+    }
+
 }

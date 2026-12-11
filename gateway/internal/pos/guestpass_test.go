@@ -112,3 +112,83 @@ func TestGuestPlaceRequiresOfflinePass(t *testing.T) {
 	expectCode("网关没配设备密钥", 401, guestpass.Sign(secret, good), 200)
 
 }
+
+// G2 包房级凭证（断网后开台、云端没有会话时云端签发，会话字段 LOCAL）：只认断网期间本地开台、云端还不知道的会话，
+// 签发时间不早于开台时间 - RoomPassSkew；云端已有会话的房只认会话凭证。幂等键按 g:<云端会话|L>:<客户端键> 记
+func TestGuestPlaceRoomPass(t *testing.T) {
+	f := &fakeEdge{}
+	srv := httptest.NewServer(http.HandlerFunc(f.handler))
+	defer srv.Close()
+	db, _ := store.Open(t.TempDir())
+	defer db.Close()
+	clk := clock.New()
+	c := cloud.New(srv.URL, "1", "2", clk, time.Second)
+	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	l := lease.New(c, time.Second, t.Logf)
+	p := New(db, c, clk, l, relay.NewManager(db, nil),
+		Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
+	const secret = "device-secret-of-gw"
+	p.SetOps(OpsOptions{TicketPrinter: "bar", GuestPass: GuestPassIdentity{TenantID: "1", StoreID: "2", DeviceCode: "gw",
+		DeviceSecret: secret}}, map[string]printer.Driver{"bar": &memPrinter{}})
+	p.SeedCatalog("service.menu", `[{"name":"酒水","items":[{"skuId":"801","productName":"啤酒","specName":"瓶","station":"BAR","price":1500,"soldOut":false}]}]`)
+	c.SetNetUp(false)
+	local, _ := p.Open(100, 2)  // 断网后本地开台
+	mirror, _ := p.Open(200, 2) // 模拟云端已知的会话
+	_, _ = db.Exec(`UPDATE sessions SET cloud_id=9002, offline=0 WHERE ref=?`, mirror["sessionRef"])
+	var openedAt int64
+	_ = db.QueryRow(`SELECT opened_at_ms FROM sessions WHERE ref=?`, local["sessionRef"]).Scan(&openedAt)
+
+	roomPass := func(room, iat int64) string {
+		return guestpass.Sign(secret, guestpass.Pass{TenantID: "1", StoreID: "2", GatewayCode: "gw", RoomID: room,
+			ExpiresAtMs: clk.NowMs() + 3600_000, Kind: guestpass.KindRoom, IssuedAtMs: iat})
+	}
+	lines := []cmdlog.Line{{SkuID: 801, Quantity: 1}}
+	expect := func(name string, code int, pass string) {
+		t.Helper()
+		_, err := p.GuestPlace(pass, PlaceReq{Lines: lines})
+		pe, ok := err.(*Error)
+		if !ok || pe.Code != code {
+			t.Fatalf("%s：期望 %d，实际 %v", name, code, err)
+		}
+	}
+	expect("云端已有会话的房：包房级凭证被拒", 403, roomPass(200, openedAt))
+	expect("签发早于开台 - 容差（旧凭证）被拒", 403, roomPass(100, openedAt-RoomPassSkew.Milliseconds()-1))
+	if _, err := p.GuestPlace(roomPass(100, openedAt-RoomPassSkew.Milliseconds()+1000), PlaceReq{Lines: lines,
+		IdempotencyKey: "c1"}); err != nil {
+		t.Fatalf("容差内（顾客先扫码、随后开台）通过：%v", err)
+	}
+	if _, err := p.GuestPlace(roomPass(100, openedAt+5000), PlaceReq{Lines: lines, IdempotencyKey: "bad key!"}); err == nil {
+		t.Fatal("幂等键字符不合法应拒绝")
+	}
+	var k string
+	_ = db.QueryRow(`SELECT key FROM svc_orders WHERE session_ref=?`, local["sessionRef"]).Scan(&k)
+	if k != "g:L:c1" {
+		t.Fatalf("本地开台会话的顾客点单键 g:L:<客户端键>：%s", k)
+	}
+	// 会话凭证给云端已知会话下单：键与云端顾客点单一致 g:<会话>:<客户端键>（恢复重放时云端按它去重）
+	sp := guestpass.Sign(secret, guestpass.Pass{TenantID: "1", StoreID: "2", GatewayCode: "gw", SessionID: 9002, RoomID: 200,
+		ExpiresAtMs: clk.NowMs() + 3600_000})
+	if _, err := p.GuestPlace(sp, PlaceReq{Lines: lines, IdempotencyKey: "c2"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.QueryRow(`SELECT key FROM svc_orders WHERE session_ref=?`, mirror["sessionRef"]).Scan(&k)
+	if k != "g:9002:c2" {
+		t.Fatalf("云端会话的顾客点单键：%s", k)
+	}
+	// 结账后同一包房再次本地开台：之前签的包房级凭证（签发早于新开台 - 容差）失效
+	if _, err := p.SettleCash(local["sessionRef"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = p.Open(100, 2)
+	_, _ = db.Exec(`UPDATE sessions SET opened_at_ms=opened_at_ms+? WHERE room_id=100 AND status='OPEN'`, RoomPassSkew.Milliseconds()+60_000)
+	expect("旧包房级凭证不能用于后来的会话", 403, roomPass(100, openedAt))
+	// 一个请求头带两张凭证（逗号分隔）：过时的会话凭证不通过时用包房级凭证
+	var newOpened int64
+	_ = db.QueryRow(`SELECT opened_at_ms FROM sessions WHERE room_id=100 AND status='OPEN'`).Scan(&newOpened)
+	stale := guestpass.Sign(secret, guestpass.Pass{TenantID: "1", StoreID: "2", GatewayCode: "gw", SessionID: 7777, RoomID: 100,
+		ExpiresAtMs: clk.NowMs() + 3600_000})
+	expect("只有过时的会话凭证", 403, stale)
+	if _, err := p.GuestPlace(stale+","+roomPass(100, newOpened), PlaceReq{Lines: lines, IdempotencyKey: "c3"}); err != nil {
+		t.Fatalf("会话凭证 + 包房级凭证：%v", err)
+	}
+}

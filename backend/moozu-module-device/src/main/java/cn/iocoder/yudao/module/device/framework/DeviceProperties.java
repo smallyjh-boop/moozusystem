@@ -65,6 +65,9 @@ public class DeviceProperties {
 
     private Nats nats = new Nats();
 
+    /** 包房级断网点单凭证有效期（分钟，G2）：网关断网、云端没有该房会话时顾客扫包房码签发 */
+    private long guestRoomPassTtlMinutes = 240;
+
     @Data
     public static class Nats {
         /** NATS 的 MQTT 端口，如 tcp://127.0.0.1:1883 */

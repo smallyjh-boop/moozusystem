@@ -10,7 +10,7 @@
  * 小程序支付走收银模块的统一支付通道（JSAPI 支付单，/app-api/wx-pay/*）。
  */
 import { getCustomer, getMember, memberAuth, roomAuth, roomMemberAuth, setCustomer } from './context'
-import { newIdempotencyKey, request, sceneTenant, type Id } from './request'
+import { newIdempotencyKey, request, sceneTenant, type ApiError, type Id, type RequestAuth } from './request'
 import type { PayParams } from './wx'
 
 // ==================== 扫码 / 进包房 ====================
@@ -61,19 +61,50 @@ export function resolveScene(scene: string) {
   return request<SceneResult>('/customer/scene/resolve', { query: { scene }, auth: { tenantId }, api: 'app' })
 }
 
-/** 扫包房码进入：换顾客会话令牌（已登录时带 member-token，关联会员） */
+interface EnterResult {
+  roomToken?: string
+  expiresAtUtc: number
+  room: RoomInfo
+  offlinePass?: string
+  offlineGatewayUrl?: string
+  offlineOnly?: boolean
+  offlineRoomPass?: string
+}
+
+/**
+ * 扫包房码进入：换顾客会话令牌（已登录时带 member-token，关联会员）。
+ * G2：同时保存断网点单凭证与店内网关地址（会话级）；门店网关离线、云端没有该房会话（断网后才开台）时
+ * 返回 offlineOnly（没有会话令牌，只能经店内网关点单），调用方按 isOfflineOnly() 直接进入断网点单
+ */
 export async function enterRoom(scene: string, locator?: string): Promise<RoomInfo> {
   const tenantId = sceneTenant(scene)
   if (!tenantId) throw new Error('invalid scene')
-  const r = await request<{ roomToken: string; expiresAtUtc: number; room: RoomInfo; offlinePass?: string }>('/customer/room/enter', {
+  const r = await request<EnterResult>('/customer/room/enter', {
     method: 'POST',
     body: { scene },
     auth: memberAuth(tenantId),
     api: 'app'
   })
-  // 断网点单凭证随本次进入保存，重新扫码 / 会话失效（room-cache 清空上下文）时一并替换或清掉
-  setCustomer({ tenantId, roomToken: r.roomToken, roomExpiresAt: r.expiresAtUtc, locator, offlinePass: r.offlinePass || undefined })
+  // 凭证随本次进入保存，重新扫码 / 会话失效（room-cache 清空上下文）时一并替换或清掉。
+  // 网关离线时云端多给一张包房级凭证：与会话凭证用逗号连起来，网关依次尝试
+  const passes = [r.offlinePass, r.offlineRoomPass].filter((x): x is string => !!x)
+  setCustomer({
+    tenantId,
+    roomToken: r.roomToken || undefined,
+    roomExpiresAt: r.expiresAtUtc,
+    locator,
+    offlinePass: passes.length ? passes.join(',') : undefined,
+    offlineGatewayUrl: r.offlineGatewayUrl || undefined,
+    offlineOnly: !!r.offlineOnly,
+    roomId: r.room?.roomId
+  })
+  clearOfflineOrders()
   return r.room
+}
+
+/** 本次进入只能断网点单（门店网关离线、断网后才开台） */
+export function isOfflineOnly(): boolean {
+  return !!getCustomer()?.offlineOnly
 }
 
 export function roomInfo() {
@@ -254,19 +285,31 @@ export const listMenu = () => request<MenuCategory[]>('/service/guest/menu', { a
 
 /** 下单写入当前账单（结账开始后被拒）；同一次提交重试复用同一幂等键 */
 export const placeOrder = (lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined, idempotencyKey: string) =>
-  request<GuestOrder>('/service/guest/order', { method: 'POST', body: { lines, remark, idempotencyKey }, auth: roomAuth() })
+  request<GuestOrder>('/service/guest/order', { method: 'POST', body: { lines, remark, idempotencyKey }, auth: roomAuth(),
+    timeout: 8000 })
 
-/**
- * 店内网关地址（门店装了网关时，店内 Wi-Fi 下的网关，如 http://192.168.1.2:8090）：本地存储 moozu.gatewayBase；
- * 未设置返回空（不提供断网点单）
- */
+// ==================== 断网自动切换到店内网关（G1 凭证 + G2 界面） ====================
+//
+// 顾客不做任何设置：扫包房码时云端下发断网点单凭证 offlinePass 与签发它的店内网关地址 offlineGatewayUrl（私网）。
+// 在线点单失败且判定为门店断网（网络错误 / 超时 / 网关离线营业中 1_102_000_000）时：
+//   - 微信小程序：直接请求店内网关（小程序局域网通信：与手机同网段的 IP 不校验域名白名单、可用 http），照常显示订单
+//   - H5（https 页面）：不跨协议请求，顶层跳转到网关自带的店内点单页（http），凭证 / 包房 / 待下的单放 URL 片段 #
+//     （不发给服务器、不进日志），网关页自动下单，并提供"返回"链接
+// 幂等：在线与离线沿用同一个客户端幂等键，网关按云端同一格式 g:<会话>:<键> 记账，恢复重放时云端按键去重。
+
+/** 后端"门店离线营业中"（网关持租约、心跳不新鲜时顾客直连写入被拒） */
+export const STORE_LEASE_HELD_BY_GATEWAY = 1_102_000_000
+
+/** 是否为门店断网：网络不通 / 超时（request 返回 code -1）、网关离线营业中、网关 / 代理不可用（HTTP 502–504） */
+export function isStoreOfflineError(e: unknown): boolean {
+  const code = (e as ApiError)?.code
+  return code === -1 || code === STORE_LEASE_HELD_BY_GATEWAY || code === 502 || code === 503 || code === 504
+}
+
+/** 店内网关地址（扫包房码时云端下发；没有则不提供断网点单） */
 export function offlineGatewayBase(): string {
-  try {
-    const v = uni.getStorageSync('moozu.gatewayBase')
-    return typeof v === 'string' ? v.replace(/\/+$/, '') : ''
-  } catch {
-    return ''
-  }
+  const v = getCustomer()?.offlineGatewayUrl
+  return typeof v === 'string' ? v.replace(/\/+$/, '') : ''
 }
 
 /** 是否可以断网点单：有店内网关地址、有本次进入时拿到的断网点单凭证 */
@@ -274,22 +317,153 @@ export function canOrderOffline(): boolean {
   return !!offlineGatewayBase() && !!getCustomer()?.offlinePass
 }
 
+function gatewayAuth(): RequestAuth {
+  return { headers: { 'X-Guest-Pass': getCustomer()?.offlinePass || '' } }
+}
+
 /**
- * 断网点单（门店网关离线营业时，顾客手机连店内 Wi-Fi）：POST <网关>/local/guest/order，请求头 X-Guest-Pass = 断网点单凭证，
- * 网关验签、过期、门店、包房与当前消费一致后记本地账单、恢复后重放云端。凭证只能给自己的包房点单。
- * 目前只有接口层：顾客端点单页在线点单失败（门店离线营业中 1_102_000_000）时可改调本函数（界面未接，见 HANDOVER G1）。
+ * 断网点单：POST <网关>/local/guest/order，请求头 X-Guest-Pass = 断网点单凭证；
+ * 网关验签、过期、门店、包房与当前消费一致后记本地账单、按档口打印出品单，恢复后重放云端
  */
-export function placeOrderOffline(roomId: Id, lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined,
-  idempotencyKey: string) {
-  const c = getCustomer()
+export function placeOrderOffline(roomId: Id | undefined, lines: Array<{ skuId: Id; quantity: number }>,
+  remark: string | undefined, idempotencyKey: string) {
   const base = offlineGatewayBase()
-  if (!c?.offlinePass || !base) return Promise.reject(new Error('no offline pass'))
-  return request<{ mode: string; order: GuestOrder }>('/local/guest/order', {
-    method: 'POST',
-    body: { roomId, lines, remark, idempotencyKey },
-    auth: { headers: { 'X-Guest-Pass': c.offlinePass } },
-    baseUrl: base
-  })
+  if (!getCustomer()?.offlinePass || !base) return Promise.reject(new Error('no offline pass'))
+  return request<{ mode: string; order: { id: Id; key: string; totalAmount: number; placedAtUtc: number } }>(
+    '/local/guest/order', {
+      method: 'POST',
+      body: { roomId: roomId || getCustomer()?.roomId, lines, remark, idempotencyKey },
+      auth: gatewayAuth(),
+      baseUrl: base,
+      timeout: 10000
+    })
+}
+
+/** 网关缓存的本店菜单（断网时；凭证校验） */
+export async function listMenuOffline(): Promise<MenuCategory[]> {
+  const r = await request<{ menu: MenuCategory[] }>('/local/guest/menu', { auth: gatewayAuth(), baseUrl: offlineGatewayBase(),
+    timeout: 10000 })
+  return Array.isArray(r.menu) ? r.menu : []
+}
+
+const K_MENU = 'moozu.customer.menuCache'
+const K_OFFLINE_ORDERS = 'moozu.customer.offlineOrders'
+
+/** 菜单：在线拉取并缓存（会话级）；门店断网时用缓存，没有缓存且在小程序里再向店内网关要 */
+export async function listMenuWithFallback(): Promise<{ menu: MenuCategory[]; offline: boolean }> {
+  if (isOfflineOnly()) {
+    return { menu: isH5() ? [] : await listMenuOffline(), offline: true }
+  }
+  try {
+    const menu = await listMenu()
+    uni.setStorageSync(K_MENU, menu)
+    return { menu, offline: false }
+  } catch (e) {
+    if (!isStoreOfflineError(e)) throw e
+    const cached = uni.getStorageSync(K_MENU)
+    if (Array.isArray(cached) && cached.length) return { menu: cached as MenuCategory[], offline: true }
+    if (canOrderOffline() && !isH5()) return { menu: await listMenuOffline(), offline: true }
+    throw e
+  }
+}
+
+/** 断网时经网关下的单（会话级，在线订单列表拉取成功后清掉：网关恢复后会重放到云端） */
+export function offlineOrders(): GuestOrder[] {
+  const v = uni.getStorageSync(K_OFFLINE_ORDERS)
+  return Array.isArray(v) ? (v as GuestOrder[]) : []
+}
+
+export function clearOfflineOrders(withMenu = true) {
+  uni.removeStorageSync(K_OFFLINE_ORDERS)
+  if (withMenu) uni.removeStorageSync(K_MENU)
+}
+
+export function rememberOfflineOrder(o: GuestOrder) {
+  const list = offlineOrders().filter((x) => String(x.orderId) !== String(o.orderId))
+  list.push(o)
+  uni.setStorageSync(K_OFFLINE_ORDERS, list)
+}
+
+export function isH5(): boolean {
+  let h5 = false
+  // #ifdef H5
+  h5 = true
+  // #endif
+  return h5
+}
+
+/** base64url（UTF-8）：网关点单页从 URL 片段解码 */
+function b64url(text: string): string {
+  const bytes = encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  return btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/**
+ * 网关自带的店内点单页地址（H5 用）：凭证、包房、待下的单、返回地址都放在 # 片段里（不发给服务器、不进访问日志）
+ */
+export function gatewayPageUrl(pending?: { lines: Array<{ skuId: Id; quantity: number }>; remark?: string; key: string },
+  back?: string): string {
+  const c = getCustomer()
+  const parts = [`room=${encodeURIComponent(String(c?.roomId || ''))}`, `pass=${encodeURIComponent(c?.offlinePass || '')}`]
+  if (pending) parts.push(`order=${b64url(JSON.stringify(pending))}`)
+  if (back) parts.push(`back=${encodeURIComponent(back)}`)
+  return `${offlineGatewayBase()}/guest/#${parts.join('&')}`
+}
+
+/** H5 顶层跳转到店内点单页（https → http 的顶层导航不属于混合内容） */
+export function gotoGatewayPage(pending?: { lines: Array<{ skuId: Id; quantity: number }>; remark?: string; key: string }) {
+  // #ifdef H5
+  window.location.href = gatewayPageUrl(pending, window.location.href)
+  // #endif
+}
+
+export type SmartOrderResult =
+  | { mode: 'ONLINE'; order: GuestOrder }
+  | { mode: 'OFFLINE'; order: GuestOrder }
+  | { mode: 'REDIRECTED' }
+
+/** 断网时无法点单的原因（界面提示用） */
+export class OfflineOrderError extends Error {
+  reason: 'NO_PASS' | 'WIFI'
+  constructor(reason: 'NO_PASS' | 'WIFI', msg: string) {
+    super(msg)
+    this.reason = reason
+  }
+}
+
+/**
+ * 顾客点单（自动切换）：先在线（短超时）；门店断网时有凭证与网关地址就自动改走店内网关（沿用同一幂等键），
+ * 没有则抛 OfflineOrderError('NO_PASS')；小程序连不上网关（手机没连店内 Wi-Fi）抛 OfflineOrderError('WIFI')
+ */
+export async function placeOrderAuto(lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined,
+  idempotencyKey: string): Promise<SmartOrderResult> {
+  if (!isOfflineOnly()) {
+    try {
+      return { mode: 'ONLINE', order: await placeOrder(lines, remark, idempotencyKey) }
+    } catch (e) {
+      if (!isStoreOfflineError(e)) throw e
+    }
+  }
+  if (!canOrderOffline()) throw new OfflineOrderError('NO_PASS', 'no offline pass')
+  if (isH5()) {
+    gotoGatewayPage({ lines, remark, key: idempotencyKey })
+    return { mode: 'REDIRECTED' }
+  }
+  try {
+    const r = await placeOrderOffline(undefined, lines, remark, idempotencyKey)
+    const order: GuestOrder = {
+      orderId: r.order.id,
+      channel: 'GUEST',
+      totalAmount: r.order.totalAmount,
+      currency: '',
+      placedAtUtc: r.order.placedAtUtc,
+      lines: []
+    }
+    return { mode: 'OFFLINE', order }
+  } catch (e) {
+    if ((e as ApiError)?.code === -1) throw new OfflineOrderError('WIFI', 'gateway unreachable')
+    throw e
+  }
 }
 
 export const listMyOrders = () => request<GuestOrder[]>('/service/guest/orders', { auth: roomAuth() })

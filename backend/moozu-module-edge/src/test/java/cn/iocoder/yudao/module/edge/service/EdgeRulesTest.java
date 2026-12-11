@@ -94,7 +94,16 @@ class EdgeRulesTest {
         assertInvalid(order);
         order.setChannel("GUEST");
         order.setIdempotencyKey("g:1:x");
-        assertInvalid(order); // g: 前缀留给云端顾客端
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(order)); // G2：顾客断网点单沿用云端顾客点单的键（按键去重）
+        order.setIdempotencyKey("g:L:client-key_1");
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(order)); // 断网期间本地开台的会话
+        order.setIdempotencyKey("g:1:bad key");
+        assertInvalid(order);
+        order.setIdempotencyKey("g:x:k");
+        assertInvalid(order);
+        order.setChannel("STAFF");
+        order.setIdempotencyKey("g:1:x");
+        assertInvalid(order); // 员工点单不能用顾客点单的键
 
         EdgeSyncService.Command work = cmd("CLOCK_WORK");
         work.setTechnicianId(1L);

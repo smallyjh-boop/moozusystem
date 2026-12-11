@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS "moozu_device" (
     "firmware_version" varchar(32),
     "last_seen_at_utc" timestamp,
     "last_seen_via" varchar(16),
+    "guest_base_url" varchar(128),
     "registered_at_utc" timestamp NOT NULL,
     "creator" varchar(64) DEFAULT '',
     "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,

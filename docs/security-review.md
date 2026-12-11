@@ -22,6 +22,7 @@
 | S11 | 中 | 前端运行时依赖已知漏洞：管理后台 `axios 1.19.0`（toFormData 原型污染等，修复 1.20.0）、`dompurify 3.3.1`（v-html 净化绕过，修复 3.5.0）、`vue-i18n 11.4.8`（XSS / 原型污染，修复 ≥ 11.4.22）；小程序 `@intlify/core-base 9.1.9`（原型污染，uni-app 内置） | `frontend/admin/package.json`、`frontend/miniapp/pnpm-lock.yaml` | OSV 查询 | **未修**（改 lockfile 与 D4 冲突）：D4 合入后统一升级；其余命中为构建 / 开发服务器依赖（vite、esbuild、adm-zip、ws、postcss…），不进生产包，开发服务器不要对外监听 |
 | S12 | 中 | 网关配置里明文存店长员工令牌（`cloud.token`）与 POC 共享租约密钥（`edgeSharedSecret`，所有网关共用、签名不含请求体与 nonce） | `gateway/internal/config/config.go`、`GatewayAuthenticator.java` | — | **未修**（架构方案已列为 POC，正式方案一机一证 / 设备凭证换短期令牌）；部署时配置文件 0640、专用账户 |
 | S13 | 高 | **网关断网店内扫码点单不验身份**（E3 后补查）：`POST /local/guest/order` 免本地口令（顾客拿不到口令），只凭 `roomId` 定位当前会话；断网期间任何连上店内 Wi-Fi 的人可往任意包房账单加单 | `gateway/internal/app/ops.go`、`gateway/internal/pos/svcops.go` `GuestPlace`、`localauth.go` `selfAuthenticatedPath` | 断网时 `curl -XPOST <网关>:8090/local/guest/order -d '{"roomId":<任意包房>,"lines":[...]}'` | **已修（G1，2026-12-11）**：断网点单凭证——顾客在线扫包房码时云端（`moozu-module-device` `GatewayGuestPassService`）用本店网关的设备密钥派生子密钥签发（含租户、门店、网关、会话、包房、过期），`/app-api/customer/room/enter` 返回 `offlinePass`；网关要求请求头 `X-Guest-Pass`，用自己的设备密钥验签、过期、门店 / 网关一致、包房一致、会话 = 本地该包房当前会话（云端编号）；不下发任何云端共享密钥。Java / Go 共享测试向量；Go 单测 + `offline_clock_service_e2e.py`（无凭证 / 别房凭证 / 篡改被拒）|
+| S14 | 中 | **G2 断网顾客点单新增暴露面**（2026-12-11 自查）：网关新增免本地口令的 `GET /guest/`（店内点单页）、`GET /local/guest/menu`、`GET /local/guest/orders`、`POST /local/guest/pass`（桌贴码换凭证）；云端在网关离线、包房无云端会话时签发**包房级凭证**（不绑定会话）；网关重放的顾客点单可使用 `g:` 幂等键 | `gateway/internal/app/ops.go`、`localauth.go`、`internal/pos/guestops.go`；`moozu-module-app` `CustomerRoomService`；`moozu-module-edge` `EdgeStoreOpsReplayer` | — | **已控制（G2）**，见二.6：点单页为不含数据的静态页（CSP 只允许同源请求、`no-store`、`no-referrer`），凭证放 URL 片段（不进服务器日志）、页面读后即从地址栏清掉；菜单 / 已点接口要求凭证；包房级凭证只对"断网期间本地开台、云端还不知道"的会话有效且签发时间不早于开台 − 2 分钟、有效期 4 小时（可配）；桌贴码只在断网、本房在消费时换凭证，凭证绑定本次本地会话、2 小时、结账即失效；网关 `g:` 键只接受渠道 GUEST、格式 `g:<会话|L>:<客户端键>` 且会话号须与命令会话一致。剩余风险：拍下桌贴码 / 包房码的人在**断网期间连上店内 Wi-Fi**可给该包房当前消费加单（出品送到该包房、账单可见，结账时可发现）——评估可接受 |
 | L1 | 低 | 幂等键重放只按键返回已有记录，不校验请求内容（同店员工误用同一键会拿到别的账单的收款记录，金额不会重复入账） | `BillService.java:294,383` 等 | — | 建议：重放时比对 billId / 金额，不一致返回 IDEMPOTENCY_CONFLICT |
 | L2 | 低 | 设备 / 播放盒签名不含查询串（只签方法 + 路径 + 请求体） | `DeviceAuthenticator.java:94`、`DeviceSignatureVerifier.java:62` | — | 建议：协议下个版本把查询串纳入签名（两端同时改） |
 | L3 | 低 | 手表 / 播放盒外壳的设置页 `exported=true`（为 adb 批量装机），同机其它应用可改服务器地址；`usesCleartextTraffic=true` | `watch-shell/app/src/main/AndroidManifest.xml:45`、`playerbox-shell/...:47` | — | 建议：设置页加 `android:permission`（只允许 shell / 同签名），量产设备走 MDM；门店内网也尽量 HTTPS |
@@ -40,6 +41,11 @@
 3. **网关本地接口口令**（S5）：`localApiToken` / `debugApi`，`config.ListenIsLoopback`；本机监听保持免口令（演练、端到端不变）。
 4. **日志脱敏**（S6）、**actuator 收紧**（S7）、**点单数量上限**（S9）。
 5. **断网点单凭证**（S13，G1）：凭证 = `base64url("v1|租户|门店|网关设备编号|会话|包房|过期毫秒") . base64url(HMAC-SHA256(子密钥, 前半段))`，子密钥 = `hex(HMAC-SHA256(网关设备密钥, "moozu-guest-offline-pass|v1"))`；有效期 = min(顾客会话令牌过期, 24 小时)，会话结束后网关按"会话不是该包房当前会话"拒绝；凭证只能给自己的包房点单。门店没登记网关时不签发。设备密钥轮换后旧凭证失效（顾客重新扫码即可）。
+6. **断网顾客点单界面**（S14，G2）：
+   - 网关店内地址：网关随设备通道轮询上报 `guestBaseUrl`（配置或自动取监听网卡的私网 IPv4），云端只存 / 只下发私网 IPv4 字面地址（`GuestBaseUrls`），且只给签凭证的那台网关的地址。
+   - 包房级凭证：载荷 `v1|租户|门店|网关|LOCAL|包房|过期|签发`，同一子密钥；云端只在"门店网关持租约且心跳不新鲜 + 云端没有该房当前会话"时签发（扫已有会话的房时作为第二张凭证附带，网关依次尝试）。网关只接受本地 `offline=1 且 cloud_id 为空` 的当前会话，签发时间 ≥ 开台时间 − 2 分钟（防旧凭证用于后来的会话）；云端已有会话的房只认会话凭证。
+   - 店内码（顾客手机只有店内 Wi-Fi、拿不到云端凭证）：安装时按 `GET /local/guest/stickers`（需本地口令）打印每间包房的桌贴二维码 `http://<网关>/guest/#room=<包房>&k=<包房密钥>`，包房密钥 = `hex(HMAC(子密钥, "room-sticker|包房"))[:20]`（不可由包房号推算、网关密钥轮换后需重印）。网关只在断网、该房正在消费时签发 `GW:<本地会话>` 凭证（2 小时、结账即失效）。风险评估：需要同时具备"该包房的桌贴码"与"断网期间连入店内 Wi-Fi"，加单只进该包房本次账单、出品送该包房、数量上限 `maxQuantity`、小票标"扫码"，结账核对可发现——不增加员工操作、可接受；店内 Wi-Fi 建议与收银 / 设备网段隔离。
+   - 幂等：顾客端在线失败转离线沿用同一客户端键，网关记 `g:<云端会话|L>:<键>`（= 云端顾客点单键），恢复重放时云端按键去重；网关同时按云端幂等键镜像点单，在线其实已成功的单断网再下会被识别为重复（不记账、不打印）。
 
 ## 三、已核对、未发现问题的部分
 

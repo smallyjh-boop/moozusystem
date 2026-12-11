@@ -54,6 +54,11 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
     @Update("UPDATE moozu_device SET secret_version = secret_version + 1 WHERE id = #{id} AND status = 'ACTIVE'")
     int rotateKey(@Param("id") Long id);
 
+    /** 网关店内访问地址变化才写（轮询频繁，避免写放大）；null 表示清空 */
+    @Update("UPDATE moozu_device SET guest_base_url = #{url,jdbcType=VARCHAR} WHERE id = #{id} AND status = 'ACTIVE' "
+            + "AND guest_base_url IS DISTINCT FROM #{url,jdbcType=VARCHAR}")
+    int updateGuestBaseUrl(@Param("id") Long id, @Param("url") String url);
+
     @Update("UPDATE moozu_device SET firmware_version = #{version} WHERE id = #{id} "
             + "AND (firmware_version IS NULL OR firmware_version <> #{version})")
     int updateFirmware(@Param("id") Long id, @Param("version") String version);

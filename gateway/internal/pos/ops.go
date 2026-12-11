@@ -334,6 +334,34 @@ func (p *POS) mirrorOpenSessions(get func(string) json.RawMessage) {
 				}
 			}
 		}
+		p.mirrorSvcOrders(get, s.ref, s.id)
+	}
+}
+
+// mirrorSvcOrders 云端该会话的点单（含顾客 4G 扫码点单）按云端幂等键镜像到本地 svc_orders（G2）：
+// 顾客在线点单其实已成功（只是超时）、随后门店断网又经网关用同一幂等键下单时，网关按键识别为重复，不再记账、不再打印
+func (p *POS) mirrorSvcOrders(get func(string) json.RawMessage, ref string, cloudSession int64) {
+	d := get(fmt.Sprintf("/service/order/list-by-session?sessionId=%d", cloudSession))
+	var list []struct {
+		Order struct {
+			ID             cloud.FlexInt `json:"id"`
+			IdempotencyKey string        `json:"idempotencyKey"`
+			Channel        string        `json:"channel"`
+			TotalAmount    int64         `json:"totalAmount"`
+			RoomID         cloud.FlexInt `json:"roomId"`
+		} `json:"order"`
+		Lines json.RawMessage `json:"lines"`
+	}
+	if d == nil || json.Unmarshal(d, &list) != nil {
+		return
+	}
+	for _, o := range list {
+		if o.Order.IdempotencyKey == "" {
+			continue
+		}
+		_, _ = p.db.Exec(`INSERT OR IGNORE INTO svc_orders(key, cloud_id, session_ref, cloud_session_id, room_id, channel, total, lines, remark, at_ms, offline)
+			VALUES(?,?,?,?,?,?,?,?,NULL,?,0)`, o.Order.IdempotencyKey, int64(o.Order.ID), ref, cloudSession, nullInt(int64(o.Order.RoomID)),
+			o.Order.Channel, o.Order.TotalAmount, string(o.Lines), p.clock.NowMs())
 	}
 }
 
@@ -405,8 +433,17 @@ func (p *POS) onOpsReplayed(r CommandResult) {
 	case CmdSvcOrder:
 		_, _ = p.db.Exec(`UPDATE svc_orders SET cloud_id=? WHERE key=?`, id, cmd.IdempotencyKey)
 		prefix := "svc:" + cmd.IdempotencyKey + ":"
-		_, _ = p.db.Exec(`UPDATE items SET key=? || substr(key, ?) WHERE substr(key, 1, ?)=?`,
-			fmt.Sprintf("svc:%d:", id), len(prefix)+1, len(prefix), prefix)
+		cloudPrefix := fmt.Sprintf("svc:%d:", id)
+		var mirrored int
+		_ = p.db.QueryRow(`SELECT COUNT(*) FROM items WHERE substr(key, 1, ?)=?`, len(cloudPrefix), cloudPrefix).Scan(&mirrored)
+		if mirrored > 0 {
+			// 云端按幂等键去重（同一单已在线成功、本地也已镜像）：去掉离线重复记的明细，本地账单与云端一致
+			_, _ = p.db.Exec(`DELETE FROM items WHERE substr(key, 1, ?)=?`, len(prefix), prefix)
+			p.log("点单 %s 云端已有（%d），去掉本地重复明细", cmd.IdempotencyKey, id)
+		} else {
+			_, _ = p.db.Exec(`UPDATE items SET key=? || substr(key, ?) WHERE substr(key, 1, ?)=?`,
+				cloudPrefix, len(prefix)+1, len(prefix), prefix)
+		}
 	case CmdSvcCall:
 		_, _ = p.db.Exec(`UPDATE svc_calls SET cloud_id=? WHERE ref=?`, id, cmd.CallRef)
 	}

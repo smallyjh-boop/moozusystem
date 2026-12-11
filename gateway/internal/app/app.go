@@ -32,6 +32,8 @@ type App struct {
 	relays  *relay.Manager
 	pos     *pos.POS
 	channel *devicechan.Client
+	// guestBase 网关店内访问地址（上报云端、桌贴码清单用；空 = 顾客手机访问不到）
+	guestBase string
 
 	evMu   sync.Mutex
 	events []string
@@ -43,6 +45,7 @@ func New(cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	a := &App{cfg: cfg, db: db, clock: clock.New()}
+	a.guestBase = GuestBaseURL(cfg.Ops.GuestBaseURL, cfg.Listen, nil)
 	a.cloud = cloud.New(cfg.Cloud.BaseURL, cfg.Cloud.TenantID, cfg.Cloud.StoreID, a.clock,
 		time.Duration(cfg.Cloud.TimeoutMs)*time.Millisecond)
 	a.cloud.Token = cfg.Cloud.Token
@@ -108,7 +111,8 @@ func New(cfg *config.Config) (*App, error) {
 			DeviceCode: cfg.Cloud.DeviceCode, DeviceSecret: cfg.Cloud.DeviceSecret},
 	}, printers)
 	a.channel = devicechan.New(db, a.cloud, a.clock, a.relays, printers, devicechan.Options{
-		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion}, a.event)
+		PollWait: time.Duration(cfg.Channel.PollWaitMs) * time.Millisecond, FirmwareVersion: cfg.FirmwareVersion,
+		GuestBaseURL: a.guestBase}, a.event)
 	a.channel.LocalAuthority = func() bool { return a.pos.PendingCount() > 0 }
 	return a, nil
 }
@@ -190,8 +194,8 @@ func (a *App) Run(ctx context.Context) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	a.event("网关启动：设备 %s，门店 %s，本地接口 %s，租约 %v", a.cfg.Cloud.DeviceCode, a.cfg.Cloud.StoreID,
-		a.cfg.Listen, a.lease != nil)
+	a.event("网关启动：设备 %s，门店 %s，本地接口 %s，租约 %v，店内访问地址 %q", a.cfg.Cloud.DeviceCode, a.cfg.Cloud.StoreID,
+		a.cfg.Listen, a.lease != nil, a.guestBase)
 	err := srv.ListenAndServe()
 	wg.Wait()
 	if err == http.ErrServerClosed {
@@ -205,6 +209,7 @@ func (a *App) Status() map[string]any {
 	st := a.pos.Status()
 	st["deviceCode"] = a.cfg.Cloud.DeviceCode
 	st["netUp"] = a.cloud.NetUp()
+	st["guestBaseUrl"] = a.guestBase
 	st["clockAnchored"] = a.clock.Anchored()
 	st["cloudTimeEstimateMs"] = a.clock.NowMs()
 	st["monoMs"] = a.clock.MonoMs()

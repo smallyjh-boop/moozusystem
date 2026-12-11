@@ -51,4 +51,24 @@ class GuestOfflinePassCryptoTest {
         assertTrue(pass.length() < 200, "格式紧凑：" + pass.length());
     }
 
+    @Test
+    void roomPassSharedVectors() throws Exception {
+        JsonNode v = vectors();
+        long tenant = v.get("tenantId").asLong();
+        long store = v.get("storeId").asLong();
+        String code = v.get("gatewayCode").asText();
+        String secret = v.get("deviceSecret").asText();
+        assertTrue(v.get("roomCases").size() > 0);
+        for (JsonNode c : v.get("roomCases")) {
+            GuestOfflinePassCrypto.RoomPass p = new GuestOfflinePassCrypto.RoomPass(tenant, store, code,
+                    Long.valueOf(c.get("roomId").asText()), c.get("expiresAtMs").asLong(), c.get("issuedAtMs").asLong());
+            assertEquals(c.get("payload").asText(), GuestOfflinePassCrypto.roomPayload(p));
+            assertEquals(c.get("pass").asText(), GuestOfflinePassCrypto.signRoom(secret, p), "包房级凭证与 Go 一致");
+            assertEquals(p, GuestOfflinePassCrypto.verifyRoom(secret, c.get("pass").asText()));
+            assertNull(GuestOfflinePassCrypto.verify(secret, c.get("pass").asText()), "包房级凭证不能当会话凭证解析");
+        }
+        assertNull(GuestOfflinePassCrypto.verifyRoom(secret, v.get("cases").get(0).get("pass").asText()),
+                "会话凭证不能当包房级凭证解析");
+    }
+
 }

@@ -1,6 +1,7 @@
 <template>
   <view class="container">
     <view v-if="error" class="error" data-testid="service-error">{{ error }}</view>
+    <view v-if="offline" class="card notice" data-testid="offline-notice">{{ notice || t('service.offlineMode') }}</view>
     <view class="tabs">
       <view :class="['tab', { active: tab === 'order' }]" data-testid="tab-order" @click="tab = 'order'">{{ t('service.order') }}</view>
       <view :class="['tab', { active: tab === 'call' }]" data-testid="tab-call" @click="switchTab('call')">{{ t('service.call') }}</view>
@@ -33,7 +34,14 @@
         <text class="card-title">{{ t('service.myOrders') }}</text>
         <view v-for="o in orders" :key="o.orderId" class="row">
           <text>{{ orderText(o) }}</text>
-          <text class="muted">{{ money(o.totalAmount, o.currency) }}</text>
+          <text class="muted">{{ money(o.totalAmount, o.currency || currency) }}</text>
+        </view>
+      </view>
+      <view v-if="localOrders.length" class="card" data-testid="offline-orders">
+        <text class="card-title">{{ t('service.offlineOrders') }}</text>
+        <view v-for="o in localOrders" :key="o.orderId" class="row">
+          <text>{{ orderText(o) }}</text>
+          <text class="muted">{{ money(o.totalAmount, o.currency || currency) }}</text>
         </view>
       </view>
     </view>
@@ -79,12 +87,21 @@ import { onShow } from '@dcloudio/uni-app'
 import {
   callService,
   cancelCall,
+  clearOfflineOrders,
+  gotoGatewayPage,
+  canOrderOffline,
+  isH5,
   isLoggedIn,
+  isOfflineOnly,
+  isStoreOfflineError,
   listCalls,
-  listMenu,
+  listMenuWithFallback,
   listMyOrders,
   listWine,
-  placeOrder,
+  OfflineOrderError,
+  offlineOrders,
+  placeOrderAuto,
+  rememberOfflineOrder,
   retrieveWine,
   type CallType,
   type GuestCall,
@@ -107,6 +124,10 @@ const remark = ref('')
 const error = ref('')
 const busy = ref(false)
 const loggedIn = ref(false)
+/** 门店断网（G2）：菜单来自缓存 / 店内网关，点单自动走店内网关 */
+const offline = ref(false)
+const notice = ref('')
+const localOrders = ref<GuestOrder[]>([])
 const callTypes: CallType[] = ['WATER', 'WAITER', 'TECHNICIAN', 'BILL']
 /** 同一次提交（含失败重试）复用同一幂等键，提交成功后换新 */
 let orderKey = newIdempotencyKey('o').slice(0, 40)
@@ -127,13 +148,44 @@ async function guard(fn: () => Promise<void>) {
 onShow(() =>
   guard(async () => {
     loggedIn.value = isLoggedIn()
-    menu.value = await listMenu()
-    orders.value = await listMyOrders()
+    localOrders.value = offlineOrders()
+    // 断网后才开台（只有包房级凭证）：H5 直接到网关店内点单页；小程序照常在本页、菜单 / 下单走网关
+    if (isOfflineOnly() && isH5()) {
+      gotoGatewayPage()
+      return
+    }
+    try {
+      const r = await listMenuWithFallback()
+      menu.value = r.menu
+      offline.value = r.offline
+    } catch (e) {
+      // 断网且没有菜单缓存：H5 有凭证就到网关店内点单页（菜单在网关）
+      if (isStoreOfflineError(e) && isH5() && canOrderOffline()) {
+        gotoGatewayPage()
+        return
+      }
+      throw e
+    }
+    if (isOfflineOnly()) return
+    try {
+      orders.value = await listMyOrders()
+      // 云端可达：断网期间的单已由网关恢复后重放到云端，本地记录不再单独显示
+      clearOfflineOrders(false)
+      localOrders.value = []
+      offline.value = false
+    } catch (e) {
+      if (!isStoreOfflineError(e)) throw e
+      offline.value = true
+    }
   })
 )
 
 function switchTab(v: 'call' | 'wine') {
   tab.value = v
+  if (isOfflineOnly()) {
+    error.value = v === 'call' ? t('service.offlineCallHint') : ''
+    return
+  }
   guard(async () => {
     if (v === 'call') calls.value = await listCalls()
     else if (loggedIn.value) wines.value = await listWine()
@@ -154,10 +206,34 @@ function submit() {
     const lines = Object.keys(cart)
       .filter((k) => cart[k] > 0)
       .map((skuId) => ({ skuId, quantity: cart[skuId] }))
-    await placeOrder(lines, remark.value || undefined, orderKey)
+    // 在线失败且门店断网时自动改走店内网关（同一幂等键，不重复下单）；H5 会跳到网关店内点单页
+    let r
+    try {
+      r = await placeOrderAuto(lines, remark.value || undefined, orderKey)
+    } catch (e) {
+      if (e instanceof OfflineOrderError) {
+        offline.value = true
+        throw new Error(t(e.reason === 'NO_PASS' ? 'service.offlineNoPass' : 'service.offlineConnectWifi'))
+      }
+      throw e
+    }
+    if (r.mode === 'REDIRECTED') return
+    const placedLines = lines.map((l) => {
+      const m = skus.value.find((x) => String(x.skuId) === String(l.skuId))
+      return { productName: m?.productName || String(l.skuId), specName: m?.specName, quantity: l.quantity,
+        unitPrice: m?.price || 0, amount: (m?.price || 0) * l.quantity }
+    })
     orderKey = newIdempotencyKey('o').slice(0, 40)
     Object.keys(cart).forEach((k) => delete cart[k])
     remark.value = ''
+    if (r.mode === 'OFFLINE') {
+      rememberOfflineOrder({ ...r.order, currency: currency.value, lines: placedLines })
+      localOrders.value = offlineOrders()
+      offline.value = true
+      notice.value = t('service.offlineOrdered')
+      uni.showToast({ title: t('service.offlineOrdered'), icon: 'none' })
+      return
+    }
     orders.value = await listMyOrders()
     uni.showToast({ title: t('service.submitted'), icon: 'success' })
   }).finally(() => (busy.value = false))
@@ -165,7 +241,12 @@ function submit() {
 
 function call(type: CallType) {
   guard(async () => {
-    await callService(type)
+    try {
+      await callService(type)
+    } catch (e) {
+      if (isStoreOfflineError(e) || isOfflineOnly()) throw new Error(t('service.offlineCallHint'))
+      throw e
+    }
     calls.value = await listCalls()
     uni.showToast({ title: t('service.called'), icon: 'success' })
   })
@@ -226,6 +307,10 @@ function retrieve(w: WineDeposit) {
 .link {
   color: #6b4fbb;
   margin-left: 8px;
+}
+.notice {
+  background: #fff7e6;
+  color: #8a5a00;
 }
 .sold {
   background: #eee;

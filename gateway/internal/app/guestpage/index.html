@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>店内点单 In-store ordering</title>
+<style>
+body{margin:0;font:16px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f4f8;color:#222}
+header{background:#3b2a63;color:#fff;padding:12px 16px;font-size:18px}
+.wrap{padding:12px}
+.card{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px}
+.title{font-weight:600;margin-bottom:6px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #f0eef5}
+.row:last-child{border-bottom:none}
+.muted{color:#888;font-size:13px}
+.ok{background:#e8f6ec;color:#1d7a3a}
+.err{background:#fdecec;color:#b42318}
+.qty{display:flex;align-items:center;gap:6px}
+.qty button{width:30px;height:30px;border-radius:15px;border:none;background:#ece8f7;color:#6b4fbb;font-size:18px}
+.btn{display:block;width:100%;padding:12px;border:none;border-radius:10px;background:#6b4fbb;color:#fff;font-size:17px}
+.btn[disabled]{background:#bbb}
+input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #ddd;border-radius:8px;margin-bottom:10px;font-size:15px}
+a{color:#6b4fbb}
+</style>
+</head>
+<body>
+<header>店内点单 · In-store ordering</header>
+<div class="wrap">
+  <div id="notice" class="card" hidden data-testid="gw-notice"></div>
+  <div id="error" class="card err" hidden data-testid="gw-error"></div>
+  <div id="menu"></div>
+  <div class="card" id="cartBox" hidden>
+    <input id="remark" maxlength="200" placeholder="备注（口味、座位）Remark">
+    <button id="submit" class="btn" data-testid="gw-submit" disabled>提交订单 Place order</button>
+  </div>
+  <div class="card" id="ordersBox" hidden data-testid="gw-orders">
+    <div class="title">本次已点（店内网络）Orders via in-store network</div>
+    <div id="orders"></div>
+  </div>
+  <div class="card muted" id="backBox" hidden>
+    网络恢复后可返回原页面查看全部订单（店内网络下的单会自动同步）。<br>
+    When the network is back, return to the previous page; orders placed here sync automatically.<br>
+    <a id="back" href="#" data-testid="gw-back">返回原页面 Back</a>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  // 参数放在 URL 片段（#）里，不进服务器日志、不随请求发送；读完存会话存储并从地址栏去掉
+  var KEY = 'moozu.gw.guest';
+  var st = {};
+  try { st = JSON.parse(sessionStorage.getItem(KEY) || '{}') || {}; } catch (e) { st = {}; }
+  var h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (h.has('room')) {
+    st = { room: h.get('room'), pass: h.get('pass') || '', k: h.get('k') || '', order: h.get('order') || '',
+      back: h.get('back') || '' };
+  }
+  sessionStorage.setItem(KEY, JSON.stringify(st));
+  if (location.hash) history.replaceState(null, '', location.pathname);
+
+  var $ = function (id) { return document.getElementById(id); };
+  var cart = {};
+  var maxQty = 99;
+  var skus = {};
+
+  function show(el, text) { el.textContent = text; el.hidden = !text; }
+  function fail(msg) { show($('error'), msg); }
+  function money(v, cur) { return (cur && cur !== 'CNY' ? cur + ' ' : '¥') + (v / 100).toFixed(2); }
+  function newKey() {
+    var a = new Uint8Array(12); crypto.getRandomValues(a);
+    return 'gw-' + Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  function b64urlJson(s) {
+    try {
+      var b = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+      return JSON.parse(decodeURIComponent(escape(b)));
+    } catch (e) { return null; }
+  }
+  function api(method, path, body) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (st.pass) headers['X-Guest-Pass'] = st.pass;
+    return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.code !== 0) { var e = new Error(j.msg || ('错误 ' + j.code)); e.code = j.code; throw e; }
+        return j.data;
+      });
+  }
+
+  if (/^https?:\/\//.test(st.back || '')) { $('back').href = st.back; $('backBox').hidden = false; }
+
+  function ensurePass() {
+    if (st.pass) return Promise.resolve();
+    if (!st.k) return Promise.reject(new Error('缺少点单凭证，请重新扫包房码 / Please scan the room QR code again'));
+    return api('POST', '/local/guest/pass', { roomId: st.room, k: st.k }).then(function (d) {
+      st.pass = d.pass; sessionStorage.setItem(KEY, JSON.stringify(st));
+    });
+  }
+
+  function placed() {
+    show($('notice'), '网络中断，已通过店内网络下单 / Network down, ordered via in-store network');
+    $('notice').className = 'card ok';
+  }
+
+  function placePending() {
+    var o = st.order ? b64urlJson(st.order) : null;
+    if (!o || !o.lines || !o.lines.length || !o.key) return Promise.resolve();
+    if (sessionStorage.getItem('moozu.gw.done.' + o.key)) return Promise.resolve();
+    return api('POST', '/local/guest/order', { roomId: st.room, lines: o.lines, remark: o.remark || undefined,
+      idempotencyKey: o.key }).then(function () {
+      sessionStorage.setItem('moozu.gw.done.' + o.key, '1');
+      placed();
+    });
+  }
+
+  function renderMenu(cats) {
+    var box = $('menu'); box.textContent = '';
+    (cats || []).forEach(function (c) {
+      var card = document.createElement('div'); card.className = 'card';
+      var t = document.createElement('div'); t.className = 'title'; t.textContent = c.name; card.appendChild(t);
+      (c.items || []).forEach(function (m) {
+        var id = String(m.skuId); skus[id] = m;
+        var row = document.createElement('div'); row.className = 'row'; row.setAttribute('data-testid', 'gw-sku-' + m.productName);
+        var info = document.createElement('div');
+        info.textContent = m.productName + (m.specName ? ' · ' + m.specName : '') + '  ' + money(m.price, m.currency);
+        row.appendChild(info);
+        if (m.soldOut) {
+          var so = document.createElement('span'); so.className = 'muted'; so.textContent = '售罄 Sold out'; row.appendChild(so);
+        } else {
+          var q = document.createElement('div'); q.className = 'qty';
+          var minus = document.createElement('button'); minus.textContent = '－';
+          var num = document.createElement('span'); num.textContent = '0';
+          var plus = document.createElement('button'); plus.textContent = '＋'; plus.setAttribute('data-testid', 'gw-inc');
+          var set = function (d) { cart[id] = Math.min(maxQty, Math.max(0, (cart[id] || 0) + d)); num.textContent = cart[id]; refresh(); };
+          minus.onclick = function () { set(-1); }; plus.onclick = function () { set(1); };
+          q.appendChild(minus); q.appendChild(num); q.appendChild(plus); row.appendChild(q);
+        }
+        card.appendChild(row);
+      });
+      box.appendChild(card);
+    });
+    $('cartBox').hidden = false;
+  }
+
+  var submitKey = newKey();
+  function refresh() {
+    var total = 0, cur = '';
+    Object.keys(cart).forEach(function (k) { if (cart[k] > 0) { total += cart[k] * skus[k].price; cur = skus[k].currency; } });
+    $('submit').disabled = total === 0;
+    $('submit').textContent = '提交订单 Place order ' + (total ? money(total, cur) : '');
+  }
+
+  function loadOrders() {
+    return api('GET', '/local/guest/orders').then(function (list) {
+      var box = $('orders'); box.textContent = '';
+      (list || []).forEach(function (o) {
+        var row = document.createElement('div'); row.className = 'row';
+        var lines = Array.isArray(o.lines) ? o.lines.map(function (l) {
+          var s = skus[String(l.skuId)];
+          return (s ? s.productName : l.productName || l.skuId) + '×' + l.quantity;
+        }).join('，') : '';
+        var a = document.createElement('span'); a.textContent = lines;
+        var b = document.createElement('span'); b.className = 'muted'; b.textContent = money(o.order.totalAmount);
+        row.appendChild(a); row.appendChild(b); box.appendChild(row);
+      });
+      $('ordersBox').hidden = !(list && list.length);
+    });
+  }
+
+  $('submit').onclick = function () {
+    var lines = Object.keys(cart).filter(function (k) { return cart[k] > 0; })
+      .map(function (k) { return { skuId: k, quantity: cart[k] }; });
+    if (!lines.length) return;
+    $('submit').disabled = true; fail('');
+    api('POST', '/local/guest/order', { roomId: st.room, lines: lines, remark: $('remark').value || undefined,
+      idempotencyKey: submitKey }).then(function () {
+      submitKey = newKey(); cart = {}; $('remark').value = '';
+      Array.prototype.forEach.call(document.querySelectorAll('.qty span'), function (s) { s.textContent = '0'; });
+      placed(); refresh(); return loadOrders();
+    }).catch(function (e) { fail(e.message); refresh(); });
+  };
+
+  if (!st.room) { fail('请扫包房二维码 / Please scan the room QR code'); return; }
+  ensurePass()
+    .then(function () { return api('GET', '/local/guest/menu'); })
+    .then(function (d) {
+      maxQty = d.maxQuantity || 99;
+      renderMenu(Array.isArray(d.menu) ? d.menu : []);
+      if (d.online) {
+        show($('notice'), '网络正常，请返回原页面在线点单 / Network is back, please order on the previous page');
+        $('notice').className = 'card';
+      }
+      return placePending();
+    })
+    .then(loadOrders)
+    .catch(function (e) { fail(e.message); });
+})();
+</script>
+</body>
+</html>

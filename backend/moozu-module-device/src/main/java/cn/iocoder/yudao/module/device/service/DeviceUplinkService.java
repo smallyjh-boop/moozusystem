@@ -84,6 +84,8 @@ public class DeviceUplinkService implements MqttUplinkHandler {
         private Map<String, Long> known;
         /** 代管的下级中当前在线的（网关用） */
         private List<String> childrenOnline;
+        /** 网关店内访问地址（G2）：null = 老网关没带（不变），空串 = 没有（清空）；只存私网地址 */
+        private String guestBaseUrl;
     }
 
     public record ShadowItem(String deviceCode, String deviceType, Long roomId, long version,
@@ -124,6 +126,8 @@ public class DeviceUplinkService implements MqttUplinkHandler {
     public static class HeartbeatReq {
         private String firmwareVersion;
         private List<String> childrenOnline;
+        /** 同 {@link PollReq#getGuestBaseUrl()} */
+        private String guestBaseUrl;
     }
 
     public record HeartbeatResp(long serverTimeMs, String deviceCode, boolean online) {
@@ -156,6 +160,7 @@ public class DeviceUplinkService implements MqttUplinkHandler {
         List<Long> ids = scope.stream().map(DeviceDO::getId).toList();
         Map<Long, DeviceDO> byId = new HashMap<>();
         scope.forEach(d -> byId.put(d.getId(), d));
+        registryService.updateGuestBaseUrl(device, req.getGuestBaseUrl());
         while (true) {
             heartbeat(device, req.getChildrenOnline(), scope, via);
             long gen = pollingChannel.generation(device.getId());
@@ -202,6 +207,7 @@ public class DeviceUplinkService implements MqttUplinkHandler {
 
     public HeartbeatResp heartbeat(DeviceDO device, HeartbeatReq req, String via) {
         heartbeat(device, req.getChildrenOnline(), scope(device), via);
+        registryService.updateGuestBaseUrl(device, req.getGuestBaseUrl());
         if (StrUtil.isNotBlank(req.getFirmwareVersion())) {
             upgradeService.onFirmwareReported(device, req.getFirmwareVersion());
         }

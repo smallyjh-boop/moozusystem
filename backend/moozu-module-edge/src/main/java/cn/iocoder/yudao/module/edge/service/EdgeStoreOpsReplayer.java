@@ -62,6 +62,9 @@ public class EdgeStoreOpsReplayer {
 
     private static final Set<String> CHANNELS = Set.of(SvcOrderDO.CHANNEL_STAFF, SvcOrderDO.CHANNEL_GUEST);
 
+    /** 网关顾客断网点单的幂等键：g:<云端会话>:<客户端键>（会话凭证）或 g:L:<客户端键>（断网期间本地开台的会话） */
+    static final java.util.regex.Pattern GUEST_KEY = java.util.regex.Pattern.compile("^g:(\\d{1,19}|L):[A-Za-z0-9_-]{1,40}$");
+
     @Resource
     private ClockOrderService clockOrderService;
     @Resource
@@ -110,8 +113,11 @@ public class EdgeStoreOpsReplayer {
                 if (cmd.getLines() == null || cmd.getLines().isEmpty()) {
                     throw exception(COMMAND_INVALID, "点单必须带 lines");
                 }
-                if (cmd.getIdempotencyKey().startsWith("g:")) {
-                    throw exception(COMMAND_INVALID, "g: 前缀留给云端顾客端");
+                // g: 前缀是顾客点单（云端顾客端 g:<会话>:<客户端键>）：网关只能用于顾客断网点单（渠道 GUEST、格式相符，G2），
+                // 与在线点单同一键 → 顾客在线点单其实已成功、又经网关下单时云端按键去重；会话号在执行时再核对
+                if (cmd.getIdempotencyKey().startsWith("g:") && (!SvcOrderDO.CHANNEL_GUEST.equals(cmd.getChannel())
+                        || !GUEST_KEY.matcher(cmd.getIdempotencyKey()).matches())) {
+                    throw exception(COMMAND_INVALID, "g: 前缀只用于顾客点单（渠道 GUEST，g:<会话|L>:<客户端键>）");
                 }
                 checkChannel(cmd);
             }
@@ -167,7 +173,12 @@ public class EdgeStoreOpsReplayer {
             }
             case CLOCK_WORK -> result.setCloudId(rotationService.setWorkStatus(cmd.getTechnicianId(), cmd.getWorkStatus()).getId());
             case SVC_ORDER -> {
-                SvcOrderService.OrderView view = svcOrderService.placeReplayed(resolveSession(cmd),
+                Long svcSession = resolveSession(cmd);
+                String key = cmd.getIdempotencyKey();
+                if (key.startsWith("g:") && !key.startsWith("g:L:") && !key.startsWith("g:" + svcSession + ":")) {
+                    throw exception(COMMAND_INVALID, "顾客点单幂等键里的会话与命令的会话不一致");
+                }
+                SvcOrderService.OrderView view = svcOrderService.placeReplayed(svcSession,
                         cmd.getLines().stream().map(l -> new SvcOrderService.LineInput(l.getSkuId(), l.getQuantity())).toList(),
                         cmd.getRemark(), StrUtil.blankToDefault(cmd.getChannel(), SvcOrderDO.CHANNEL_STAFF),
                         cmd.getIdempotencyKey());

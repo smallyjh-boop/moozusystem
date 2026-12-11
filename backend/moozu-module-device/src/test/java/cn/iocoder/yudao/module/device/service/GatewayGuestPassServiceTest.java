@@ -94,4 +94,38 @@ class GatewayGuestPassServiceTest {
                 pass).gatewayCode());
     }
 
+    @Test
+    void gatewayUrlOnlyPrivateAndOnlyFromSigningGateway() {
+        LocalDateTime t = LocalDateTime.of(2026, 12, 11, 10, 0);
+        DeviceDO older = gateway(1, "gw-old", 1, t.minusMinutes(5));
+        older.setGuestBaseUrl("http://192.168.1.9:8090");
+        DeviceDO latest = gateway(2, "gw-new", 1, t);
+        latest.setGuestBaseUrl("http://192.168.1.2:8090");
+        when(mapper.selectActiveByType("GATEWAY")).thenReturn(List.of(older, latest));
+        GatewayGuestPassService.Issued r = service.issueForSession(7L, 5L, 1L);
+        assertEquals("http://192.168.1.2:8090", r.gatewayUrl(), "只给签凭证的那台（最近在线）网关的地址");
+        latest.setGuestBaseUrl("http://203.0.113.5:8090");
+        assertNull(service.issueForSession(7L, 5L, 1L).gatewayUrl(), "库里的旧值不是私网地址也不下发");
+        latest.setGuestBaseUrl(null);
+        assertNull(service.issueForSession(7L, 5L, 1L).gatewayUrl(), "签凭证的网关没上报地址：不拿别的网关的地址顶替");
+        assertNotNull(service.issueForSession(7L, 5L, 1L).pass());
+    }
+
+    @Test
+    void roomPassContentAndTtl() {
+        props.setGuestRoomPassTtlMinutes(240);
+        DeviceDO gw = gateway(1, "gw-01", 2, null);
+        gw.setGuestBaseUrl("http://10.0.0.8:8090");
+        when(mapper.selectActiveByType("GATEWAY")).thenReturn(List.of(gw));
+        GatewayGuestPassService.Issued r = service.issueRoomPass(7L, 1_700_000_000_000L);
+        GuestOfflinePassCrypto.RoomPass p = GuestOfflinePassCrypto.verifyRoom(
+                DeviceCrypto.deriveSecret(MASTER, 101L, 202L, "gw-01", 2), r.pass());
+        assertEquals(new GuestOfflinePassCrypto.RoomPass(101L, 202L, "gw-01", 7L, 1_700_000_000_000L + 240 * 60_000L,
+                1_700_000_000_000L), p);
+        assertEquals("http://10.0.0.8:8090", r.gatewayUrl());
+        assertEquals(p.expiresAtMs(), r.expiresAtMs());
+        when(mapper.selectActiveByType("GATEWAY")).thenReturn(List.of());
+        assertNull(service.issueRoomPass(7L, 1L), "没有网关不签");
+    }
+
 }

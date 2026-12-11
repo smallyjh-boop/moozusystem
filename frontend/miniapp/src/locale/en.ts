@@ -117,7 +117,13 @@ export default {
     wineRemain: '{n} {unit} left, expires {date}',
     retrieve: 'Retrieve',
     retrieveSent: 'Staff notified to bring your bottle',
-    noWine: 'No stored bottles'
+    noWine: 'No stored bottles',
+    offlineOrdered: 'Network down, ordered via in-store network',
+    offlineNoPass: 'Network down, ordering is unavailable. Please ask the staff for help',
+    offlineConnectWifi: 'Network down: connect to the in-store Wi-Fi and try again',
+    offlineMode: 'Store network is down; ordering via in-store network (syncs automatically when back)',
+    offlineOrders: 'Orders via in-store network',
+    offlineCallHint: 'While the network is down, please use the room call button or tell the staff'
   },
   extension: {
     title: 'Confirm extension',

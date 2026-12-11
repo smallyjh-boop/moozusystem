@@ -30,5 +30,23 @@
     "x.y",
     "djF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDAyfDE4MDAwMDAwMDAwMDAwMDAwMTF8MTcwMDA4NjQwMDAwMA.7Rrz7IXDieWbsY8jjzouucjsMZy9Q3JjpwtP7LbbFiQ",
     "djF8MTAxfDIwMnxndy0wMXw1fDd8MTcwMDAwMDAwMDAwMA.x5qQ3Ew9J7onyCz_r6zYUXNanWmhqGuMeASrHitL3i1M"
-  ]
+  ],
+  "_roomComment": "包房级凭证（G2）：网关断网、云端没有该房会话时签发，会话字段固定 LOCAL，末尾多签发毫秒",
+  "roomCases": [
+    {
+      "roomId": "1800000000000000011",
+      "expiresAtMs": 1700014400000,
+      "issuedAtMs": 1700000000000,
+      "payload": "v1|101|202|gw-01|LOCAL|1800000000000000011|1700014400000|1700000000000",
+      "pass": "djF8MTAxfDIwMnxndy0wMXxMT0NBTHwxODAwMDAwMDAwMDAwMDAwMDExfDE3MDAwMTQ0MDAwMDB8MTcwMDAwMDAwMDAwMA.S2T5FBihGvBdODB4FJWASw03iBckKmIKFOI9Bm1wpaY"
+    },
+    {
+      "roomId": "7",
+      "expiresAtMs": 1700000600000,
+      "issuedAtMs": 1699999999999,
+      "payload": "v1|101|202|gw-01|LOCAL|7|1700000600000|1699999999999",
+      "pass": "djF8MTAxfDIwMnxndy0wMXxMT0NBTHw3fDE3MDAwMDA2MDAwMDB8MTY5OTk5OTk5OTk5OQ.O7olgU7NrRKTfv1mUOKziN-a7BzD8BJf0MX_7kX7rrw"
+    }
+  ],
+  "stickerKeyRoom7": "3354594aec2051623c9f"
 }
