@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>沐足K歌融合店 业务流程与岗位操作</title>
+<meta name="claude:search" content="沐足K歌融合店的业务全流程脑图和各岗位操作流程图，可滚轮或双指缩放、拖动平移，带搜索和分区跳转。中心是一张单管全店，右侧是一次到店的流程，左侧是支撑保障，下方是七个岗位从左到右的操作顺序，黄色方块是可按品牌或门店调整的规则。">
+<style>
+/* VOICE 平实的工作图，像打印出来贴在墙上的流程挂图
+   IDEA 一张可以凑近看的挂图：整体一眼看全，局部放大细读
+   PICTURE 脑图与岗位泳道本身，铺满整个窗口
+   COLOUR and TYPE 灰底方块 + 黄色标出可调规则 + 蓝色标岗位与中心；Noto Sans SC
+   LAYOUT 顶部一条工具栏，下面全屏画布 */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#14171c);--ink:light-dark(#1d232b,#e6e9ee);--mute:light-dark(#5b6470,#9aa3ae);
+--gray:light-dark(#ffffff,#232830);--grayb:light-dark(#c9cfd7,#3a414b);--yel:light-dark(#fde68a,#5c4b12);--yelb:light-dark(#e3c24e,#8a7224);
+--blue:light-dark(#bfdbfe,#1e3a5f);--blueb:light-dark(#8fb8ea,#3f679a);--wire:light-dark(#8a939e,#6b7480);--frame:light-dark(#dfe3e8,#2b3038);--bar:light-dark(#ffffff,#1b1f25);--hit:#f97316}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden;display:flex;flex-direction:column}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--frame);z-index:2}
+.bar h1{font-size:16px;margin:0 8px 0 0;font-weight:700;white-space:nowrap}
+.bar button{min-height:40px;min-width:40px;padding:0 12px;border:1px solid var(--grayb);background:var(--gray);color:var(--ink);border-radius:8px;font:inherit;font-size:15px;cursor:pointer}
+.bar button:focus-visible,.bar input:focus-visible{outline:2px solid var(--blueb);outline-offset:1px}
+.bar input{min-height:40px;padding:0 10px;border:1px solid var(--grayb);border-radius:8px;background:var(--gray);color:var(--ink);font:inherit;font-size:16px;width:170px}
+.grp{display:flex;gap:6px;align-items:center}.pct{font-size:13px;color:var(--mute);width:44px;text-align:right;font-variant-numeric:tabular-nums}
+.legend{font-size:13px;color:var(--mute);display:flex;gap:10px;align-items:center}.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid var(--grayb)}
+.vp{flex:1;position:relative;overflow:hidden;touch-action:none;cursor:grab}.vp.drag{cursor:grabbing}
+.cv{position:absolute;left:0;top:0;transform-origin:0 0;width:%%W%%px;height:%%H%%px}
+.wires{position:absolute;left:0;top:0}.wires path{fill:none;stroke:var(--wire);stroke-width:1.6}.wires .hd{fill:var(--wire);stroke:none}
+.frame{position:absolute;border:1.5px solid var(--frame);border-radius:16px}.frame span{position:absolute;top:-34px;left:4px;font-size:20px;font-weight:700}
+.b{position:absolute;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 10px;border:1px solid var(--grayb);background:var(--gray);border-radius:6px;font-size:15px;line-height:1.35}
+.b.rd{border-radius:16px}.b.lg{font-size:21px;font-weight:600}.b.left{justify-content:flex-start;text-align:left}
+.b.yellow{background:var(--yel);border-color:var(--yelb)}.b.blue{background:var(--blue);border-color:var(--blueb)}
+.b.hit{outline:4px solid var(--hit);outline-offset:2px}
+.ttl{position:absolute;font-size:46px;font-weight:700;line-height:1.1;white-space:nowrap}.desc{position:absolute;font-size:17px;color:var(--mute)}
+.qs{position:absolute;width:440px;background:var(--gray);border:1px solid var(--grayb);border-radius:12px;padding:16px 20px}
+.qs h3{margin:0 0 10px;font-size:24px}.qs ol{margin:0;padding-left:22px}.qs li{margin:0 0 14px}.qs li span{display:block;color:var(--mute);font-size:15px}
+.tip{position:absolute;right:12px;bottom:12px;font-size:13px;color:var(--mute);background:var(--bar);padding:6px 10px;border-radius:8px;border:1px solid var(--frame);pointer-events:none}
+@media(max-width:600px){.legend,.bar h1{display:none}.bar input{width:120px}.tip{display:none}}
+</style></head><body>
+<div class="bar">
+  <h1>业务流程与岗位操作</h1>
+  <div class="grp"><button id="zo" aria-label="缩小">−</button><span class="pct" id="pct">100%</span><button id="zi" aria-label="放大">＋</button><button id="fit">适应屏幕</button></div>
+  <div class="grp"><button data-v="flow">业务全流程</button><button data-v="roles">岗位操作</button><button data-v="qs">待确认</button></div>
+  <div class="grp"><input id="q" type="search" placeholder="搜索，如 加钟" aria-label="搜索"><button id="nx">下一个</button></div>
+  <div class="legend"><span><i style="background:var(--yel)"></i>可按品牌 / 门店调整</span><span><i style="background:var(--gray)"></i>系统固定流程</span></div>
+</div>
+<div class="vp" id="vp"><div class="cv" id="cv">%%SVG%%%%PARTS%%</div><div class="tip">滚轮 / 双指缩放 · 拖动平移 · 双击放大</div></div>
+<script>
+{
+const VIEWS=%%VIEWS%%;
+const vp=document.getElementById('vp'),cv=document.getElementById('cv'),pct=document.getElementById('pct');
+let s=1,tx=0,ty=0;const MIN=0.1,MAX=4;
+const apply=()=>{cv.style.transform=`translate(${tx}px,${ty}px) scale(${s})`;pct.textContent=Math.round(s*100)+'%'};
+const zoomAt=(f,cx,cy)=>{const n=Math.min(MAX,Math.max(MIN,s*f));tx=cx-(cx-tx)*n/s;ty=cy-(cy-ty)*n/s;s=n;apply()};
+const show=v=>{const r=VIEWS[v]||VIEWS.all,W=vp.clientWidth,H=vp.clientHeight;s=Math.min(W/r.w,H/r.h)*0.97;tx=(W-r.w*s)/2-r.x*s;ty=(H-r.h*s)/2-r.y*s;apply()};
+vp.addEventListener('wheel',e=>{e.preventDefault();const b=vp.getBoundingClientRect();zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?0.01:0.0015)),e.clientX-b.left,e.clientY-b.top)},{passive:false});
+const pts=new Map();let last=null;
+vp.addEventListener('pointerdown',e=>{vp.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});vp.classList.add('drag')});
+vp.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const p=pts.get(e.pointerId);
+  if(pts.size===1){tx+=e.clientX-p.x;ty+=e.clientY-p.y;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});apply();return}
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});const [a,c]=[...pts.values()];const d=Math.hypot(a.x-c.x,a.y-c.y);const b=vp.getBoundingClientRect();
+  if(last)zoomAt(d/last,(a.x+c.x)/2-b.left,(a.y+c.y)/2-b.top);last=d});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)last=null;if(!pts.size)vp.classList.remove('drag')};
+vp.addEventListener('pointerup',up);vp.addEventListener('pointercancel',up);
+vp.addEventListener('dblclick',e=>{const b=vp.getBoundingClientRect();zoomAt(1.8,e.clientX-b.left,e.clientY-b.top)});
+const mid=()=>[vp.clientWidth/2,vp.clientHeight/2];
+document.getElementById('zi').onclick=()=>zoomAt(1.25,...mid());document.getElementById('zo').onclick=()=>zoomAt(0.8,...mid());
+document.getElementById('fit').onclick=()=>show('all');
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{show(b.dataset.v);try{history.replaceState(null,'','#'+b.dataset.v)}catch(_){}});
+const q=document.getElementById('q');let hits=[],hi=-1;
+const focusHit=()=>{if(!hits.length)return;hi=(hi+1)%hits.length;const el=hits[hi];const W=vp.clientWidth,H=vp.clientHeight;s=Math.max(s,1.2);
+  tx=W/2-(el.offsetLeft+el.offsetWidth/2)*s;ty=H/2-(el.offsetTop+el.offsetHeight/2)*s;apply()};
+q.addEventListener('input',()=>{const v=q.value.trim();document.querySelectorAll('.b.hit').forEach(x=>x.classList.remove('hit'));hits=[];hi=-1;
+  if(!v)return;hits=[...document.querySelectorAll('.b')].filter(x=>x.dataset.q.includes(v));hits.forEach(x=>x.classList.add('hit'));focusHit()});
+q.addEventListener('keydown',e=>{if(e.key==='Enter')focusHit()});document.getElementById('nx').onclick=focusHit;
+document.addEventListener('keydown',e=>{if(e.target===q)return;const [cx,cy]=mid();if(e.key==='+'||e.key==='=')zoomAt(1.25,cx,cy);else if(e.key==='-')zoomAt(0.8,cx,cy);else if(e.key==='0')show('all')});
+const start=()=>show(VIEWS[location.hash.slice(1)]?location.hash.slice(1):'flow');
+new ResizeObserver(()=>{if(!pts.size)start()}).observe(vp);addEventListener('hashchange',start);
+}
+</script></body></html>
