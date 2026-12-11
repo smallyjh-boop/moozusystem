@@ -1,0 +1,87 @@
+package cn.iocoder.yudao.module.device.framework;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.Base64;
+
+/**
+ * 断网点单凭证（安全审查 G1）：顾客在线扫包房码时签发，网关断网时用自己的设备密钥验签（gateway/internal/guestpass）。
+ * 不向网关下发任何云端共享密钥：云端能由设备主密钥算出该网关的设备密钥，网关本地持有同一设备密钥。
+ *
+ * <pre>
+ * 子密钥 = hex(HMAC-SHA256(设备密钥, "moozu-guest-offline-pass|v1"))
+ * 载荷   = "v1|租户|门店|网关设备编号|会话|包房|过期毫秒"
+ * 凭证   = base64url(载荷) "." base64url(HMAC-SHA256(子密钥, base64url(载荷)))   （base64url 不带填充）
+ * </pre>
+ * 共享测试向量：src/test/resources/guest-offline-pass/vectors.json（Go 网关测试读同一份）。
+ */
+public final class GuestOfflinePassCrypto {
+
+    public static final String VERSION = "v1";
+    private static final String DERIVE_LABEL = "moozu-guest-offline-pass|v1";
+
+    private GuestOfflinePassCrypto() {
+    }
+
+    /** 凭证内容 */
+    public record Pass(Long tenantId, Long storeId, String gatewayCode, Long sessionId, Long roomId, long expiresAtMs) {
+    }
+
+    public static String deriveKey(String deviceSecret) {
+        return DeviceCrypto.hmacHex(deviceSecret, DERIVE_LABEL);
+    }
+
+    public static String payload(Pass p) {
+        return String.join("|", VERSION, String.valueOf(p.tenantId()), String.valueOf(p.storeId()), p.gatewayCode(),
+                String.valueOf(p.sessionId()), String.valueOf(p.roomId()), String.valueOf(p.expiresAtMs()));
+    }
+
+    public static String sign(String deviceSecret, Pass p) {
+        String body = b64(payload(p).getBytes(StandardCharsets.UTF_8));
+        return body + "." + b64(mac(deriveKey(deviceSecret), body));
+    }
+
+    /** 只验格式与签名（云端用于测试与排障；网关侧另有 Go 实现）；不通过返回 null */
+    public static Pass verify(String deviceSecret, String token) {
+        if (deviceSecret == null || deviceSecret.isEmpty() || token == null || token.isBlank() || token.length() > 512) {
+            return null;
+        }
+        int dot = token.indexOf('.');
+        if (dot <= 0 || dot == token.length() - 1) {
+            return null;
+        }
+        String body = token.substring(0, dot);
+        try {
+            byte[] sig = Base64.getUrlDecoder().decode(token.substring(dot + 1));
+            if (!MessageDigest.isEqual(sig, mac(deriveKey(deviceSecret), body))) {
+                return null;
+            }
+            String[] f = new String(Base64.getUrlDecoder().decode(body), StandardCharsets.UTF_8).split("\\|", -1);
+            if (f.length != 7 || !VERSION.equals(f[0])) {
+                return null;
+            }
+            return new Pass(Long.valueOf(f[1]), Long.valueOf(f[2]), f[3], Long.valueOf(f[4]), Long.valueOf(f[5]),
+                    Long.parseLong(f[6]));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String b64(byte[] b) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    }
+
+    private static byte[] mac(String key, String text) {
+        try {
+            Mac m = Mac.getInstance("HmacSHA256");
+            m.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return m.doFinal(text.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+}

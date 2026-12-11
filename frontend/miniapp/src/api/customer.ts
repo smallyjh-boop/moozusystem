@@ -65,13 +65,14 @@ export function resolveScene(scene: string) {
 export async function enterRoom(scene: string, locator?: string): Promise<RoomInfo> {
   const tenantId = sceneTenant(scene)
   if (!tenantId) throw new Error('invalid scene')
-  const r = await request<{ roomToken: string; expiresAtUtc: number; room: RoomInfo }>('/customer/room/enter', {
+  const r = await request<{ roomToken: string; expiresAtUtc: number; room: RoomInfo; offlinePass?: string }>('/customer/room/enter', {
     method: 'POST',
     body: { scene },
     auth: memberAuth(tenantId),
     api: 'app'
   })
-  setCustomer({ tenantId, roomToken: r.roomToken, roomExpiresAt: r.expiresAtUtc, locator })
+  // 断网点单凭证随本次进入保存，重新扫码 / 会话失效（room-cache 清空上下文）时一并替换或清掉
+  setCustomer({ tenantId, roomToken: r.roomToken, roomExpiresAt: r.expiresAtUtc, locator, offlinePass: r.offlinePass || undefined })
   return r.room
 }
 
@@ -254,6 +255,42 @@ export const listMenu = () => request<MenuCategory[]>('/service/guest/menu', { a
 /** 下单写入当前账单（结账开始后被拒）；同一次提交重试复用同一幂等键 */
 export const placeOrder = (lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined, idempotencyKey: string) =>
   request<GuestOrder>('/service/guest/order', { method: 'POST', body: { lines, remark, idempotencyKey }, auth: roomAuth() })
+
+/**
+ * 店内网关地址（门店装了网关时，店内 Wi-Fi 下的网关，如 http://192.168.1.2:8090）：本地存储 moozu.gatewayBase；
+ * 未设置返回空（不提供断网点单）
+ */
+export function offlineGatewayBase(): string {
+  try {
+    const v = uni.getStorageSync('moozu.gatewayBase')
+    return typeof v === 'string' ? v.replace(/\/+$/, '') : ''
+  } catch {
+    return ''
+  }
+}
+
+/** 是否可以断网点单：有店内网关地址、有本次进入时拿到的断网点单凭证 */
+export function canOrderOffline(): boolean {
+  return !!offlineGatewayBase() && !!getCustomer()?.offlinePass
+}
+
+/**
+ * 断网点单（门店网关离线营业时，顾客手机连店内 Wi-Fi）：POST <网关>/local/guest/order，请求头 X-Guest-Pass = 断网点单凭证，
+ * 网关验签、过期、门店、包房与当前消费一致后记本地账单、恢复后重放云端。凭证只能给自己的包房点单。
+ * 目前只有接口层：顾客端点单页在线点单失败（门店离线营业中 1_102_000_000）时可改调本函数（界面未接，见 HANDOVER G1）。
+ */
+export function placeOrderOffline(roomId: Id, lines: Array<{ skuId: Id; quantity: number }>, remark: string | undefined,
+  idempotencyKey: string) {
+  const c = getCustomer()
+  const base = offlineGatewayBase()
+  if (!c?.offlinePass || !base) return Promise.reject(new Error('no offline pass'))
+  return request<{ mode: string; order: GuestOrder }>('/local/guest/order', {
+    method: 'POST',
+    body: { roomId, lines, remark, idempotencyKey },
+    auth: { headers: { 'X-Guest-Pass': c.offlinePass } },
+    baseUrl: base
+  })
+}
 
 export const listMyOrders = () => request<GuestOrder[]>('/service/guest/orders', { auth: roomAuth() })
 

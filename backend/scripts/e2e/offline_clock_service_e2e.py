@@ -6,8 +6,8 @@ E3 门店网关离线扩展到钟房与点单（正式网关 gateway/ + 后端�
   2. 网关取得租约（在线）：员工 / 技师直连云端写钟房、点单 → 被租约守卫拒绝；经网关（与云端同路径）在线转发成功；
      顾客 4G 扫码点单（网关心跳新鲜）照常成功，网关把这条明细镜像到本地
   3. 断网：顾客 4G 扫码点单 → 被拒（门店离线营业中）；网关本地：开台、轮钟派钟（本地队列）、技师端报钟上钟、
-     发起加钟（网关本地确认码）→ 顾客在店内网关确认、下钟（含在线派的钟）、员工点单（本地打印出品单）、店内扫码点单、
-     呼叫 / 完成、现金结账
+     发起加钟（网关本地确认码）→ 顾客在店内网关确认、下钟（含在线派的钟）、员工点单（本地打印出品单）、
+     店内扫码点单（凭断网点单凭证 X-Guest-Pass，G1：无凭证 / 别房凭证 / 篡改被拒）、呼叫 / 完成、现金结账
   4. 恢复：网关按序重放 → 云端钟单（技师、派钟类型、上下钟时间、加钟、计费）、提成、点单（出品单不重打、标记网关已打印）、
      呼叫、账单与网关本地一致，命令全部 OK 且无"应收不一致"；同一批命令再上传全部按幂等键去重；网关哈希链完整
 
@@ -15,9 +15,10 @@ E3 门店网关离线扩展到钟房与点单（正式网关 gateway/ + 后端�
 恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认（渠道 GATEWAY）。
 
 前提：后端已启动（默认 http://127.0.0.1:48096，租约 15 秒、顾客写入新鲜窗口 5 秒），例如：
-  DRILL_PORT=48096 DRILL_DB=moozu_e3 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 backend/scripts/e2e/start_offline_drill_server.sh
+  DRILL_PORT=48096 DRILL_DB=moozu_g1 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 backend/scripts/e2e/start_offline_drill_server.sh
 用法：BASE_URL=http://127.0.0.1:48096 python3 -I backend/scripts/e2e/offline_clock_service_e2e.py
 """
+import base64
 import datetime
 import hashlib
 import hmac
@@ -228,9 +229,9 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
         with urllib.request.urlopen(GW + path, timeout=30) as r:
             return json.loads(r.read())
 
-    def lpost(path, body=None):
+    def lpost(path, body=None, headers=None):
         req = urllib.request.Request(GW + path, data=json.dumps(body or {}).encode(), method="POST",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=dict({"Content-Type": "application/json"}, **(headers or {})))
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read())
 
@@ -274,6 +275,11 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     scene = api("POST", "/app/scene/room", {"roomId": room_a})["scene"]
     guest = call("POST", "/app-api/customer/room/enter", None, tenant, body={"scene": scene})
     gt = {"room-token": guest["roomToken"]}
+    offline_pass = guest.get("offlinePass") or ""
+    parts = offline_pass.split(".")
+    check("扫包房码进入：门店登记了网关 → 返回断网点单凭证（base64url，含租户 / 门店 / 网关 / 会话 / 包房 / 过期）",
+          len(parts) == 2 and base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)).decode().split("|")[:6]
+          == ["v1", str(tenant), str(store), gw_dev["deviceCode"], str(a["cloudId"]), str(room_a)], offline_pass)
     go = call("POST", "/service/guest/order", None, tenant, body={"lines": [{"skuId": fruit_sku, "quantity": 1}],
                                                                    "idempotencyKey": "g1"}, extra=gt)
     check("网关在线（心跳新鲜）：顾客 4G 扫码点单照常成功", go["totalAmount"] == 6800)
@@ -324,8 +330,20 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     with open(printer_path, "rb") as f:
         printed = f.read().decode("utf-8", "ignore")
     check("离线出品单在店内打印（ESC/POS）", "出品单 BAR" in printed and "啤酒" in printed and "冰的" in printed)
-    gso = lpost("/local/guest/order", {"roomId": room_b, "lines": [{"skuId": fruit_sku, "quantity": 1}], "idempotencyKey": "gb-" + key()})
-    check("离线店内扫码点单（顾客连店内 Wi-Fi）", gso["code"] == 0 and gso["data"]["order"]["channel"] == "GUEST", str(gso))
+    guest_line = [{"skuId": fruit_sku, "quantity": 1}]
+    r = lpost("/local/guest/order", {"roomId": room_a, "lines": guest_line, "idempotencyKey": "gx-" + key()})
+    check("离线店内扫码点单：不带断网点单凭证被拒（G1）", r["code"] == 401 and "凭证" in r["msg"], str(r))
+    r = lpost("/local/guest/order", {"roomId": room_b, "lines": guest_line, "idempotencyKey": "gx-" + key()},
+              headers={"X-Guest-Pass": offline_pass})
+    check("离线店内扫码点单：A 房的凭证给 B 房点单被拒", r["code"] == 403 and "自己的包房" in r["msg"], str(r))
+    forged = offline_pass[:-2] + ("AA" if not offline_pass.endswith("AA") else "BB")
+    r = lpost("/local/guest/order", {"roomId": room_a, "lines": guest_line, "idempotencyKey": "gx-" + key()},
+              headers={"X-Guest-Pass": forged})
+    check("离线店内扫码点单：篡改的凭证被拒", r["code"] == 401, str(r))
+    gso = lpost("/local/guest/order", {"roomId": room_a, "lines": guest_line, "idempotencyKey": "ga-" + key()},
+                headers={"X-Guest-Pass": offline_pass})
+    check("离线店内扫码点单（顾客连店内 Wi-Fi，凭本包房断网点单凭证）", gso["code"] == 0
+          and gso["data"]["order"]["channel"] == "GUEST", str(gso))
     call_b = gw("POST", "/admin-api/service/call/create", {"sessionRef": b["sessionRef"], "callType": "WATER"}, token=boss)
     again = gw("POST", "/admin-api/service/call/create", {"sessionRef": b["sessionRef"], "callType": "WATER"}, token=boss)
     check("离线呼叫：连按返回同一条", call_b["ref"] == again["ref"] and call_b["status"] == "PENDING")
@@ -337,12 +355,13 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     check("离线我的钟：下钟后回到队列", my["mode"] == "OFFLINE" and my["workStatus"] == "IDLE" and not my.get("currentClock"))
     pay_b = lpost("/pos/settle-cash", {"sessionRef": b["sessionRef"]})
     pay_a = lpost("/pos/settle-cash", {"sessionRef": a["sessionRef"]})
-    check("离线现金结账 B：应收含房费、2 个钟、点单（员工 + 店内扫码）",
+    check("离线现金结账 B：应收含房费、2 个钟、员工点单",
           pay_b["settleMode"] == "OFFLINE" and pay_b["status"] == "CLOSED"
-          and pay_b["amountDue"] >= 39600 + 3000 + 6800, str(pay_b))
-    check("离线现金结账 A：应收含在线点单镜像与离线下钟", pay_a["status"] == "CLOSED" and pay_a["amountDue"] >= 19800 + 6800, str(pay_a))
+          and pay_b["amountDue"] >= 39600 + 3000, str(pay_b))
+    check("离线现金结账 A：应收含在线点单镜像、离线店内扫码点单与离线下钟", pay_a["status"] == "CLOSED"
+          and pay_a["amountDue"] >= 19800 + 6800 + 6800, str(pay_a))
     st = lget("/status")
-    # B：开台、派钟、上钟、加钟、确认、点单、扫码点单、呼叫、呼叫完成、下钟、结账、收款；A：下钟、结账、收款
+    # B：开台、派钟、上钟、加钟、确认、点单、呼叫、呼叫完成、下钟、结账、收款；A：扫码点单、下钟、结账、收款
     check("离线命令在本地排队（15 条），哈希链完整", st["pending"] == 15 and st["hashChainOk"], str(st["pending"]))
 
     print("== 4. 恢复：按序重放，云端与网关一致")
@@ -387,8 +406,11 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     check("云端账单 B 钟费 / 点单明细来源 = GATEWAY_OFFLINE",
           all(i["origin"] == "GATEWAY_OFFLINE" for i in sb_cloud["items"]), str([i["origin"] for i in sb_cloud["items"]]))
     orders = api("GET", f"/service/order/list-by-session?sessionId={session_b}")
-    check("云端点单 B：员工代下单 + 店内扫码各一张（渠道 STAFF / GUEST）",
-          sorted(x["order"]["channel"] for x in orders) == ["GUEST", "STAFF"], str([x["order"]["channel"] for x in orders]))
+    check("云端点单 B：员工代下单一张（渠道 STAFF）",
+          [x["order"]["channel"] for x in orders] == ["STAFF"], str([x["order"]["channel"] for x in orders]))
+    orders_a = api("GET", f"/service/order/list-by-session?sessionId={a['cloudId']}")
+    check("云端点单 A：4G 扫码一张 + 断网店内扫码（凭证）重放一张，都是 GUEST",
+          sorted(x["order"]["channel"] for x in orders_a) == ["GUEST", "GUEST"], str([x["order"]["channel"] for x in orders_a]))
     tickets = [t for t in api("GET", "/service/ticket/list?includeDone=true")
                if any(str(t["orderId"]) == str(x["order"]["id"]) for x in orders)]
     check("重放的出品单不重打：已标记由网关打印", tickets and all(t["status"] == "PRINTED" and t["printerRef"] == "gateway-offline"

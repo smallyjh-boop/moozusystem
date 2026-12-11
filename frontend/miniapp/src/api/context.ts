@@ -13,6 +13,11 @@ export interface CustomerContext {
   roomExpiresAt?: number
   /** 定位码（扫走廊定位码进入时带上，地图显示"你在这里"） */
   locator?: string
+  /**
+   * 断网点单凭证（扫包房码时云端用本店网关设备密钥签发，只对本包房本次消费有效；门店没装网关时没有）。
+   * 门店断网时连店内 Wi-Fi 在网关点单要带上（请求头 X-Guest-Pass），见 customer.ts placeOrderOffline
+   */
+  offlinePass?: string
 }
 
 export interface MemberContext {

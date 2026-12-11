@@ -49,6 +49,12 @@
             <artifactId>moozu-module-clock</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- 断网点单凭证用本门店网关的设备密钥签发（G1；设备模块不依赖本模块） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-device</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>

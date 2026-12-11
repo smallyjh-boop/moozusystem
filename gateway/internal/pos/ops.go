@@ -36,6 +36,16 @@ type OpsOptions struct {
 	ConfirmURL string
 	// MaxQuantity 点单每行最大数量（与云端 service.order.maxQuantity 一致）
 	MaxQuantity int
+	// GuestPass 断网点单凭证校验用的本网关身份（租户、门店、设备编号、设备密钥）；设备密钥为空则一律拒绝店内扫码点单
+	GuestPass GuestPassIdentity
+}
+
+// GuestPassIdentity 本网关身份：断网点单凭证必须是云端用本网关设备密钥签给本门店的
+type GuestPassIdentity struct {
+	TenantID     string
+	StoreID      string
+	DeviceCode   string
+	DeviceSecret string
 }
 
 func (p *POS) SetOps(o OpsOptions, printers map[string]printer.Driver) {

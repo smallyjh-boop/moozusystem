@@ -37,6 +37,8 @@ export interface RequestOptions {
   auth?: RequestAuth
   /** admin：/admin-api（技师端、免登录的钟房确认）；app：/app-api（顾客端） */
   api?: 'admin' | 'app'
+  /** 完整基址（不拼 /admin-api、/app-api），如店内网关 http://192.168.1.2:8090；给了就忽略 api */
+  baseUrl?: string
 }
 
 /**
@@ -77,7 +79,7 @@ export function request<T>(url: string, opts: RequestOptions = {}): Promise<T> {
   if (auth.headers) Object.assign(header, auth.headers)
   return new Promise<T>((resolve, reject) => {
     uni.request({
-      url: apiBase(opts.api) + url + buildQuery(opts.query),
+      url: (opts.baseUrl ? opts.baseUrl.replace(/\/+$/, '') : apiBase(opts.api)) + url + buildQuery(opts.query),
       method: opts.method || 'GET',
       header,
       data: opts.body as UniApp.RequestOptions['data'],

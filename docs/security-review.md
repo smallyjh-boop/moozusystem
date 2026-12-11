@@ -21,6 +21,7 @@
 | S10 | 中 | 网关 Go 工具链 1.24.7：标准库有 60+ 已公开漏洞（`net/http` HTTP/2、`crypto/tls`、`crypto/x509` 等，网关既是 HTTP 服务端也是 TLS 客户端） | `gateway/go.mod`（本机 go1.24.7） | OSV 查询 | **未修**（本机无法下载新工具链）：上线前用 Go ≥ 1.26.12 / 1.27.5 编译，`go.mod` 加 `toolchain` |
 | S11 | 中 | 前端运行时依赖已知漏洞：管理后台 `axios 1.19.0`（toFormData 原型污染等，修复 1.20.0）、`dompurify 3.3.1`（v-html 净化绕过，修复 3.5.0）、`vue-i18n 11.4.8`（XSS / 原型污染，修复 ≥ 11.4.22）；小程序 `@intlify/core-base 9.1.9`（原型污染，uni-app 内置） | `frontend/admin/package.json`、`frontend/miniapp/pnpm-lock.yaml` | OSV 查询 | **未修**（改 lockfile 与 D4 冲突）：D4 合入后统一升级；其余命中为构建 / 开发服务器依赖（vite、esbuild、adm-zip、ws、postcss…），不进生产包，开发服务器不要对外监听 |
 | S12 | 中 | 网关配置里明文存店长员工令牌（`cloud.token`）与 POC 共享租约密钥（`edgeSharedSecret`，所有网关共用、签名不含请求体与 nonce） | `gateway/internal/config/config.go`、`GatewayAuthenticator.java` | — | **未修**（架构方案已列为 POC，正式方案一机一证 / 设备凭证换短期令牌）；部署时配置文件 0640、专用账户 |
+| S13 | 高 | **网关断网店内扫码点单不验身份**（E3 后补查）：`POST /local/guest/order` 免本地口令（顾客拿不到口令），只凭 `roomId` 定位当前会话；断网期间任何连上店内 Wi-Fi 的人可往任意包房账单加单 | `gateway/internal/app/ops.go`、`gateway/internal/pos/svcops.go` `GuestPlace`、`localauth.go` `selfAuthenticatedPath` | 断网时 `curl -XPOST <网关>:8090/local/guest/order -d '{"roomId":<任意包房>,"lines":[...]}'` | **已修（G1，2026-12-11）**：断网点单凭证——顾客在线扫包房码时云端（`moozu-module-device` `GatewayGuestPassService`）用本店网关的设备密钥派生子密钥签发（含租户、门店、网关、会话、包房、过期），`/app-api/customer/room/enter` 返回 `offlinePass`；网关要求请求头 `X-Guest-Pass`，用自己的设备密钥验签、过期、门店 / 网关一致、包房一致、会话 = 本地该包房当前会话（云端编号）；不下发任何云端共享密钥。Java / Go 共享测试向量；Go 单测 + `offline_clock_service_e2e.py`（无凭证 / 别房凭证 / 篡改被拒）|
 | L1 | 低 | 幂等键重放只按键返回已有记录，不校验请求内容（同店员工误用同一键会拿到别的账单的收款记录，金额不会重复入账） | `BillService.java:294,383` 等 | — | 建议：重放时比对 billId / 金额，不一致返回 IDEMPOTENCY_CONFLICT |
 | L2 | 低 | 设备 / 播放盒签名不含查询串（只签方法 + 路径 + 请求体） | `DeviceAuthenticator.java:94`、`DeviceSignatureVerifier.java:62` | — | 建议：协议下个版本把查询串纳入签名（两端同时改） |
 | L3 | 低 | 手表 / 播放盒外壳的设置页 `exported=true`（为 adb 批量装机），同机其它应用可改服务器地址；`usesCleartextTraffic=true` | `watch-shell/app/src/main/AndroidManifest.xml:45`、`playerbox-shell/...:47` | — | 建议：设置页加 `android:permission`（只允许 shell / 同签名），量产设备走 MDM；门店内网也尽量 HTTPS |
@@ -38,6 +39,7 @@
 2. **路径规范化**（S3、S4）：`ApiRequestFilter`（芋道）与三个 moozu 拦截器改用 `UrlPathHelper.defaultInstance.getPathWithinApplication(request)`。设备 / 网关签名仍用原始 URI（两端一致，不受影响）。
 3. **网关本地接口口令**（S5）：`localApiToken` / `debugApi`，`config.ListenIsLoopback`；本机监听保持免口令（演练、端到端不变）。
 4. **日志脱敏**（S6）、**actuator 收紧**（S7）、**点单数量上限**（S9）。
+5. **断网点单凭证**（S13，G1）：凭证 = `base64url("v1|租户|门店|网关设备编号|会话|包房|过期毫秒") . base64url(HMAC-SHA256(子密钥, 前半段))`，子密钥 = `hex(HMAC-SHA256(网关设备密钥, "moozu-guest-offline-pass|v1"))`；有效期 = min(顾客会话令牌过期, 24 小时)，会话结束后网关按"会话不是该包房当前会话"拒绝；凭证只能给自己的包房点单。门店没登记网关时不签发。设备密钥轮换后旧凭证失效（顾客重新扫码即可）。
 
 ## 三、已核对、未发现问题的部分
 

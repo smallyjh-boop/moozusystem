@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"moozu/gateway/internal/clock"
 	"moozu/gateway/internal/cloud"
 	"moozu/gateway/internal/cmdlog"
+	"moozu/gateway/internal/guestpass"
 	"moozu/gateway/internal/printer"
 )
 
@@ -34,14 +36,39 @@ func (p *POS) SvcPlace(bearer string, r PlaceReq) (any, error) {
 	return p.place(bearer, s, r, "STAFF")
 }
 
-// GuestPlace 店内扫码点单（顾客手机连店内 Wi-Fi，按包房定位当前会话）：只在断网时用；在线时顾客直接用云端扫码点单
-func (p *POS) GuestPlace(r PlaceReq) (any, error) {
+// GuestPlace 店内扫码点单（顾客手机连店内 Wi-Fi）：只在断网时用；在线时顾客直接用云端扫码点单。
+// 必须带断网点单凭证（顾客在线扫包房码时云端用本网关设备密钥签发，见 guestpass 包）：验签、过期、门店 / 网关一致、
+// 包房一致，且凭证里的会话 = 网关本地该包房当前打开的会话（云端编号）。凭证只能给自己的包房点单。
+func (p *POS) GuestPlace(pass string, r PlaceReq) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if strings.TrimSpace(pass) == "" {
+		return nil, perr(401, "缺少断网点单凭证：请在网络正常时扫包房码进入，或请服务员代点")
+	}
+	gp, err := guestpass.Verify(p.ops.GuestPass.DeviceSecret, pass)
+	if err != nil {
+		return nil, perr(401, "断网点单凭证无效，请重新扫包房码或请服务员代点")
+	}
+	id := p.ops.GuestPass
+	if gp.TenantID != id.TenantID || gp.StoreID != id.StoreID || gp.GatewayCode != id.DeviceCode {
+		return nil, perr(403, "断网点单凭证不属于本门店")
+	}
+	if gp.ExpiresAtMs <= p.clock.NowMs() {
+		return nil, perr(401, "断网点单凭证已过期，请重新扫包房码或请服务员代点")
+	}
+	if int64(r.RoomID) != 0 && int64(r.RoomID) != gp.RoomID {
+		return nil, perr(403, "断网点单凭证只能给自己的包房点单")
+	}
 	if p.online() {
 		return nil, perr(409, "网络正常，请直接扫包房码在线点单")
 	}
-	s := p.sessionByRoom(int64(r.RoomID))
+	s := p.sessionByRoom(gp.RoomID)
+	if s == nil || !s.Open {
+		return nil, perr(409, "会话不在消费中（网关本地）")
+	}
+	if s.CloudID == 0 || s.CloudID != gp.SessionID {
+		return nil, perr(403, "断网点单凭证对应的消费已结束或不是本包房当前消费，请重新扫包房码或请服务员代点")
+	}
 	return p.place("", s, r, "GUEST")
 }
 

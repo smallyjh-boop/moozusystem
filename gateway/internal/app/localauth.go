@@ -34,7 +34,7 @@ func guardLocalAPI(cfg *config.Config, next http.Handler) http.Handler {
 // selfAuthenticatedPath 店内技师 / 顾客接口自带身份，不要求本地接口口令（技师 / 顾客手机拿不到口令）：
 //   - /admin-api/*：带调用方自己的云端登录令牌；在线转发云端校验，断网只认网关见过的令牌摘要（见 README「钟房与点单离线」）
 //   - /local/clock/confirm：加钟确认页，凭一次性确认码（只存摘要）
-//   - /local/guest/order：断网时顾客连店内 Wi-Fi 点单（只在断网时受理，恢复后重放，前台可撤）
+//   - /local/guest/order：断网时顾客连店内 Wi-Fi 点单，凭断网点单凭证（X-Guest-Pass，云端用本网关设备密钥签发，只能给自己包房的当前会话点单）
 func selfAuthenticatedPath(path string) bool {
 	return strings.HasPrefix(path, "/admin-api/") || path == "/local/clock/confirm" || path == "/local/guest/order"
 }

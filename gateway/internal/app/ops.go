@@ -16,6 +16,9 @@ import (
 	"moozu/gateway/internal/pos"
 )
 
+// GuestPassHeader 断网点单凭证请求头（顾客在线扫包房码时云端返回的 offlinePass）
+const GuestPassHeader = "X-Guest-Pass"
+
 func bearerOf(r *http.Request) string {
 	return strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 }
@@ -41,7 +44,7 @@ func writeResult(w http.ResponseWriter, data any, err error) {
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, tenant-id, store-id, room-token")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, tenant-id, store-id, room-token, X-Guest-Pass")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -181,13 +184,13 @@ headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'` + toke
 	post("/admin-api/service/call/done", func(r *http.Request) (any, error) {
 		return p.SvcCallDone(bearerOf(r), r.URL.Query().Get("id"))
 	})
-	// 店内扫码点单（断网时，顾客手机连店内 Wi-Fi，按包房定位当前会话）
+	// 店内扫码点单（断网时，顾客手机连店内 Wi-Fi）：凭断网点单凭证（请求头 X-Guest-Pass）按凭证里的包房定位当前会话
 	post("/local/guest/order", func(r *http.Request) (any, error) {
 		var req pos.PlaceReq
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
-		return p.GuestPlace(req)
+		return p.GuestPlace(r.Header.Get(GuestPassHeader), req)
 	})
 	// 运维：本地钟单 / 点单（演练、排障）
 	get("/local/clock/orders", func(r *http.Request) (any, error) { return p.LocalOrders(), nil })
