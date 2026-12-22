@@ -15,23 +15,46 @@ const ok = (s) => console.log('  ✓', s)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
-  const site = await startSite(path.join(__dirname, '..', 'dist'), E.CLOUD, Number(E.SITE_PORT || 48297))
+  const site = await startSite(
+    path.join(__dirname, '..', 'dist'),
+    E.CLOUD,
+    Number(E.SITE_PORT || 48297)
+  )
   const net = async (up) => {
     site.cut(!up)
     await fetch(E.CONTROL + (up ? '/restore' : '/cut'))
   }
-  const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${new URL(E.GW_URL).host} ${new URL(E.GW_LOCAL).host}`] })
+  const browser = await chromium.launch({
+    args: [`--host-resolver-rules=MAP ${new URL(E.GW_URL).host} ${new URL(E.GW_LOCAL).host}`]
+  })
   const login = async (user, store) => {
-    const ctx = await browser.newContext({ viewport: { width: 1366, height: 860 }, locale: 'zh-CN' })
+    const ctx = await browser.newContext({
+      viewport: { width: 1366, height: 860 },
+      locale: 'zh-CN'
+    })
     const page = await ctx.newPage()
     page.on('pageerror', (e) => console.log('  [pageerror]', e.message))
-    if (E.DEBUG) page.on('response', async (r) => { if (r.url().includes('-api/')) { const j = await r.json().catch(() => ({})); if (j.code) console.log('  [api]', r.url().slice(-70), j.code, j.msg); if (r.url().includes('staff-offline')) console.log('  [issue]', JSON.stringify(j).slice(0, 80)) } })
-    if (E.DEBUG) page.on('requestfailed', (r) => console.log('  [failed]', r.url().slice(-80), r.failure().errorText))
+    if (E.DEBUG)
+      page.on('response', async (r) => {
+        if (r.url().includes('-api/')) {
+          const j = await r.json().catch(() => ({}))
+          if (j.code) console.log('  [api]', r.url().slice(-70), j.code, j.msg)
+          if (r.url().includes('staff-offline'))
+            console.log('  [issue]', JSON.stringify(j).slice(0, 80))
+        }
+      })
+    if (E.DEBUG)
+      page.on('requestfailed', (r) =>
+        console.log('  [failed]', r.url().slice(-80), r.failure().errorText)
+      )
     await page.goto(site.url + '/login')
     await page.getByPlaceholder('请输入租户名称').first().fill(E.TENANT_NAME)
     await page.getByPlaceholder('请输入用户名').first().fill(user[0])
     await page.getByPlaceholder('请输入密码').first().fill(user[1])
-    await page.getByRole('button', { name: /登\s*录/ }).first().click()
+    await page
+      .getByRole('button', { name: /登\s*录/ })
+      .first()
+      .click()
     const sw = page.locator('[data-testid="store-switch"]')
     await sw.waitFor({ timeout: 90000 })
     if (store) {
@@ -40,7 +63,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     }
     return page
   }
-  const onGateway = (page, timeout) => page.waitForURL((u) => u.href.startsWith(E.GW_URL + '/staff/'), { timeout, waitUntil: 'load' })
+  const onGateway = (page, timeout) =>
+    page.waitForURL((u) => u.href.startsWith(E.GW_URL + '/staff/'), { timeout, waitUntil: 'load' })
   const shot = (page, name) => page.screenshot({ path: path.join(shotDir, `offline-${name}.png`) })
   const t = (page, id) => page.locator(`[data-testid="${id}"]`)
   try {
@@ -56,7 +80,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     await sleep(5000)
     await net(true)
     await sleep(9000)
-    if (page.url() !== home || (await t(page, 'offline-notice').count())) throw new Error('网络抖 5 秒不该切换：' + page.url())
+    if (page.url() !== home || (await t(page, 'offline-notice').count()))
+      throw new Error('网络抖 5 秒不该切换：' + page.url())
     ok('网络抖 5 秒不切换')
 
     const t0 = Date.now()
@@ -119,7 +144,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     if (await t(page, 'estimated').count()) throw new Error('规则齐全、钟都下了，不应该标"估算"')
     await shot(page, '8-bill')
     await t(page, 'pay-cash').click()
-    if ((await t(page, 'cash-amount').innerText()) !== due) throw new Error('二次确认的金额与账单不一致')
+    if ((await t(page, 'cash-amount').innerText()) !== due)
+      throw new Error('二次确认的金额与账单不一致')
     await shot(page, '9-confirm')
     await t(page, 'confirm-cash').dblclick() // 双击只收一次
     await t(page, 'room-V102').filter({ hasText: '空闲' }).waitFor()
@@ -129,7 +155,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
     await net(true)
     await page.waitForURL(home, { timeout: 40000 })
-    await page.locator('[data-testid="room-card-V102"]').filter({ hasText: '空闲' }).waitFor({ timeout: 30000 })
+    await page
+      .locator('[data-testid="room-card-V102"]')
+      .filter({ hasText: '空闲' })
+      .waitFor({ timeout: 30000 })
     ok('网络恢复、同步完成后自动回到原来的后台页面')
 
     // 断网时刷新：静态页面也打不开，由离线页带到网关
@@ -167,11 +196,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     ok('本机 4G 可用、只有门店网关断了：开台被拒后自动转到店内收银页面，恢复后返回')
 
     // 手机宽度
-    const phone = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })
+    const phone = await browser.newContext({
+      viewport: { width: 360, height: 740 },
+      isMobile: true,
+      hasTouch: true
+    })
     const pp = await phone.newPage()
     const p = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), PASS_KEY)
     await net(false)
-    await pp.goto(`${E.GW_URL}/staff/#${new URLSearchParams({ pass: p.pass, key: p.key, back: 'https://evil.example.com/', reason: 'net' })}`)
+    await pp.goto(
+      `${E.GW_URL}/staff/#${new URLSearchParams({ pass: p.pass, key: p.key, back: 'https://evil.example.com/', reason: 'net' })}`
+    )
     await t(pp, 'room-V101').waitFor()
     await shot(pp, '12-phone-rooms')
     for (const id of ['tab-board', 'tab-calls']) {
@@ -191,21 +226,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.getByText('退出系统').click()
     await page.locator('.el-message-box__btns .el-button--primary').click()
     await page.waitForURL(/\/login/, { timeout: 20000 })
-    if (await page.evaluate((k) => localStorage.getItem(k), PASS_KEY)) throw new Error('退出登录没有清掉凭证')
+    if (await page.evaluate((k) => localStorage.getItem(k), PASS_KEY))
+      throw new Error('退出登录没有清掉凭证')
     ok('退出登录清掉断网凭证')
 
     const boss = await login([E.BOSS, E.BOSS_PASSWORD], '另一家店')
     await boss.goto(home)
     await boss.locator('[data-testid^="room-card-"]').first().waitFor({ timeout: 30000 })
     await sleep(3000)
-    if (await boss.evaluate((k) => localStorage.getItem(k), PASS_KEY)) throw new Error('没有网关的门店不该有凭证')
+    if (await boss.evaluate((k) => localStorage.getItem(k), PASS_KEY))
+      throw new Error('没有网关的门店不该有凭证')
     await net(false)
     await sleep(16000)
-    if (boss.url() !== home || (await t(boss, 'offline-notice').count())) throw new Error('没有网关的门店不该切换')
+    if (boss.url() !== home || (await t(boss, 'offline-notice').count()))
+      throw new Error('没有网关的门店不该切换')
     ok('没有网关的门店：断网后行为不变')
   } catch (e) {
     let n = 0
-    for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'fail-' + n++).catch(() => undefined)
+    for (const c of browser.contexts())
+      for (const p of c.pages()) await shot(p, 'fail-' + n++).catch(() => undefined)
     throw e
   } finally {
     await net(true)
