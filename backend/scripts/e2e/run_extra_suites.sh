@@ -15,7 +15,7 @@ export PLATFORM_JAVA="$J" DEVICE_JAVA="$J" AUDIT_JAVA="$J" DRILL_JAVA="$J"
 dropdb() { su postgres -c "psql -q -c 'DROP DATABASE IF EXISTS $1 WITH (FORCE)'" >/dev/null 2>&1; }
 stop() { [ -f "$1/server.pid" ] && kill "$(cat "$1/server.pid")" 2>/dev/null; }
 run() { # 名称 脚本；其余环境变量由调用处给
-  local n=$1 rc; python3 -I "$E/$2" > "$L/$n.log" 2>&1; rc=$?
+  local n=$1 rc; python3 -I -u "$E/$2" > "$L/$n.log" 2>&1; rc=$?
   echo "$n rc=$rc $(tail -1 "$L/$n.log" | cut -c1-160)" | tee -a "$L/result.txt"
 }
 drill() { # 名称 端口 redis库 员工新鲜期
@@ -37,14 +37,15 @@ online_lane() {
 }
 offline_lane() {
   drill cashier 48393 5 5000
-  BASE_URL=http://127.0.0.1:48393 E2E_DB=moozu_x_cashier run offline_cashier offline_cashier_e2e.py
-  BASE_URL=http://127.0.0.1:48393 run offline_staff offline_staff_e2e.py; stop "$L/w_cashier"
+  BASE_URL=http://127.0.0.1:48393 E2E_DB=moozu_x_cashier GW_PORT=48491 PROXY_PORT=48492 run offline_cashier offline_cashier_e2e.py
+  BASE_URL=http://127.0.0.1:48393 GW_PORT=48493 PROXY_PORT=48494 run offline_staff offline_staff_e2e.py; stop "$L/w_cashier"
   drill clock 48394 7 0
-  BASE_URL=http://127.0.0.1:48394 run offline_clock_service offline_clock_service_e2e.py
+  BASE_URL=http://127.0.0.1:48394 GW_PORT=48496 run offline_clock_service offline_clock_service_e2e.py
   BASE_URL=http://127.0.0.1:48394 PG_DB=moozu_x_clock run security security_e2e.py; stop "$L/w_clock"
 }
 rm -f "$L/result.txt"
 online_lane & offline_lane & wait
 bad=$(grep -v " rc=0 " "$L/result.txt" | cut -d' ' -f1)
+for f in "$L"/*.start; do grep -q "后端已启动" "$f" || { echo "==== 后端没起来：$(basename "$f")"; tail -5 "$f"; }; done
 for n in $bad; do echo "==== $n 失败，日志末尾"; tail -40 "$L/$n.log"; done
 [ "$(wc -l < "$L/result.txt")" = 7 ] && [ -z "$bad" ] && echo "全部通过（日志 $L）"
