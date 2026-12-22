@@ -20,7 +20,7 @@
   "rooms": [
     { "id": "1900000000000000101", "roomType": "KTV_MEDIUM" }
   ],
-  "pricing": { "defaultPerHour": 6000, "perHour": { "KTV_MEDIUM": 6000 } },
+  "pricing": { "allowPlaceholder": false },
   "ops": {
     "extensionConfirmTtlMinutes": 10, "requireCustomerConfirm": true,
     "ticketPrinter": "printer-front", "stationPrinters": { "BAR": "printer-front" }, "clockPrinter": "",

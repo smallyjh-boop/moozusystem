@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,9 +42,11 @@ type Room struct {
 }
 
 type Options struct {
-	Rooms          []Room
-	PerHour        map[string]int64
-	DefaultPerHour int64
+	Rooms []Room
+	// AllowPlaceholder 没有同步到计价规则时，是否允许用下面的本地单价估算（演练 / 旧配置；默认不允许，断网结账报错）
+	AllowPlaceholder bool
+	PerHour          map[string]int64
+	DefaultPerHour   int64
 }
 
 type POS struct {
@@ -57,6 +60,10 @@ type POS struct {
 	rooms    map[int64]string
 	log      func(string, ...any)
 	lastSync *SyncSummary
+	// 断网计价（pricing.go）与会话镜像（mirror.go）
+	priceCache *pricer
+	pricingErr string
+	mirrorErr  string
 	// 钟房 / 包房服务（ops.go）
 	ops      OpsOptions
 	printers map[string]printer.Driver
@@ -107,8 +114,12 @@ func loadSession(q queryer, ref string) (*sessionRow, error) {
 }
 
 func applyOpen(tx *sql.Tx, ref string, roomID int64, roomType string, guests int, atMs int64, cloudID *int64, offline bool) error {
-	_, err := tx.Exec(`INSERT INTO sessions(ref, room_id, room_type, guest_count, status, cloud_id, opened_at_ms, offline)
-		VALUES(?,?,?,?, 'OPEN', ?,?,?)`, ref, roomID, roomType, guests, cloudID, atMs, store.B2I(offline))
+	if _, err := tx.Exec(`INSERT INTO sessions(ref, room_id, room_type, guest_count, status, cloud_id, opened_at_ms, offline)
+		VALUES(?,?,?,?, 'OPEN', ?,?,?)`, ref, roomID, roomType, guests, cloudID, atMs, store.B2I(offline)); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO session_segments(session_ref, room_id, room_type, start_us, end_us) VALUES(?,?,?,?,NULL)`,
+		ref, roomID, roomType, atMs*1000)
 	return err
 }
 
@@ -125,33 +136,71 @@ func applyItem(tx *sql.Tx, key, ref, itemType, name string, qty int, price, atMs
 	return err
 }
 
-// applySettle 结账：追加房费行、冻结应收；cloudDue 非空（在线结账）时以云端应收为准
-func (p *POS) applySettle(tx *sql.Tx, ref string, atMs int64, cloudDue *int64) (int64, error) {
+// applySettle 结账：追加房费等明细、冻结应收。cloudDue 非空（在线结账）时以云端应收为准，否则按本地正式规则计价
+func (p *POS) applySettle(tx *sql.Tx, ref string, atMs int64, cloudDue *int64) (int64, []string, error) {
 	s, err := loadSession(tx, ref)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if s.Status != "OPEN" {
-		return 0, perr(409, "账单不在消费中")
+		return 0, nil, perr(409, "账单不在消费中")
 	}
-	var itemSum int64
-	_ = tx.QueryRow(`SELECT COALESCE(SUM(amount),0) FROM items WHERE session_ref=?`, ref).Scan(&itemSum)
-	fee := clock.RoomFee(p.price(s.RoomType), s.OpenedAtMs, atMs)
+	type line struct {
+		typ, name string
+		amount    int64
+	}
+	var lines []line
+	var due int64
+	var reasons []string
 	if cloudDue != nil {
-		fee = *cloudDue - itemSum
+		var itemSum int64
+		if err := tx.QueryRow(`SELECT COALESCE(SUM(amount),0) FROM items WHERE session_ref=?`, ref).Scan(&itemSum); err != nil {
+			return 0, nil, err
+		}
+		due = *cloudDue
+		lines = append(lines, line{"ROOM_FEE", "房费及折扣（云端计价）", due - itemSum})
+	} else {
+		if n := p.activeClocks(tx, ref); n > 0 {
+			return 0, nil, perr(409, "还有 %d 个钟没下钟，请先下钟再结账", n)
+		}
+		r, err := p.priceSession(tx, ref, atMs)
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, l := range r.Lines {
+			lines = append(lines, line{"ROOM_FEE", l.Name, l.Amount})
+		}
+		if r.Discount > 0 {
+			lines = append(lines, line{"DISCOUNT", "折扣", -r.Discount})
+		}
+		if r.TopUp > 0 {
+			lines = append(lines, line{"MIN_CHARGE", "低消补足", r.TopUp})
+		}
+		due, reasons = r.due(), r.Reasons
+		if due < 0 {
+			return 0, nil, perr(409, "应收为负数，请恢复网络后由店长处理")
+		}
 	}
-	name := fmt.Sprintf("房费（%s，%d 分钟）", s.RoomType, clock.RoomMinutes(s.OpenedAtMs, atMs))
-	if _, err := tx.Exec(`INSERT INTO items(key, session_ref, item_type, name, quantity, unit_price, amount, at_ms, offline)
-		VALUES(?,?, 'ROOM_FEE', ?, 1, ?, ?, ?, ?)`, "roomfee:"+ref, ref, name, fee, fee, atMs, store.B2I(cloudDue == nil)); err != nil {
-		return 0, err
+	for i, l := range lines {
+		if _, err := tx.Exec(`INSERT INTO items(key, session_ref, item_type, name, quantity, unit_price, amount, at_ms, offline)
+			VALUES(?,?,?,?,1,?,?,?,?)`, fmt.Sprintf("settle:%s:%d", ref, i), ref, l.typ, l.name, l.amount, l.amount, atMs,
+			store.B2I(cloudDue == nil)); err != nil {
+			return 0, nil, err
+		}
 	}
-	due := itemSum + fee
 	status := "SETTLING"
-	if due == 0 {
+	if due == s.Paid {
 		status = "CLOSED"
 	}
 	_, err = tx.Exec(`UPDATE sessions SET status=?, settle_at_ms=?, amount_due=? WHERE ref=?`, status, atMs, due, ref)
-	return due, err
+	return due, reasons, err
+}
+
+// activeClocks 会话上还没下钟的钟数
+func (p *POS) activeClocks(q queryer, ref string) int {
+	var n int
+	_ = q.QueryRow(`SELECT COUNT(*) FROM clock_orders WHERE session_ref=? AND status IN ('DISPATCHED','IN_SERVICE')`, ref).Scan(&n)
+	return n
 }
 
 func applyPay(tx *sql.Tx, key, ref, method string, amount, atMs int64, offline bool) error {
@@ -174,20 +223,13 @@ func applyPay(tx *sql.Tx, key, ref, method string, amount, atMs int64, offline b
 	return err
 }
 
-func (p *POS) price(roomType string) int64 {
-	if v, ok := p.opts.PerHour[roomType]; ok {
-		return v
-	}
-	return p.opts.DefaultPerHour
-}
-
 // ==================== 收银操作（在线转发 / 离线记账） ====================
 
 // PendingCount 待重放的离线命令数
 func (p *POS) PendingCount() int { return cmdlog.PendingCount(p.db) }
 
-// canForward 网络通、且没有待重放的离线命令（否则必须先按序重放，保证顺序）
-func (p *POS) canForward() bool { return p.cloud.NetUp() && cmdlog.PendingCount(p.db) == 0 }
+// canForward 连得上云端、且没有待重放的离线命令（否则必须先按序重放，保证顺序）
+func (p *POS) canForward() bool { return p.cloud.Reachable() && cmdlog.PendingCount(p.db) == 0 }
 
 func (p *POS) leaseToken() (asGateway bool, token string) {
 	if p.lease == nil {
@@ -251,13 +293,11 @@ func (p *POS) Open(roomID int64, guests int) (map[string]any, error) {
 	if guests <= 0 {
 		guests = 1
 	}
-	roomType, ok := p.rooms[roomID]
+	roomType, ok := p.roomType(roomID)
 	if !ok {
-		return nil, perr(404, "包房不存在：%d", roomID)
+		return nil, perr(404, "包房不存在或已停用：%d", roomID)
 	}
-	var n int
-	_ = p.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE room_id=? AND status IN ('OPEN','SETTLING')`, roomID).Scan(&n)
-	if n > 0 {
+	if p.roomSession(roomID, `'OPEN','SETTLING'`) != "" {
 		return nil, perr(409, "包房已被占用（本地）")
 	}
 	ref := clock.NewUUIDv7(p.clock.NowMs())
@@ -348,13 +388,23 @@ func (p *POS) AddItem(ref, itemType, name string, qty int, price int64) (map[str
 		return nil, err
 	}
 	cmd := p.newCommand("ADD_ITEM", key, ref, true)
+	if s.CloudID != nil {
+		cmd.SessionID = *s.CloudID
+	}
 	cmd.ItemType, cmd.Name, cmd.Quantity, cmd.UnitPrice = itemType, name, qty, &price
 	return p.commit(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
 		return applyItem(tx, key, ref, itemType, name, qty, price, cmd.OccurredAtMs, true)
 	}, map[string]any{"key": key, "mode": "OFFLINE"})
 }
 
-// SettleCash 现金结账 = 结账（冻结应收）+ 现金收款；结清后本地分闸
+// 云端账单错误码（TradeErrorCodes）：本地状态落后于云端时出现，重新镜像后按云端状态继续
+const (
+	codeBillNotOpen = 1_101_001_001
+	codeBillOverpay = 1_101_001_003
+)
+
+// SettleCash 现金结账 = 结账（冻结应收）+ 定金抵扣 + 现金收款；结清后本地分闸。
+// 可重复调用：已结清的会话返回原结果，不再收款；结账后没收完款的接着收
 func (p *POS) SettleCash(ref string) (map[string]any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -362,90 +412,212 @@ func (p *POS) SettleCash(ref string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"sessionRef": ref}
-	if p.canForward() && s.CloudID != nil {
-		data, err := p.forward("POST", fmt.Sprintf("/trade/bill/start-settle?sessionId=%d", *s.CloudID), nil)
-		if err != nil && !errors.Is(err, cloud.ErrOffline) {
+	out := map[string]any{"sessionRef": ref, "estimated": false, "reasons": []string{}}
+	switch s.Status {
+	case "OPEN":
+		if err := p.settle(s, out); err != nil {
 			return nil, err
 		}
+	case "SETTLING":
+	case "CLOSED":
+		out["duplicate"] = true
+	default:
+		return nil, perr(409, "会话已结束（%s），不能结账", s.Status)
+	}
+	if s, err = loadSession(p.db, ref); err != nil {
+		return nil, err
+	}
+	if s.Status == "SETTLING" {
+		deposits, _, err := p.usableDeposits(p.db, ref, s.AmountDue-s.Paid)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range deposits {
+			if _, err := p.collect(s, "RSV_DEPOSIT", d.amount, d.reservationID); err != nil {
+				return nil, err
+			}
+			out["deposit"] = d.amount
+		}
+		if s, err = loadSession(p.db, ref); err != nil {
+			return nil, err
+		}
+	}
+	if remaining := s.AmountDue - s.Paid; s.Status == "SETTLING" && remaining > 0 {
+		mode, err := p.collect(s, "CASH", remaining, 0)
+		if err != nil {
+			return nil, err
+		}
+		if mode == "" {
+			out["duplicate"], out["note"] = true, "云端已结清，没有再收款"
+		} else {
+			out["payMode"], out["cash"] = mode, remaining
+		}
+	}
+	if s, err = loadSession(p.db, ref); err != nil {
+		return nil, err
+	}
+	out["amountDue"], out["status"], out["paid"] = s.AmountDue, s.Status, s.Paid
+	if s.Status == "CLOSED" {
+		p.releaseRooms(s)
+	}
+	return out, nil
+}
+
+// settle 结账：能在线就转发云端，否则按本地正式规则冻结应收
+func (p *POS) settle(s *sessionRow, out map[string]any) error {
+	key := clock.NewUUIDv7(p.clock.NowMs())
+	if p.canForward() && s.CloudID != nil {
+		data, err := p.forward("POST", fmt.Sprintf("/trade/bill/start-settle?sessionId=%d", *s.CloudID), nil)
 		if err == nil {
 			var bill struct {
 				ID        cloud.FlexInt `json:"id"`
-				AmountDue int64         `json:"amountDue"`
+				AmountDue cloud.FlexInt `json:"amountDue"`
 			}
-			_ = json.Unmarshal(data, &bill)
-			cmd := p.newCommand("SETTLE", clock.NewUUIDv7(p.clock.NowMs()), ref, false)
-			cmd.ExpectedAmountDue = &bill.AmountDue
-			if _, err := p.commit(cmd, cmdlog.Synced, func(tx *sql.Tx) error {
-				if _, err := p.applySettle(tx, ref, cmd.OccurredAtMs, &bill.AmountDue); err != nil {
+			if err := json.Unmarshal(data, &bill); err != nil {
+				return err
+			}
+			due := int64(bill.AmountDue)
+			cmd := p.newCommand("SETTLE", key, s.Ref, false)
+			cmd.SessionID, cmd.ExpectedAmountDue = *s.CloudID, &due
+			out["settleMode"] = "ONLINE"
+			return p.commitOp(cmd, cmdlog.Synced, func(tx *sql.Tx) error {
+				if _, _, err := p.applySettle(tx, s.Ref, cmd.OccurredAtMs, &due); err != nil {
 					return err
 				}
-				_, err := tx.Exec(`UPDATE sessions SET cloud_bill_id=? WHERE ref=?`, int64(bill.ID), ref)
+				_, err := tx.Exec(`UPDATE sessions SET cloud_bill_id=? WHERE ref=?`, int64(bill.ID), s.Ref)
 				return err
-			}, nil); err != nil {
-				return nil, err
-			}
-			out["settleMode"] = "ONLINE"
-		} else {
-			p.log("结账转发失败（网络不通），转离线记账")
+			})
 		}
-	}
-	if _, ok := out["settleMode"]; !ok {
-		if err := p.offlineAllowed(); err != nil {
-			return nil, err
+		if cloud.Code(err) == codeBillNotOpen {
+			out["note"] = "云端账单已进入结账，按云端状态继续"
+			return p.resync(s.Ref, err, "SETTLING", "CLOSED")
 		}
-		cmd := p.newCommand("SETTLE", clock.NewUUIDv7(p.clock.NowMs()), ref, true)
-		if _, err := p.commit(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
-			due, err := p.applySettle(tx, ref, cmd.OccurredAtMs, nil)
-			cmd.ExpectedAmountDue = &due
+		if !errors.Is(err, cloud.ErrOffline) {
 			return err
-		}, nil); err != nil {
-			return nil, err
 		}
-		out["settleMode"] = "OFFLINE"
+		p.log("结账转发失败（网络不通），转离线记账")
 	}
-	s, _ = loadSession(p.db, ref)
-	out["amountDue"] = s.AmountDue
-	if remaining := s.AmountDue - s.Paid; remaining > 0 {
-		key := clock.NewUUIDv7(p.clock.NowMs())
-		if p.canForward() && s.CloudBillID != nil {
-			_, err := p.forward("POST", "/trade/bill/pay", map[string]any{"billId": *s.CloudBillID, "method": "CASH",
-				"amount": remaining, "idempotencyKey": key})
-			if err != nil && !errors.Is(err, cloud.ErrOffline) {
-				return nil, err
-			}
-			if err == nil {
-				cmd := p.newCommand("PAY", key, ref, false)
-				cmd.Method, cmd.Amount = "CASH", &remaining
-				if _, err := p.commit(cmd, cmdlog.Synced, func(tx *sql.Tx) error {
-					return applyPay(tx, key, ref, "CASH", remaining, cmd.OccurredAtMs, false)
-				}, nil); err != nil {
-					return nil, err
-				}
-				out["payMode"] = "ONLINE"
+	if err := p.offlineAllowed(); err != nil {
+		return err
+	}
+	cmd := p.newCommand("SETTLE", key, s.Ref, true)
+	if s.CloudID != nil {
+		cmd.SessionID = *s.CloudID
+	}
+	out["settleMode"] = "OFFLINE"
+	return p.commitOp(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
+		due, reasons, err := p.applySettle(tx, s.Ref, cmd.OccurredAtMs, nil)
+		cmd.ExpectedAmountDue = &due
+		if len(reasons) > 0 {
+			out["estimated"], out["reasons"] = true, reasons
+		}
+		return err
+	})
+}
+
+// collect 收一笔款（现金 / 定金抵扣），返回 ONLINE / OFFLINE；空串 = 云端已收齐、这次没有收。同一个幂等键先在线、网络不通再离线，云端按键去重，不会收两次
+func (p *POS) collect(s *sessionRow, method string, amount, reservationID int64) (string, error) {
+	key := clock.NewUUIDv7(p.clock.NowMs())
+	mode, state := "OFFLINE", cmdlog.Pending
+	if p.canForward() && s.CloudBillID != nil {
+		path, body := "/trade/bill/pay", map[string]any{"billId": *s.CloudBillID, "method": method, "amount": amount, "idempotencyKey": key}
+		if reservationID != 0 {
+			path, body = "/service/reservation/deposit/apply", map[string]any{"reservationId": reservationID, "billId": *s.CloudBillID, "idempotencyKey": key}
+		}
+		_, err := p.forward("POST", path, body)
+		switch {
+		case err == nil:
+			mode, state = "ONLINE", cmdlog.Synced
+		case cloud.Code(err) == codeBillOverpay:
+			return "", p.resync(s.Ref, err, "CLOSED") // 云端已收齐：不再收；没收齐则报错重试
+		case !errors.Is(err, cloud.ErrOffline):
+			return "", err
+		}
+	}
+	if state == cmdlog.Pending {
+		if err := p.offlineAllowed(); err != nil {
+			return "", err
+		}
+	}
+	cmd := p.newCommand("PAY", key, s.Ref, state == cmdlog.Pending)
+	cmd.Method, cmd.Amount, cmd.ReservationID = method, &amount, reservationID
+	if s.CloudID != nil {
+		cmd.SessionID = *s.CloudID
+	}
+	return mode, p.commitOp(cmd, state, func(tx *sql.Tx) error {
+		if reservationID != 0 {
+			if _, err := tx.Exec(`UPDATE session_deposits SET applied=1 WHERE reservation_id=?`, reservationID); err != nil {
+				return err
 			}
 		}
-		if _, ok := out["payMode"]; !ok {
-			if err := p.offlineAllowed(); err != nil {
-				return nil, err
+		return applyPay(tx, key, s.Ref, method, amount, cmd.OccurredAtMs, state == cmdlog.Pending)
+	})
+}
+
+// resync 云端账单状态与本地不一致（上次请求其实已成功但没收到回应，或别处已操作）：重新镜像，
+// 云端确已到期望的状态则按云端继续，否则返回原错误
+func (p *POS) resync(ref string, cause error, want ...string) error {
+	if p.mirrorCloud() != nil {
+		return cause
+	}
+	if s, err := loadSession(p.db, ref); err != nil || !slices.Contains(want, s.Status) {
+		return cause
+	}
+	return nil
+}
+
+type deposit struct{ reservationID, amount int64 }
+
+// usableDeposits 可抵扣的定金：只能整笔抵扣、不能超过还需付的金额（与云端一致）；skipped = 因此用不了的金额
+func (p *POS) usableDeposits(q dbq, ref string, remaining int64) (list []deposit, skipped int64, err error) {
+	rows, err := q.Query(`SELECT reservation_id, amount FROM session_deposits WHERE session_ref=? AND applied=0 ORDER BY reservation_id`, ref)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d deposit
+		if err := rows.Scan(&d.reservationID, &d.amount); err != nil {
+			return nil, 0, err
+		}
+		if d.amount > remaining {
+			skipped += d.amount
+			continue
+		}
+		remaining -= d.amount
+		list = append(list, d)
+	}
+	return list, skipped, rows.Err()
+}
+
+// releaseRooms 会话结清：它占用的全部包房（含并入的）本地分闸
+func (p *POS) releaseRooms(s *sessionRow) {
+	rooms := map[int64]bool{s.RoomID: true}
+	if rows, err := p.db.Query(`SELECT room_id FROM session_segments WHERE session_ref=? AND end_us IS NULL`, s.Ref); err == nil {
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil {
+				rooms[id] = true
 			}
-			cmd := p.newCommand("PAY", key, ref, true)
-			cmd.Method, cmd.Amount = "CASH", &remaining
-			if _, err := p.commit(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
-				return applyPay(tx, key, ref, "CASH", remaining, cmd.OccurredAtMs, true)
-			}, nil); err != nil {
-				return nil, err
-			}
-			out["payMode"] = "OFFLINE"
+		}
+		rows.Close()
+	}
+	now := p.clock.NowMs()
+	_, _ = p.db.Exec(`UPDATE session_segments SET end_us=? WHERE session_ref=? AND end_us IS NULL`, now*1000, s.Ref)
+	for id := range rooms {
+		// 重复结账时包房可能已给下一桌用了，不能断它的电
+		if p.roomSession(id, `'OPEN','SETTLING'`) == "" {
+			p.relays.SetRoom(id, false, now)
 		}
 	}
-	s, _ = loadSession(p.db, ref)
-	out["status"] = s.Status
-	out["paid"] = s.Paid
-	if s.Status == "CLOSED" {
-		p.relays.SetRoom(s.RoomID, false, p.clock.NowMs())
-	}
-	return out, nil
+}
+
+// roomSession 正占用该包房的本地会话引用（含并入会话的包房）；statuses 为 SQL 常量列表
+func (p *POS) roomSession(roomID int64, statuses string) string {
+	var ref string
+	_ = p.db.QueryRow(`SELECT s.ref FROM sessions s WHERE s.status IN (`+statuses+`) AND (s.room_id=? OR EXISTS(
+		SELECT 1 FROM session_segments g WHERE g.session_ref=s.ref AND g.room_id=? AND g.end_us IS NULL)) LIMIT 1`, roomID, roomID).Scan(&ref)
+	return ref
 }
 
 // ==================== 重放 ====================
@@ -480,7 +652,7 @@ type SyncSummary struct {
 func (p *POS) Sync() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.lease == nil || !p.cloud.NetUp() || cmdlog.PendingCount(p.db) == 0 {
+	if p.lease == nil || !p.cloud.Reachable() || cmdlog.PendingCount(p.db) == 0 {
 		return false
 	}
 	if err := p.lease.Acquire(); err != nil {
@@ -550,6 +722,10 @@ func (p *POS) Sync() bool {
 func (p *POS) Status() map[string]any {
 	ok, n := cmdlog.Verify(p.db)
 	counts := cmdlog.Counts(p.db)
-	return map[string]any{"commandStates": counts, "pending": counts[cmdlog.Pending], "lastSync": p.lastSync,
+	mirror := map[string]any{"error": p.mirrorErr, "pricingError": p.pricingErr}
+	if age, ok := p.catalogAge(p.db, catalogMirror); ok {
+		mirror["ageMs"] = age.Milliseconds()
+	}
+	return map[string]any{"mirror": mirror, "commandStates": counts, "pending": counts[cmdlog.Pending], "lastSync": p.lastSync,
 		"hashChainOk": ok, "hashChainLength": n, "hashChainHead": cmdlog.Head(p.db)}
 }

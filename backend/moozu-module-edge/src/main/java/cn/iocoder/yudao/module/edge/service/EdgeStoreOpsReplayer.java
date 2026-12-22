@@ -175,7 +175,7 @@ public class EdgeStoreOpsReplayer {
             case SVC_ORDER -> {
                 Long svcSession = resolveSession(cmd);
                 String key = cmd.getIdempotencyKey();
-                if (key.startsWith("g:") && !key.startsWith("g:L:") && !key.startsWith("g:" + svcSession + ":")) {
+                if (key.startsWith("g:") && !key.startsWith("g:L:") && !guestKeyMatches(key, svcSession)) {
                     throw exception(COMMAND_INVALID, "顾客点单幂等键里的会话与命令的会话不一致");
                 }
                 SvcOrderService.OrderView view = svcOrderService.placeReplayed(svcSession,
@@ -206,19 +206,19 @@ public class EdgeStoreOpsReplayer {
         }
     }
 
-    /** 会话：网关会话引用（= 开台幂等键）优先，否则云端会话编号 */
+    /** 顾客点单键 g:<会话>:<客户端键> 里的会话是命令的会话本身，或已并入它的会话（并房后原包房的顾客沿用原凭证） */
+    private boolean guestKeyMatches(String key, Long sessionId) {
+        Long keySession = Long.valueOf(key.split(":", 3)[1]);
+        if (keySession.equals(sessionId)) {
+            return true;
+        }
+        RoomSessionDO s = edgeRoomSessionMapper.selectById(keySession);
+        return s != null && sessionId.equals(s.getMergedIntoSessionId());
+    }
+
+    /** 会话：网关会话引用（开台幂等键 / c<云端会话编号>）优先，否则云端会话编号 */
     private Long resolveSession(EdgeSyncService.Command cmd) {
-        if (StrUtil.isNotBlank(cmd.getSessionRef())) {
-            RoomSessionDO session = edgeRoomSessionMapper.selectByIdempotencyKey(cmd.getSessionRef());
-            if (session == null) {
-                throw exception(SESSION_REF_NOT_FOUND, cmd.getSessionRef());
-            }
-            return session.getId();
-        }
-        if (cmd.getSessionId() != null && edgeRoomSessionMapper.selectById(cmd.getSessionId()) != null) {
-            return cmd.getSessionId();
-        }
-        throw exception(SESSION_REF_NOT_FOUND, String.valueOf(cmd.getSessionId()));
+        return EdgeSyncService.resolveSession(edgeRoomSessionMapper, cmd);
     }
 
     /** 钟单：网关钟单引用（= 派钟幂等键，在线 / 离线派的都能解析）优先，否则云端钟单编号 */

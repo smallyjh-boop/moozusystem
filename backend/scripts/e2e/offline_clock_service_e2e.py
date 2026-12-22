@@ -54,6 +54,7 @@ GUEST_HOST = "http://10.77.0.1"
 GUEST_URL = f"{GUEST_HOST}:{GW_PORT}"
 SUFFIX = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
 PASSED = []
+LOCAL_TOKEN = "e3-local-" + uuid.uuid4().hex
 
 STORE_LEASE_HELD_BY_GATEWAY = 1_102_000_000
 
@@ -208,10 +209,10 @@ def main():
         "channel": {"pollWaitMs": 2000, "heartbeatMs": 2000},
         "printers": [{"deviceCode": "printer-bar", "driver": "sim-file", "path": printer_path}],
         "rooms": [{"id": str(r), "roomType": "KTV_MEDIUM"} for r in rooms],
-        "pricing": {"defaultPerHour": 6000},
         "ops": {"ticketPrinter": "printer-bar", "catalogRefreshMs": 1500, "guestBaseUrl": GUEST_URL},
         "dataDir": work,
-        "listen": f"127.0.0.1:{GW_PORT}",
+        # 与生产一致：监听全部网卡 + 本地口令（回环监听、无口令漏掉过 S16）；演练接口显式打开
+        "listen": f"0.0.0.0:{GW_PORT}", "localApiToken": LOCAL_TOKEN, "debugApi": True,
     }
     cfg_path = os.path.join(work, "gateway.json")
     with open(cfg_path, "w") as f:
@@ -236,12 +237,14 @@ def main():
 def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, seats_a, seats_b, beer_sku, fruit_sku,
         gw_dev, work, printer_path):
     def lget(path):
-        with urllib.request.urlopen(GW + path, timeout=30) as r:
+        req = urllib.request.Request(GW + path, headers={"Authorization": "Bearer " + LOCAL_TOKEN})
+        with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read())
 
     def lpost(path, body=None, headers=None):
         req = urllib.request.Request(GW + path, data=json.dumps(body or {}).encode(), method="POST",
-                                     headers=dict({"Content-Type": "application/json"}, **(headers or {})))
+                                     headers=dict({"Content-Type": "application/json", "Authorization": "Bearer " + LOCAL_TOKEN},
+                                                  **(headers or {})))
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read())
 

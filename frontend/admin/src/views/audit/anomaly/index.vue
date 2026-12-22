@@ -125,7 +125,9 @@ const TYPES: Record<string, string> = {
   SESSION_POWER_MISMATCH: '开台与通电不符',
   POWER_NO_SESSION: '通电无开台',
   CLOCK_NOT_BILLED: '钟单未入账',
-  SONG_NO_SESSION: '点歌无开台'
+  SONG_NO_SESSION: '点歌无开台',
+  OFFLINE_MISMATCH: '断网收银金额不符',
+  OFFLINE_REJECTED: '断网操作未补录'
 }
 const LEVELS: Record<string, string> = { HIGH: '高', MEDIUM: '中', LOW: '低' }
 const STATUSES: Record<string, string> = {

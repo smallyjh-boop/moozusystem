@@ -122,4 +122,43 @@ class EdgeRulesTest {
         assertEquals(EdgeErrorCodes.COMMAND_INVALID.getCode(), e.getCode());
     }
 
+
+    @Test
+    void depositPayAndMirrorRef() {
+        EdgeSyncService.Command pay = cmd("PAY");
+        pay.setMethod("RSV_DEPOSIT");
+        assertInvalid(pay); // 缺 reservationId
+        pay.setReservationId(7L);
+        assertDoesNotThrow(() -> EdgeSyncService.checkWhitelist(pay));
+
+        EdgeSyncService.Command open = cmd("OPEN");
+        open.setSessionRef("c123");
+        assertInvalid(open); // c<编号> 只表示云端已有的会话，不能拿来开台
+    }
+
+    @Test
+    void sessionRefResolution() {
+        cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper mapper =
+                org.mockito.Mockito.mock(cn.iocoder.yudao.module.trade.dal.mysql.RoomSessionMapper.class);
+        cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO byId = new cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO();
+        byId.setId(123L);
+        cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO byKey = new cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO();
+        byKey.setId(456L);
+        org.mockito.Mockito.when(mapper.selectById(123L)).thenReturn(byId);
+        org.mockito.Mockito.when(mapper.selectByIdempotencyKey("uuid")).thenReturn(byKey);
+        // 有人把开台幂等键取成 c123 也不会把别的会话指过去：c<编号> 永远按编号
+        org.mockito.Mockito.when(mapper.selectByIdempotencyKey("c123")).thenReturn(byKey);
+
+        EdgeSyncService.Command c = cmd("PAY");
+        c.setSessionRef("c123");
+        assertEquals(123L, EdgeSyncService.resolveSession(mapper, c));
+        c.setSessionId(999L);
+        assertThrows(ServiceException.class, () -> EdgeSyncService.resolveSession(mapper, c)); // 编号不一致
+        c.setSessionId(null);
+        c.setSessionRef("c124"); // 不存在 / 别的门店（被租户、门店拦截器过滤掉）
+        assertThrows(ServiceException.class, () -> EdgeSyncService.resolveSession(mapper, c));
+        c.setSessionRef("uuid");
+        assertEquals(456L, EdgeSyncService.resolveSession(mapper, c));
+    }
+
 }

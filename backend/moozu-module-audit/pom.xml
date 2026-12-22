@@ -30,6 +30,12 @@
             <artifactId>moozu-module-device</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- 断网收银重放的差异 / 拒绝 → 异常事件；edge 不依赖本模块 -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-edge</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <dependency>
             <groupId>cn.iocoder.boot</groupId>
             <artifactId>moozu-module-karaoke</artifactId>

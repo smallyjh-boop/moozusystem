@@ -25,7 +25,7 @@ func (p *POS) StaffTokenOK(bearer string) bool {
 	if at > 0 && age < staffRecheck {
 		return true
 	}
-	if !p.cloud.NetUp() {
+	if !p.cloud.Reachable() {
 		return recent
 	}
 	for _, path := range []string{"/clock/board", "/service/call/active"} {

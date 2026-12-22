@@ -98,7 +98,8 @@ func New(cfg *config.Config) (*App, error) {
 		rooms = append(rooms, pos.Room{ID: int64(r.ID), RoomType: r.RoomType})
 	}
 	a.pos = pos.New(db, a.cloud, a.clock, a.lease, a.relays,
-		pos.Options{Rooms: rooms, PerHour: cfg.Pricing.PerHour, DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
+		pos.Options{Rooms: rooms, AllowPlaceholder: cfg.Pricing.AllowPlaceholder, PerHour: cfg.Pricing.PerHour,
+			DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
 	a.pos.SetOps(pos.OpsOptions{
 		ExtensionConfirmTTL:    time.Duration(cfg.Ops.ExtensionConfirmTTLMinutes) * time.Minute,
 		RequireCustomerConfirm: *cfg.Ops.RequireCustomerConfirm,
@@ -180,8 +181,9 @@ func (a *App) Run(ctx context.Context) error {
 		for {
 			a.pos.ClockTick()
 			if time.Since(lastRefresh) >= refreshEvery {
-				a.pos.RefreshFromCloud()
-				lastRefresh = time.Now()
+				if a.pos.RefreshFromCloud() {
+					lastRefresh = time.Now()
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -211,7 +213,7 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) Status() map[string]any {
 	st := a.pos.Status()
 	st["deviceCode"] = a.cfg.Cloud.DeviceCode
-	st["netUp"] = a.cloud.NetUp()
+	st["netUp"] = a.cloud.Reachable()
 	st["guestBaseUrl"] = a.guestBase
 	st["clockAnchored"] = a.clock.Anchored()
 	st["cloudTimeEstimateMs"] = a.clock.NowMs()
@@ -272,6 +274,15 @@ func (a *App) Handler() http.Handler {
 		}
 		out, err := a.pos.SettleCash(req.SessionRef)
 		reply(w, out, err)
+	})
+	// 到此刻的应收（不落库，与断网结账同一算法）：ref = 会话引用或云端会话编号
+	mux.HandleFunc("GET /pos/estimate", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.pos.EstimateDue(r.URL.Query().Get("ref"))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		writeJSON(w, 200, v)
 	})
 	a.registerOps(mux)
 	// 演练：模拟断网 / 恢复

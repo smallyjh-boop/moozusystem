@@ -61,10 +61,18 @@ type Client struct {
 	Clock        *clock.Clock
 	HTTP         *http.Client
 	netUp        atomic.Bool
+	// failedAt 最近一次连不上云端的时刻（start 起的纳秒，0 = 最近一次请求是通的），见 Reachable
+	failedAt atomic.Int64
+	start    time.Time
+	lastOKMs atomic.Int64
 }
 
+// unreachableFor 连不上云端后，多久内收银 / 钟房操作不再先等一次超时、直接按断网处理。
+// 期间租约心跳照常探测，任何一次请求成功立即恢复；没有心跳（未启用租约）时到期后重新尝试
+const unreachableFor = 30 * time.Second
+
 func New(base, tenant, store string, clk *clock.Clock, timeout time.Duration) *Client {
-	c := &Client{Base: strings.TrimRight(base, "/"), Tenant: tenant, Store: store, Clock: clk,
+	c := &Client{Base: strings.TrimRight(base, "/"), Tenant: tenant, Store: store, Clock: clk, start: time.Now(),
 		HTTP: &http.Client{Timeout: timeout}}
 	c.netUp.Store(true)
 	return c
@@ -73,6 +81,18 @@ func New(base, tenant, store string, clk *clock.Clock, timeout time.Duration) *C
 // SetNetUp 演练用：模拟断网 / 恢复
 func (c *Client) SetNetUp(up bool) { c.netUp.Store(up) }
 func (c *Client) NetUp() bool      { return c.netUp.Load() }
+
+// Reachable 现在值不值得先试云端：真实断网时每个请求都要等到超时，柜台不能每次操作都等
+func (c *Client) Reachable() bool {
+	if !c.netUp.Load() {
+		return false
+	}
+	at := c.failedAt.Load()
+	return at == 0 || time.Since(c.start)-time.Duration(at) > unreachableFor
+}
+
+// LastOKMs 最近一次与云端通信成功的时间（网关估算的云端毫秒；0 = 启动后还没通过）
+func (c *Client) LastOKMs() int64 { return c.lastOKMs.Load() }
 
 // EdgeSign 与后端 GatewayAuthenticator.sign 同一算法（租约接口）
 func EdgeSign(secret, gatewayID, storeID, leaseToken string, tsMs int64, method, uri string) string {
@@ -125,7 +145,12 @@ func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken 
 		h["X-Lease-Token"] = leaseToken
 		h["X-Gateway-Sign"] = EdgeSign(c.EdgeSecret, c.DeviceCode, c.Store, leaseToken, ts, method, u.Path)
 	}
-	return c.do(method, full, data, h)
+	raw, rtt, err := c.do(method, full, data, h)
+	// 只看交易 / 租约请求：设备长轮询的超时不代表断网
+	if errors.Is(err, ErrOffline) && c.netUp.Load() {
+		c.failedAt.Store(int64(time.Since(c.start)) + 1)
+	}
+	return raw, rtt, err
 }
 
 // Device 设备通道接口（POST /admin-api/device/channel/{path}），一机一密钥签名
@@ -182,6 +207,13 @@ func (c *Client) do(method, full string, data []byte, headers map[string]string)
 		// 请求进行中被"拔网线"：按断网处理，结果丢弃（幂等键保证重发安全）
 		return nil, rtt, ErrOffline
 	}
+	if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable ||
+		resp.StatusCode == http.StatusGatewayTimeout {
+		// 反向代理还在、后端连不上：对门店来说与断网相同（幂等键保证重发安全）
+		return nil, rtt, ErrOffline
+	}
+	c.failedAt.Store(0)
+	c.lastOKMs.Store(c.Clock.NowMs())
 	var r struct {
 		Code int             `json:"code"`
 		Data json.RawMessage `json:"data"`

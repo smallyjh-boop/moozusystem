@@ -26,13 +26,13 @@ func TestAnchorAndUUIDv7(t *testing.T) {
 }
 
 func TestRoomFee(t *testing.T) {
-	if RoomFee(6000, 0, 90*60_000) != 9000 {
+	if RoomFee(6000, RoomMinutes(0, 90*60_000_000)) != 9000 {
 		t.Fatal("1.5 小时 = 9000")
 	}
-	if RoomFee(100, 0, 59_999) != 0 || RoomMinutes(10, 0) != 0 {
+	if RoomFee(100, RoomMinutes(0, 59_999_999)) != 0 || RoomMinutes(10, 0) != 0 {
 		t.Fatal("不足一分钟按 0")
 	}
-	if RoomFee(70, 0, 60_000) != 1 { // 70/60 = 1.17 → 1
+	if RoomFee(70, RoomMinutes(0, 60_000_000)) != 1 { // 70/60 = 1.17 → 1
 		t.Fatal("四舍五入")
 	}
 }

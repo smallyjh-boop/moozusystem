@@ -62,3 +62,54 @@ CREATE TABLE IF NOT EXISTS moozu_bill (
     deleted                smallint     NOT NULL DEFAULT 0,
     CONSTRAINT pk_moozu_bill PRIMARY KEY (id)
 );
+
+CREATE TABLE IF NOT EXISTS moozu_bill_item (
+    id                bigint       NOT NULL,
+    tenant_id         bigint       NOT NULL,
+    store_id          bigint       NOT NULL,
+    bill_id           bigint       NOT NULL,
+    seq               int          NOT NULL,
+    item_type         varchar(16)  NOT NULL,
+    name              varchar(128) NOT NULL,
+    quantity          int          NOT NULL,
+    unit_price        bigint       NOT NULL,
+    amount            bigint       NOT NULL,
+    reverses_item_id  bigint       NULL,
+    ref_type          varchar(32)  NULL,
+    ref_id            bigint       NULL,
+    business_date     date         NOT NULL,
+    idempotency_key   varchar(64)  NOT NULL,
+    created_at_utc    timestamp(3) NOT NULL,
+    origin            varchar(16)  NOT NULL DEFAULT 'CLOUD',
+    creator           varchar(64)  NULL     DEFAULT '',
+    create_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater           varchar(64)  NULL     DEFAULT '',
+    update_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted           smallint     NOT NULL DEFAULT 0,
+    CONSTRAINT pk_moozu_bill_item PRIMARY KEY (id),
+    CONSTRAINT uk_moozu_bill_item_idem UNIQUE (tenant_id, store_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS moozu_bill_payment (
+    id                bigint       NOT NULL,
+    tenant_id         bigint       NOT NULL,
+    store_id          bigint       NOT NULL,
+    bill_id           bigint       NOT NULL,
+    method            varchar(16)  NOT NULL,
+    amount            bigint       NOT NULL,
+    status            varchar(16)  NOT NULL,
+    sv_account_id     bigint       NULL,
+    business_date     date         NOT NULL,
+    idempotency_key   varchar(64)  NOT NULL,
+    paid_at_utc       timestamp(3) NOT NULL,
+    origin            varchar(16)  NOT NULL DEFAULT 'CLOUD',
+    sv_member_id      bigint       NULL,
+    proxy_pay         boolean      NOT NULL DEFAULT false,
+    creator           varchar(64)  NULL     DEFAULT '',
+    create_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updater           varchar(64)  NULL     DEFAULT '',
+    update_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted           smallint     NOT NULL DEFAULT 0,
+    CONSTRAINT pk_moozu_bill_payment PRIMARY KEY (id),
+    CONSTRAINT uk_moozu_bill_payment_idem UNIQUE (tenant_id, store_id, idempotency_key)
+);

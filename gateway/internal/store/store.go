@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -68,6 +68,13 @@ CREATE TABLE IF NOT EXISTS printed_tickets(order_key TEXT NOT NULL, station TEXT
 CREATE INDEX IF NOT EXISTS svc_calls_session ON svc_calls(session_ref, call_type, at_ms);
 -- v4 员工令牌（只存摘要）：云端校验通过的员工登录令牌，断网时只认近期验过的
 CREATE TABLE IF NOT EXISTS staff_tokens(token_hash TEXT PRIMARY KEY, verified_at_ms INTEGER NOT NULL);
+-- v5 断网收银（H1）：占用段（房费按段计价，转房 / 并房各成一段；微秒 UTC，未结束为空）、并入会话 → 主会话、可抵扣的定金
+CREATE TABLE IF NOT EXISTS session_segments(session_ref TEXT NOT NULL, room_id INTEGER NOT NULL, room_type TEXT NOT NULL,
+  start_us INTEGER NOT NULL, end_us INTEGER);
+CREATE INDEX IF NOT EXISTS session_segments_ref ON session_segments(session_ref, start_us);
+CREATE TABLE IF NOT EXISTS session_merged(cloud_id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS session_deposits(reservation_id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL,
+  amount INTEGER NOT NULL, applied INTEGER NOT NULL DEFAULT 0);
 -- 目录缓存（服务项目、技师、菜单）：在线时定期从云端拉取，断网时只读
 CREATE TABLE IF NOT EXISTS catalog(kind TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at_ms INTEGER NOT NULL);
 `
@@ -87,10 +94,14 @@ func Open(dataDir string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("建表：%w", err)
 	}
-	// v3：呼叫渠道列（STAFF / GUEST，G3）。只加列，旧库补上
-	if err := addColumn(db, "svc_calls", "channel", "TEXT"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("加列：%w", err)
+	// 只加列，旧库补上：v3 呼叫渠道（STAFF / GUEST，G3）；v5 会员计价身份、明细的计价类型（冲销行 = 被冲销明细的类型）
+	for _, c := range [][3]string{{"svc_calls", "channel", "TEXT"}, {"sessions", "member_id", "INTEGER"},
+		{"sessions", "member_ok", "INTEGER NOT NULL DEFAULT 0"}, {"sessions", "member_level", "TEXT NOT NULL DEFAULT ''"},
+		{"items", "base_type", "TEXT"}} {
+		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("加列：%w", err)
+		}
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		db.Close()

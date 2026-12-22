@@ -69,7 +69,7 @@ func TestOfflineSettleCutsPowerAndReplays(t *testing.T) {
 	rm := relay.NewManager(db, func(ch relay.Change) { changes = append(changes, ch) })
 	sim := relay.NewSim(0)
 	rm.Add("relay-b", 100, sim)
-	p := New(db, c, clk, l, rm, Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}}, DefaultPerHour: 6000}, t.Logf)
+	p := New(db, c, clk, l, rm, Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}}, DefaultPerHour: 6000}, t.Logf)
 
 	c.SetNetUp(false) // 一开机就断网
 	open, err := p.Open(100, 2)
@@ -123,7 +123,7 @@ func TestOfflineWithoutLeaseRefused(t *testing.T) {
 	clk := clock.New()
 	c := cloud.New("http://127.0.0.1:1", "1", "2", clk, time.Second)
 	c.SetNetUp(false)
-	p := New(db, c, clk, nil, relay.NewManager(db, nil), Options{Rooms: []Room{{ID: 1, RoomType: "KTV"}}}, t.Logf)
+	p := New(db, c, clk, nil, relay.NewManager(db, nil), Options{AllowPlaceholder: true, Rooms: []Room{{ID: 1, RoomType: "KTV"}}}, t.Logf)
 	if _, err := p.Open(1, 1); err == nil || !strings.Contains(err.Error(), "租约") {
 		t.Fatalf("未启用租约不能离线营业：%v", err)
 	}

@@ -20,12 +20,13 @@
 |---|---|
 | `cmd/moozu-gateway` | 入口（`-config`、`-version`） |
 | `internal/config` | JSON 配置、默认值、校验（雪花编号可写字符串） |
-| `internal/clock` | 网关时间（云端锚点 + 单调时钟，不信系统时间）、UUIDv7、占位房费 |
+| `internal/clock` | 网关时间（云端锚点 + 单调时钟，不信系统时间）、UUIDv7、按小时房费 |
 | `internal/cloud` | 云端客户端：交易 / 租约（员工令牌 + `X-Gateway-*` 签名）、设备通道（一机一密钥 `X-Device-*` 签名）、断网开关 |
 | `internal/store` | SQLite 建表（收银、命令日志、继电器状态、上报缓冲、已处理事件、已知版本、上行缓冲） |
 | `internal/cmdlog` | 命令日志追加 / 校验 / 读取 |
 | `internal/lease` | 租约状态机 |
-| `internal/pos` | 收银：开台、加单、现金结账；离线白名单；重放与交还；开台本地合闸、结清本地分闸。钟房（`clockops.go`）与包房服务点单 / 呼叫（`svcops.go`）、目录缓存与云端镜像（`ops.go`） |
+| `internal/pos` | 会话镜像（`mirror.go`）、断网计价（`pricing.go`）、应收预估（`estimate.go`）；收银：开台、加单、现金结账；离线白名单；重放与交还；开台本地合闸、结清本地分闸。钟房（`clockops.go`）与包房服务点单 / 呼叫（`svcops.go`）、目录缓存与云端镜像（`ops.go`） |
+| `internal/rules` | 房费规则引擎（CEL + 决策表，与 Java `moozu-framework-rules` 跑同一份共享用例，用例以 Java 模块里的为唯一权威） |
 | `internal/relay`、`internal/printer` | 驱动接口、模拟实现、真实驱动（`relay.ModbusTCP`、`printer.TCP`） |
 | `internal/devicechan` | 设备通道客户端（见下） |
 | `internal/app` | 组装 + 本地接口 |
@@ -71,7 +72,8 @@
 | `GET /status` | 租约、设备通道、继电器、命令日志（待重放数、哈希链）、事件日志 |
 | `POST /pos/open` `{"roomId","guestCount"}` | 开台 |
 | `POST /pos/add-item` `{"sessionRef","itemType","name","quantity","unitPrice"}` | 加单（PRODUCT / SERVICE） |
-| `POST /pos/settle-cash` `{"sessionRef"}` | 现金结账 |
+| `POST /pos/settle-cash` `{"sessionRef"}` | 现金结账（可重复调用：已结清返回 `duplicate:true`，不再收款） |
+| `GET /pos/estimate?ref=` | 到此刻应收（不落库），`ref` = 会话引用或云端会话编号，见「断网收银」 |
 | `POST /debug/network` `{"up": false}` | 演练：断网 / 恢复 |
 | `/admin-api/clock/...`、`/admin-api/service/...` | 钟房与点单：与云端同路径的最小子集，见下节 |
 | `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` + 请求头 `X-Guest-Pass` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST；必须带断网点单凭证（见下「断网点单凭证」），`roomId` 可省略（按凭证里的包房） |
@@ -79,6 +81,51 @@
 | `GET /local/clock/confirm?token=` | 离线加钟顾客确认页（店内 Wi-Fi） |
 | `GET /local/clock/orders`、`GET /local/ops/sync` | 运维：本地钟单；立即拉目录 / 镜像云端未结会话 |
 | `GET /local/ops/printed-tickets` | 运维：出品单打印记录（点单键 + 档口、先打的来源 LOCAL / CLOUD、被跳过次数，G3） |
+
+## 断网收银（H1）
+
+**镜像全部未结会话**（`internal/pos/mirror.go`）：在线、持有租约且没有待重放命令时，每 `ops.catalogRefreshMs` 调一次云端
+`GET /admin-api/edge/sync/snapshot`（网关签名 + 当前租约令牌 + `edge:gateway:sync` 权限），一次返回本店全部未结会话（占用段、并入会话、明细、收款、
+会员计价身份、可抵扣定金、钟单、点单）、未完成呼叫、包房、计价配置与钟房配置，整体写进本地表。
+- 会话引用：经本网关开台的 = 开台幂等键（UUIDv7）；云端后台开的 = `c<云端会话编号>`。断网后两种会话一视同仁（加单、派钟、上下钟、加钟、点单、呼叫、结账）。
+- 云端已结 / 取消 / 转房 / 并房随下一次镜像同步到本地；快照不完整或请求失败时保留上次镜像，不会误关会话。
+- 取代原来逐会话拉详情的 `mirrorOpenSessions`；**后端要先升级**，旧后端没有快照接口时网关断网结账会报错（不会乱收钱）。
+
+**断网计价**（`internal/pos/pricing.go`）：与云端结账同一口径——占用段 + 商品金额 + 会员身份 → 门店绑定的已发布规则（`internal/rules`）→ 房费、折扣、低消补足；
+门店没绑定规则时按云端配置的每小时单价（云端也是这么算）。没同步到计价配置、规则网关解析不了、规则无法计价时，**拒绝结账并说明原因**，不用占位价。
+`pricing.allowPlaceholder: true` 才允许用本地 `defaultPerHour / perHour` 估算（演练 / 旧配置），结果标 `estimated`。
+
+`POS.EstimateDue(ref)` 返回 `roomFee,items,discount,minSpendTopUp,paid,deposit,due,remaining,estimated,reasons`：
+`due = roomFee + items − discount + minSpendTopUp`，`paid` 含可抵扣定金（`deposit`），`remaining` = 还需收的现金。
+
+**算不准 / 不能算的情况**（`estimated=true` + `reasons`，或直接拒绝）：
+
+| 情况 | 处理 |
+|---|---|
+| 会话绑定了会员 | 估算：等级折扣按最后一次同步的等级；次卡、优惠券、积分、储值断网不能用 |
+| 计价规则超过 24 小时没同步 | 估算：期间调价不反映 |
+| 断网前最后一次同步会话没成功（差 2 分钟以上） | 估算：云端后来的点单、收款可能没计入 |
+| 网关断网期间重启过（没有云端校时） | 估算：按本机系统时间计时 |
+| 用了占位价（`allowPlaceholder`） | 估算 |
+| 有没下钟的钟 | 预估里提示；**拒绝结账**（云端也会拒绝） |
+| 定金大于还需付金额 | 不抵扣、提示恢复后处理（云端也只能整笔抵扣） |
+| 从没同步到计价配置 / 规则不能识别 | **拒绝结账** |
+| 门店绑定了规则且并过房 | **拒绝结账**：规则引擎不接受重叠时段，云端目前同样结不了 |
+
+**没有标记、但可能有差异的**：最后一次镜像（默认 30 秒内）到断网之间云端的改动，以及断网到云端发现（心跳新鲜窗口）之间顾客 4G 的点单——网关不知道，恢复后按下面处理。
+
+**重放与差异**：镜像会话的命令按云端会话编号定位，幂等。店内已收的现金一律原样入账（云端 `OfflineBillService`）：
+- 结账应收不一致 → 以店内实收为准，差额写一条 `ADJUST` 明细，账单照常结清（否则包房会一直被占用、后面的离线单全部重放失败）；
+- 现金超出云端未付金额（断网期间云端已有人付过）→ 现金照样入账，多出部分写 `ADJUST` 明细，等店长核实退款；
+- 会话在云端已取消 / 并走等没法入账 → 命令标 REJECTED。
+以上都进每日对账（`EdgeOfflineReconcileCheck`）和防飞单异常事件（`OFFLINE_MISMATCH` / `OFFLINE_REJECTED`，重放完成立即登记）。
+
+**断网判定**：交易 / 租约请求连不上云端（含反向代理 502–504）后 30 秒内的操作直接按断网处理，不再每次等超时；任何一次请求成功立即恢复。
+
+**员工直连云端**：默认网关持有租约期间，员工在云端后台的开台 / 收银写入一律被拒（必须经网关）。云端设 `moozu.edge.staff-write-fresh-ms`（毫秒，大于心跳间隔，如 15000）后，
+网关心跳新鲜时放行、断网后照样拒绝。
+
+端到端：`backend/scripts/e2e/offline_cashier_e2e.py`（网关监听 0.0.0.0 + 口令，断网由代理真实切断）。
 
 ## 钟房与点单离线（E3）
 
@@ -92,7 +139,7 @@
 | 接口 | 在线 | 断网 |
 |---|---|---|
 | `POST /admin-api/clock/order/dispatch` | 转发（`idempotencyKey` = 网关钟单编号） | 点钟按指定技师；轮钟按网关本地队列（空闲、会做该项目、排队最早）；同一客位有未下钟的钟拒绝 |
-| `POST /admin-api/clock/order/start\|finish?orderId=`、技师端 `/clock/tech/report-start\|report-finish` | 转发 | 本地计时（到点 = 上钟 + 时长 ×（1 + 已确认加钟））；下钟按项目价 ×（1 + 加钟）记本地账单，技师回队尾 |
+| `POST /admin-api/clock/order/start\|finish?orderId=`、技师端 `/clock/tech/report-start\|report-finish` | 转发 | 本地计时（到点 = 上钟 + 时长 ×（1 + 已确认加钟））；下钟按项目价 ×（1 + 加钟）（提前下钟按门店配置 `clock.finish.earlyChargeMode`）记本地账单，技师回队尾 |
 | `POST /admin-api/clock/extension/request`、`/clock/tech/request-extension` | 转发（网关记住令牌摘要） | 网关生成一次性确认码（只存摘要）+ 店内确认页地址 `confirmUrl` |
 | `POST /admin-api/clock/customer/extension/confirm` `{"token"}` | 转发 | 顾客凭确认码在店内确认（有效期 `ops.extensionConfirmTtlMinutes`，与云端配置一致） |
 | `POST /admin-api/clock/rotation/work-status`、`/clock/tech/work-status` | 转发 | 本地排钟（上钟中不能改）|
@@ -138,10 +185,10 @@
 - **技师身份（断网）**：网关在线转发技师端请求时记住"登录令牌摘要 → 技师"；断网时只认见过的令牌，且只能报自己的钟。没见过的令牌请前台操作。
 - **加钟顾客确认（断网）**：确认码与云端令牌同格式，技师端照常出二维码，内容是网关确认页；顾客手机连店内 Wi-Fi 扫码确认。连不上店内 Wi-Fi 的顾客无法确认，加钟不生效、不计费（与云端"未确认不计费"一致）。恢复后重放"发起 + 确认"两条命令，云端按网关记录的确认时间确认，渠道 `GATEWAY`。
 - **到点提醒**：网关每秒检查本地进行中的钟，到点记事件并在 `ops.clockPrinter` 打印到点单（只提醒一次，加钟后重新计）。
-- **目录缓存与镜像**：在线且没有待重放命令时每 `ops.catalogRefreshMs` 拉取服务项目、技师与技能、排钟看板、门店菜单；并把云端未结会话上不是经网关写入的明细（顾客 4G 扫码点单等）、顾客在云端已确认的加钟镜像到本地，断网结账应收才完整。
+- **目录缓存与镜像**：在线且没有待重放命令时每 `ops.catalogRefreshMs` 拉取服务项目、技师与技能、排钟看板、门店菜单；并镜像全部未结会话（见「断网收银」）与顾客在云端已确认的加钟。
 - **命令与重放**：新命令类型 `CLOCK_DISPATCH / CLOCK_START / CLOCK_EXTEND / CLOCK_CONFIRM / CLOCK_FINISH / CLOCK_WORK / SVC_ORDER / SVC_CALL / SVC_CALL_DONE` 与收银命令写同一命令日志（同一哈希链、同一序号），恢复后一起按序上传；云端 `EdgeStoreOpsReplayer` 按网关记录的业务时间、幂等键重放（派钟按网关选定的技师与派钟类型，影响提成；点单不再打印、出品单标记 `gateway-offline`），下钟 / 点单金额与网关不一致标记 `amountMismatch` 进离线日报。重放成功后网关回填云端编号，本地明细键改为云端账单的键。
 - **前端切换到网关**：技师端 / 手表 / 收银台把接口基址指向网关（`http://<网关>:8090`），路径不变；小程序技师端可在本地存储 `moozu.apiBase` 设置基址（见 `frontend/miniapp/src/api/request.ts`）。注意 https 页面不能直接请求店内 http 网关（混合内容）：手表外壳 App / 店内平板用 http 页面或给网关配店内证书。
-- **不支持离线**：呼叫"接单"（`/service/call/accept`，断网时直接完成即可）、退钟（需授权）、撤回加钟、转房并房、存取酒、预订、挂账；不是经本网关开台的会话断网时不能派钟 / 点单。
+- **不支持离线**：呼叫"接单"（`/service/call/accept`，断网时直接完成即可）、退钟（需授权）、撤回加钟、转房并房、存取酒、预订、挂账；断网前没同步到网关的会话断网时不能派钟 / 点单。
 
 端到端：`backend/scripts/e2e/offline_clock_service_e2e.py`（见脚本头部，后端 48096 / 库 moozu_e3 / Redis 10）。
 
@@ -170,4 +217,4 @@ make linux-amd64 linux-arm64  # CGO_ENABLED=0 交叉编译到 bin/
 - 租约接口也改用设备密钥 / 证书认证（edge 的 `GatewayAuthenticator` 接受设备签名），去掉共享密钥和下发到网关的员工令牌。
 - 真实驱动：已做 Modbus TCP 继电器、网络 9100 打印机；未做 RS485 直连（Modbus RTU 串口）、USB 打印机（/dev/usb/lp0）、GB18030 转码；未在真机上验证。
 - NATS MQTT 通道（Go 侧订阅 `desired` 保留消息），HTTP 长轮询保留为降级。
-- 计价接 CEL 规则（`rules-poc/go`）；4G 下单排队转发；两级租约；命令日志链头定期上报云端。
+- 4G 下单排队转发；两级租约；命令日志链头定期上报云端。

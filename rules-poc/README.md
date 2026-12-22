@@ -5,7 +5,7 @@
 ## 目录（2026-12 起）
 
 - **正式 Java 实现**：`backend/moozu-framework-rules`（权威实现，云端用）。原 `rules-poc/java` 原型已废弃并删除源码，见 `java/README.md`。
-- **Go 实现**：`rules-poc/go`（门店网关用），算法与 Java 逐步对应。
+- **正式 Go 实现**：`gateway/internal/rules`（门店网关断网计价用，2026-12-22 由 `rules-poc/go` 移入，原目录已删除），算法与 Java 逐步对应。
 - **共享用例与规则（唯一权威副本）**：`backend/moozu-framework-rules/src/test/resources/rules-poc/`
   - `rules/rules.json`：正式规则：中国店房费 v1/v2、`cn-ktv-room-last`（低消策略 LAST）、美西店房费、技师提成 v1/v2
   - `rules/rules-malicious.json`：安全测试用的恶意/错误规则
@@ -16,7 +16,7 @@
 
 ```bash
 cd backend && mvn -B -o -pl moozu-framework-rules -am test   # 49 条共享用例 + 沙箱 / 低消策略单测
-cd rules-poc/go && go test ./...                             # 默认读上面的后端用例目录
+cd gateway && go test ./internal/rules/...                   # 默认读上面的后端用例目录
 ```
 
 - 用例目录可以覆盖：Java 用 `-Drules.poc.root=...`，Go 用 `RULES_POC_ROOT=...`。

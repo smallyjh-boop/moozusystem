@@ -131,6 +131,11 @@ public class BrandMemberService {
         return memberMapper.selectById(id);
     }
 
+    /** 批量取会员（查不到的不返回） */
+    public List<BrandMemberDO> getMembers(Collection<Long> ids) {
+        return ids.isEmpty() ? List.of() : memberMapper.selectByIds(ids);
+    }
+
     public BrandMemberDO validateMember(Long id) {
         BrandMemberDO member = id == null ? null : memberMapper.selectById(id);
         if (member == null) {

@@ -146,7 +146,9 @@ func upsertOrderFromCloud(tx *sql.Tx, co *cloudOrder, sessionRef string, dispatc
 		ref = fmt.Sprintf("cloud:%d", int64(co.ID))
 	}
 	if sessionRef == "" {
-		_ = tx.QueryRow(`SELECT ref FROM sessions WHERE cloud_id=?`, int64(co.SessionID)).Scan(&sessionRef)
+		if s := findSessionTx(tx, "", int64(co.SessionID)); s != nil {
+			sessionRef = s.Ref
+		}
 	}
 	at := int64(0)
 	if co.DispatchedAtUtc != nil {
@@ -155,7 +157,8 @@ func upsertOrderFromCloud(tx *sql.Tx, co *cloudOrder, sessionRef string, dispatc
 		at = *dispatchedAt
 	}
 	_, err := tx.Exec(`INSERT INTO clock_orders(`+orderCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
-		ON CONFLICT(ref) DO UPDATE SET cloud_id=excluded.cloud_id, status=excluded.status, extension_units=excluded.extension_units,
+		ON CONFLICT(ref) DO UPDATE SET cloud_id=excluded.cloud_id, status=excluded.status,
+		session_ref=CASE WHEN excluded.session_ref<>'' THEN excluded.session_ref ELSE session_ref END, extension_units=excluded.extension_units,
 		started_at_ms=excluded.started_at_ms, planned_end_ms=excluded.planned_end_ms, finished_at_ms=excluded.finished_at_ms,
 		bill_amount=excluded.bill_amount`,
 		ref, int64(co.ID), sessionRef, nullInt(int64(co.SessionID)), nullInt(int64(co.RoomID)), int64(co.SeatID),
@@ -245,7 +248,7 @@ func (p *POS) ClockDispatch(bearer string, r DispatchReq) (any, error) {
 		return nil, err
 	}
 	if s.Ref == "" {
-		return nil, perr(409, "该会话不是经本网关开台的，断网时不能派钟")
+		return nil, perr(409, "该会话断网前没有同步到网关，断网时不能派钟")
 	}
 	item, ok := p.item(int64(r.ItemID))
 	if !ok || item.Status != 0 {
@@ -263,7 +266,7 @@ func (p *POS) ClockDispatch(bearer string, r DispatchReq) (any, error) {
 	}
 	var busy int
 	_ = p.db.QueryRow(`SELECT COUNT(*) FROM clock_orders WHERE seat_id=? AND status IN ('DISPATCHED','IN_SERVICE')`, int64(r.SeatID)).Scan(&busy)
-	if busy > 0 {
+	if busy > 0 && !p.policy(p.db).SeatAllowConcurrent {
 		return nil, perr(409, "该客位还有未下钟的钟（网关本地）")
 	}
 	cmd := p.newOpCommand(CmdClockDispatch, key, true, s)
@@ -406,7 +409,7 @@ func (p *POS) ClockStart(bearer, orderKey string, techPath bool) (any, error) {
 	return orderView(p.findOrder(p.db, o.Ref), "OFFLINE"), nil
 }
 
-// ClockFinish 下钟：离线按项目价 ×（1 + 已确认加钟）记一行服务明细到本地账单（提成由云端重放时按规则计算）
+// ClockFinish 下钟：离线按项目价 ×（1 + 已确认加钟）（提前下钟按门店配置）记一行服务明细到本地账单（提成由云端重放时按规则计算）
 func (p *POS) ClockFinish(bearer, orderKey string, techPath bool) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -454,7 +457,7 @@ func (p *POS) ClockFinish(bearer, orderKey string, techPath bool) (any, error) {
 	if o.Status == orderFinished {
 		return orderView(o, "OFFLINE"), nil
 	}
-	if o.Status != orderInService {
+	if o.Status != orderInService || o.StartedAt == nil {
 		return nil, perr(409, "钟单状态 %s 不能下钟（请先上钟）", o.Status)
 	}
 	if o.SessionRef != "" {
@@ -462,8 +465,8 @@ func (p *POS) ClockFinish(bearer, orderKey string, techPath bool) (any, error) {
 			return nil, perr(409, "账单已结账，不能下钟（网关本地）")
 		}
 	}
-	amount := o.ItemPrice * int64(1+o.Units)
 	cmd := p.orderCommand(CmdClockFinish, o)
+	amount := clockBill(p.policy(p.db), o.ItemPrice, 1+o.Units, o.Duration, *o.StartedAt, cmd.OccurredAtMs)
 	cmd.ExpectedAmount = &amount
 	now := cmd.OccurredAtMs
 	if err := p.commitOp(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
@@ -622,7 +625,9 @@ func (p *POS) ClockExtend(bearer string, r ExtensionReq, techPath bool) (any, er
 		return nil, perr(409, "已有待顾客确认的加钟")
 	}
 	token := newConfirmToken()
-	applied := !p.ops.RequireCustomerConfirm
+	policy := p.policy(p.db)
+	applied := !policy.RequireCustomerConfirm
+	ttl := policy.ConfirmTTLMinutes * 60_000
 	cmd := p.orderCommand(CmdClockExtend, o)
 	cmd.IdempotencyKey, cmd.ExtensionRef, cmd.Units = key, key, r.Units
 	err := p.commitOp(cmd, cmdlog.Pending, func(tx *sql.Tx) error {
@@ -633,7 +638,7 @@ func (p *POS) ClockExtend(bearer string, r ExtensionReq, techPath bool) (any, er
 		}
 		if _, err := tx.Exec(`INSERT INTO clock_extensions(ref, cloud_id, order_ref, units, amount, status, token_hash, requested_at_ms,
 			expires_at_ms, resolved_at_ms, channel, offline) VALUES(?,NULL,?,?,?,?,?,?,?,?,?,1)`, key, o.Ref, r.Units,
-			o.ItemPrice*int64(r.Units), status, sha256Hex(token), now, now+p.ops.ExtensionConfirmTTL.Milliseconds(),
+			o.ItemPrice*int64(r.Units), status, sha256Hex(token), now, now+ttl,
 			map[bool]any{true: now, false: nil}[applied], map[bool]any{true: "AUTO", false: nil}[applied]); err != nil {
 			return err
 		}
@@ -645,7 +650,7 @@ func (p *POS) ClockExtend(bearer string, r ExtensionReq, techPath bool) (any, er
 	if err != nil {
 		return nil, err
 	}
-	p.log("离线发起加钟：钟单 %s 加 %d 个，确认码有效 %v", o.Ref, r.Units, p.ops.ExtensionConfirmTTL)
+	p.log("离线发起加钟：钟单 %s 加 %d 个，确认码有效 %d 分钟", o.Ref, r.Units, policy.ConfirmTTLMinutes)
 	return p.extensionView(key, token, "OFFLINE"), nil
 }
 

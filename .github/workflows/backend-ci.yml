@@ -145,24 +145,6 @@ jobs:
           path: backend/server.log
           retention-days: 7
 
-  rules-poc:
-    name: 规则引擎 Go 实现（与后端 moozu-framework-rules 共用共享用例）
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
-          cache-dependency-path: rules-poc/go/go.sum
-
-      # 共享用例的唯一权威副本：backend/moozu-framework-rules/src/test/resources/rules-poc
-      # Java 侧由上面的 backend 任务跑（moozu-framework-rules 的 SharedCasesTest）
-      - name: Go 规则测试
-        working-directory: rules-poc/go
-        run: go test ./...
-
   gateway:
     name: Go 门店网关（gateway/）
     runs-on: ubuntu-latest
@@ -175,6 +157,8 @@ jobs:
           go-version: '1.24'
           cache-dependency-path: gateway/go.sum
 
+      # 含规则引擎 Go 实现（internal/rules），共享用例的唯一权威副本在 backend/moozu-framework-rules/src/test/resources/rules-poc，
+      # Java 侧由上面的 backend 任务跑（SharedCasesTest）
       - name: 网关测试与交叉编译（linux/amd64、linux/arm64）
         working-directory: gateway
         run: |

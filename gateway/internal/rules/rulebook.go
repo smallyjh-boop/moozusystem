@@ -76,10 +76,16 @@ type RuleBook struct {
 	sets []*RuleSet
 }
 
+// parseHHMM 与 Java LocalTime.parse 一样接受 HH:MM 与 HH:MM:SS
 func parseHHMM(s string) (int, error) {
 	t, err := time.Parse("15:04", s)
 	if err != nil {
-		return 0, err
+		if t, err = time.Parse("15:04:05", s); err != nil {
+			return 0, err
+		}
+		if t.Second() != 0 {
+			return 0, fmt.Errorf("time %q must be on a whole minute", s)
+		}
 	}
 	return t.Hour()*60 + t.Minute(), nil
 }
@@ -89,30 +95,44 @@ var weekdays = map[string]time.Weekday{
 	"FRI": time.Friday, "SAT": time.Saturday, "SUN": time.Sunday,
 }
 
-// LoadRuleBook 从 JSON 文件加载。
+// LoadRuleBook 从 JSON 文件加载（共享用例用）。
 func LoadRuleBook(path string) (*RuleBook, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var doc struct {
-		RuleSets []*RuleSet `json:"ruleSets"`
+		RuleSets []json.RawMessage `json:"ruleSets"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	for _, rs := range doc.RuleSets {
+	return ParseRuleBook(doc.RuleSets)
+}
+
+// ParseRuleBook 由各版本的原文（云端已发布规则的 contentJson）组成规则库；任何一个版本不合法都报错。
+func ParseRuleBook(contents []json.RawMessage) (*RuleBook, error) {
+	book := &RuleBook{}
+	for _, c := range contents {
+		rs := &RuleSet{}
+		if err := json.Unmarshal(c, rs); err != nil {
+			return nil, err
+		}
 		if err := rs.init(); err != nil {
 			return nil, fmt.Errorf("%s v%d: %w", rs.RuleID, rs.Version, err)
 		}
+		book.sets = append(book.sets, rs)
 	}
-	return &RuleBook{sets: doc.RuleSets}, nil
+	return book, nil
 }
 
 func (rs *RuleSet) init() error {
 	t, err := time.Parse(time.RFC3339, rs.EffectiveFromRaw)
 	if err != nil {
-		return err
+		// Java OffsetDateTime.parse 允许省略秒
+		if t, err = time.Parse("2006-01-02T15:04Z07:00", rs.EffectiveFromRaw); err != nil {
+			return err
+		}
 	}
 	rs.effectiveFrom = t
 	if rs.MinChargePolicy == "" {
