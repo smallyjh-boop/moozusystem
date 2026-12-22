@@ -17,6 +17,7 @@ import cn.iocoder.yudao.module.trade.service.fee.RoomFeeCalculator;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import cn.iocoder.yudao.module.trade.service.sv.StoredValueService;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,6 +33,7 @@ import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.*;
 /**
  * 账单：明细只追加；结账时冻结应收；收款条件原子累加防超付；储值扣款与收款同一事务。门店级。
  */
+@Slf4j
 @Service
 public class BillService {
 
@@ -97,6 +99,10 @@ public class BillService {
     /** 扩展点：权益抵扣明细被冲销时归还（次卡、券、积分），见 BillBenefitService */
     @Resource
     private org.springframework.beans.factory.ObjectProvider<BillBenefitHandler> benefitHandlers;
+
+    /** 扩展点：开始 / 取消结账（预订定金自动抵扣） */
+    @Resource
+    private org.springframework.beans.factory.ObjectProvider<BillSettleHook> settleHooks;
 
     // ==================== 明细 ====================
 
@@ -238,7 +244,18 @@ public class BillService {
                 recordMemberVisit(bill.getId(), nowUtc);
             }
         });
-        return billMapper.selectById(bill.getId());
+        BillDO settling = billMapper.selectById(bill.getId());
+        if ("SETTLING".equals(settling.getStatus()) && settleHooks != null) {
+            for (BillSettleHook hook : settleHooks.orderedStream().toList()) {
+                try {
+                    hook.afterSettleStarted(settling, sessionGroup(sessionId));
+                } catch (RuntimeException e) {
+                    log.warn("[trade] 账单 {} 开始结账后的扩展处理失败（可人工处理）", bill.getId(), e);
+                }
+            }
+            return billMapper.selectById(bill.getId());
+        }
+        return settling;
     }
 
     /** 取消结账：未收款时回到消费中；本次追加的房费写冲销行 */
@@ -248,8 +265,11 @@ public class BillService {
             throw exception(BILL_NOT_EXISTS);
         }
         transactionTemplate.executeWithoutResult(status -> {
+            if (settleHooks != null) {
+                settleHooks.orderedStream().forEach(h -> h.beforeCancelSettle(bill));
+            }
             if (billMapper.cancelSettle(billId) != 1) {
-                throw exception(bill.getPaidAmount() > 0 ? BILL_HAS_PAYMENT : BILL_NOT_SETTLING);
+                throw exception(billMapper.selectById(billId).getPaidAmount() > 0 ? BILL_HAS_PAYMENT : BILL_NOT_SETTLING);
             }
             sessionMapper.updateStatus(bill.getSessionId(), RoomSessionService.SETTLING, RoomSessionService.OPEN);
             Set<Long> voided = itemMapper.selectListByBillIds(List.of(billId)).stream()

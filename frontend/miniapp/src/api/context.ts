@@ -48,6 +48,7 @@ export interface TechContext {
 const K_CUSTOMER = 'moozu.customer'
 const K_MEMBER = 'moozu.member'
 const K_TECH = 'moozu.tech'
+const K_BRAND = 'moozu.brand'
 
 export function getCustomer(): CustomerContext | null {
   const v = uni.getStorageSync(K_CUSTOMER)
@@ -57,6 +58,19 @@ export function getCustomer(): CustomerContext | null {
 export function setCustomer(ctx: CustomerContext | null) {
   if (ctx) uni.setStorageSync(K_CUSTOMER, ctx)
   else uni.removeStorageSync(K_CUSTOMER)
+}
+
+/**
+ * 当前品牌（租户）：不在包房里也能用的页面（预订）靠它。来源：预订入口参数 brand、扫过的包房码（最近一次为准）→
+ * 已有的包房 / 登录上下文 → 构建时的 VITE_BRAND_TENANT（单品牌小程序）。都没有返回 undefined
+ */
+export function getBrand(): Id | undefined {
+  const v = uni.getStorageSync(K_BRAND) as string
+  return v || getCustomer()?.tenantId || getMember()?.tenantId || import.meta.env.VITE_BRAND_TENANT || undefined
+}
+
+export function setBrand(tenantId: Id) {
+  uni.setStorageSync(K_BRAND, String(tenantId))
 }
 
 export function getMember(): MemberContext | null {

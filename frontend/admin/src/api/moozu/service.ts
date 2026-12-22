@@ -299,6 +299,10 @@ export interface ReservationViewVO {
     depositStatus: string
     depositMethod?: string
     depositPaymentRef?: string
+    /** STAFF 店员登记 / MINI_APP 顾客小程序自助 */
+    source?: string
+    /** 包房由系统到店前自动分配 */
+    roomAutoAssigned?: boolean
     sessionId?: Id
     releaseReason?: string
     remark?: string
@@ -515,3 +519,7 @@ export const chargeCorpBill = (data: {
   amount: number
   idempotencyKey: string
 }) => request.post({ url: '/service/corp/charge-bill', data })
+
+/** 顾客自助预订入口（品牌级）：H5 链接（未配置 H5 地址时为空）、小程序页面路径 */
+export const getReservationEntry = (): Promise<{ h5Url?: string; miniPath: string }> =>
+  request.get({ url: '/app/reservation/entry' })

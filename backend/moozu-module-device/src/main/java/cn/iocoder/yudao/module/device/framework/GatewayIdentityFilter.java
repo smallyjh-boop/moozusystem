@@ -42,6 +42,9 @@ import static cn.iocoder.yudao.module.device.enums.DeviceErrorCodes.DEVICE_AUTH_
 @RequiredArgsConstructor
 public class GatewayIdentityFilter extends OncePerRequestFilter {
 
+    /** 网关声明以网关身份访问的请求头（值 = 设备编号）。播放盒等设备也用 X-Device-* 签名头但各有自己的密钥，不能碰它们 */
+    public static final String HEADER_IDENTITY = "X-Gateway-Identity";
+
     /** 登录信息里的标记：值为网关设备编号，见 {@link GatewayPermissionService} */
     static final String INFO_KEY_GATEWAY = "moozuGateway";
 
@@ -69,7 +72,7 @@ public class GatewayIdentityFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return StrUtil.isBlank(request.getHeader(DeviceSignatureVerifier.HEADER_SIGN))
+        return StrUtil.isBlank(request.getHeader(HEADER_IDENTITY))
                 || request.getRequestURI().startsWith(CHANNEL_PREFIX);
     }
 
@@ -90,6 +93,9 @@ public class GatewayIdentityFilter extends OncePerRequestFilter {
                 verifier.verifyHttp(request, request.getInputStream().readAllBytes());
         if (!DeviceType.GATEWAY.name().equals(verified.device().getDeviceType())) {
             throw exception(DEVICE_AUTH_FAILED, "不是门店网关");
+        }
+        if (!verified.device().getDeviceCode().equals(request.getHeader(HEADER_IDENTITY))) {
+            throw exception(DEVICE_AUTH_FAILED, "网关编号与签名不一致");
         }
         if (!String.valueOf(verified.storeId()).equals(request.getHeader("store-id"))) {
             throw exception(DEVICE_AUTH_FAILED, "网关只能访问所属门店");

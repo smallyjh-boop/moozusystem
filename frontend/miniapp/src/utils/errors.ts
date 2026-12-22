@@ -28,6 +28,18 @@ const CODES: Record<number, string> = {
   1_110_001_003: 'errors.orderClosed',
   1_112_050_004: 'errors.couponNotMine',
   1_112_051_008: 'errors.couponMinSpend',
+  1_114_007_000: 'errors.reserveNeedPhone',
+  1_110_005_000: 'errors.reserveNotExists',
+  1_110_005_004: 'errors.reserveChanged',
+  1_110_005_020: 'errors.reserveDisabled',
+  1_110_005_021: 'errors.reserveSlot',
+  1_110_005_022: 'errors.reserveFull',
+  1_110_005_024: 'errors.reserveBlocked',
+  1_110_005_025: 'errors.reservePayUnavailable',
+  1_110_005_026: 'errors.reserveTooLate',
+  1_110_005_027: 'errors.reserveNotPayable',
+  1_110_005_023: 'errors.reserveLimit',
+  429: 'errors.tooMany',
   1_103_003_000: 'extension.notExists',
   1_103_003_001: 'extension.expired'
 }

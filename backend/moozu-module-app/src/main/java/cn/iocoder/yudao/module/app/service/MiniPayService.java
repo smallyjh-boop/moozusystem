@@ -107,14 +107,18 @@ public class MiniPayService {
             if (!bill.getId().equals(jo.order().getBillId())) {
                 throw exception(PAY_IDEMPOTENCY_CONFLICT);
             }
-            PrepayResult r = new PrepayResult();
-            r.setOrderNo(jo.order().getOrderNo());
-            r.setAmount(jo.order().getAmount());
-            r.setCurrency(jo.order().getCurrency());
-            r.setStatus(jo.order().getStatus());
-            r.setParams(jo.payParams());
-            return r;
+            return prepayResult(jo);
         });
+    }
+
+    static PrepayResult prepayResult(MoozuPayOrderService.JsapiOrder jo) {
+        PrepayResult r = new PrepayResult();
+        r.setOrderNo(jo.order().getOrderNo());
+        r.setAmount(jo.order().getAmount());
+        r.setCurrency(jo.order().getCurrency());
+        r.setStatus(jo.order().getStatus());
+        r.setParams(jo.payParams());
+        return r;
     }
 
     public OrderView get(RoomPrincipal p, String orderNo) {
@@ -140,23 +144,25 @@ public class MiniPayService {
      * 调试：模拟顾客付款成功（仅模拟通道）：模拟平台标记已付 → 生成签名回调 → 与真实回调同一入口处理。
      */
     public OrderView mockPaySuccess(RoomPrincipal p, String orderNo) {
+        return p.inStore(() -> mockNotify(requireOwn(p, orderNo)));
+    }
+
+    /** 模拟平台标记已付 → 签名回调 → 与真实回调同一入口（门店上下文；仅模拟通道） */
+    OrderView mockNotify(MoozuPayOrderDO o) {
         MockPayPlatform platform = appMockPayPlatformProvider.getIfAvailable();
         if (platform == null) {
             throw exception(PAY_NOTIFY_INVALID, "支付通道不是模拟通道");
         }
-        return p.inStore(() -> {
-            MoozuPayOrderDO o = requireOwn(p, orderNo);
-            MerchantCredential m = moozuPayMerchantService.resolveBySubMch(o.getChannel(), o.getStoreId(), o.getSubMchId());
-            if (platform.markPaid(o.getChannel(), m.subMchId(), o.getOrderNo())) {
-                String body = platform.notifyBody(o.getChannel(), m.subMchId(), o.getOrderNo());
-                moozuPayOrderService.handleNotify(o.getChannel(),
-                        Map.of(MockPayPlatform.SIGN_HEADER, MockPayPlatform.sign(m.secret(), body)), body);
-            }
-            return view(moozuPayOrderService.requireOrder(orderNo));
-        });
+        MerchantCredential m = moozuPayMerchantService.resolveBySubMch(o.getChannel(), o.getStoreId(), o.getSubMchId());
+        if (platform.markPaid(o.getChannel(), m.subMchId(), o.getOrderNo())) {
+            String body = platform.notifyBody(o.getChannel(), m.subMchId(), o.getOrderNo());
+            moozuPayOrderService.handleNotify(o.getChannel(),
+                    Map.of(MockPayPlatform.SIGN_HEADER, MockPayPlatform.sign(m.secret(), body)), body);
+        }
+        return view(moozuPayOrderService.requireOrder(o.getOrderNo()));
     }
 
-    private static OrderView view(MoozuPayOrderDO o) {
+    static OrderView view(MoozuPayOrderDO o) {
         OrderView v = new OrderView();
         v.setOrderNo(o.getOrderNo());
         v.setAmount(o.getAmount());

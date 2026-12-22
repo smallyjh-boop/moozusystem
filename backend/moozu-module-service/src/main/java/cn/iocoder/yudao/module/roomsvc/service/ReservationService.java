@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.roomsvc.service;
 
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.member.dal.dataobject.BrandMemberDO;
@@ -14,18 +15,25 @@ import cn.iocoder.yudao.module.roomsvc.dal.mysql.ReservationLockMapper;
 import cn.iocoder.yudao.module.roomsvc.dal.mysql.ReservationMapper;
 import cn.iocoder.yudao.module.roomsvc.framework.SvcConfigKeys;
 import cn.iocoder.yudao.module.roomsvc.service.deposit.DepositPaymentGateway;
+import cn.iocoder.yudao.module.roomsvc.service.deposit.OnlineDepositRefunder;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
+import cn.iocoder.yudao.module.store.enums.RoomTypeEnum;
 import cn.iocoder.yudao.module.store.service.config.MoozuConfigService;
 import cn.iocoder.yudao.module.store.service.store.BusinessDayUtils;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
+import cn.iocoder.yudao.module.trade.dal.dataobject.RoomOccupancyDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.RoomSessionDO;
+import cn.iocoder.yudao.module.trade.dal.mysql.RoomOccupancyMapper;
+import cn.iocoder.yudao.module.trade.service.TradeOrigin;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.service.bill.BillSettleHook;
 import cn.iocoder.yudao.module.trade.service.session.RoomSessionService;
 import jakarta.annotation.Resource;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -36,9 +44,12 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.roomsvc.enums.SvcErrorCodes.*;
@@ -52,8 +63,9 @@ import static cn.iocoder.yudao.module.roomsvc.enums.SvcErrorCodes.*;
  * （btree_gist：tenant、store、room 相等 且 tsrange 重叠，仅 BOOKED / ARRIVED）兜底。
  * 超时释放为惰性：建预订、查列表、房态、到店时先执行一次条件更新（BOOKED 且保留时间已过 → NO_SHOW）。
  */
+@Slf4j
 @Service
-public class ReservationService {
+public class ReservationService implements BillSettleHook {
 
     public static final String PAY_METHOD_DEPOSIT = "RSV_DEPOSIT";
     public static final String DEPOSIT_CASH = "CASH";
@@ -83,6 +95,10 @@ public class ReservationService {
     private TransactionTemplate transactionTemplate;
     @Resource
     private ObjectProvider<DepositPaymentGateway> depositGateways;
+    @Resource
+    private ObjectProvider<OnlineDepositRefunder> onlineDepositRefunders;
+    @Resource
+    private RoomOccupancyMapper svcRoomOccupancyMapper;
 
     @Data
     public static class ReservationView {
@@ -139,8 +155,9 @@ public class ReservationService {
                 || Duration.between(startUtc, endUtc).toMinutes() > maxHours * 60L) {
             throw exception(RESERVATION_TIME_INVALID, maxHours);
         }
-        ensureLockRow();
         ReservationDO r = new ReservationDO();
+        r.setSource(ReservationDO.SOURCE_STAFF);
+        r.setBookedAtUtc(now);
         r.setReservationNo(SvcContext.newNo("R", SvcContext.toLocal(store, startUtc).toLocalDate()));
         r.setRoomId(cmd.roomId());
         r.setRoomType(roomType);
@@ -160,25 +177,57 @@ public class ReservationService {
         r.setOperatorUserId(operator);
         r.setIdempotencyKey(idempotencyKey);
         String type = roomType;
+        ReservationDO saved = insertLocked(r, () -> {
+            if (cmd.roomId() != null) {
+                yieldAutoAssigned(cmd.roomId(), startUtc, endUtc, null);
+            }
+            checkAvailability(type, cmd.roomId(), startUtc, endUtc, null);
+        });
+        return view(saved);
+    }
+
+    /**
+     * 落库（店员登记、线上预订共用）：持门店预订锁，同一门店建预订串行，check 里的容量检查读到的就是最终状态；
+     * 幂等键撞上时返回先到的那一单。
+     */
+    ReservationDO insertLocked(ReservationDO r, Runnable check) {
+        ensureLockRow();
         try {
             transactionTemplate.executeWithoutResult(tx -> {
-                // 门店预订锁：同一门店建预订串行，容量检查读到的就是最终状态
-                if (reservationLockMapper.lock() != 1) {
-                    throw new IllegalStateException("门店预订锁行不存在");
+                lockStore();
+                if (reservationMapper.selectByIdempotencyKey(r.getIdempotencyKey()) != null) {
+                    throw new DuplicateKeyException("预订幂等键已存在");
                 }
-                checkAvailability(type, cmd.roomId(), startUtc, endUtc, null);
+                check.run();
                 reservationMapper.insert(r);
             });
         } catch (DuplicateKeyException e) {
-            ReservationDO winner = reservationMapper.selectByIdempotencyKey(idempotencyKey);
+            ReservationDO winner = reservationMapper.selectByIdempotencyKey(r.getIdempotencyKey());
             if (winner != null) {
-                return view(winner);
+                return winner;
             }
             throw exception(ORDER_IDEMPOTENCY_CONFLICT);
         } catch (DataAccessException e) {
             throw translateExclusion(e);
         }
-        return view(reservationMapper.selectById(r.getId()));
+        return reservationMapper.selectById(r.getId());
+    }
+
+    /** 取得本门店预订锁（事务内，持有到事务结束）；锁行须已存在（{@link #ensureLockRow}） */
+    void lockStore() {
+        if (reservationLockMapper.lock() != 1) {
+            throw new IllegalStateException("门店预订锁行不存在");
+        }
+    }
+
+    /** 店员指定要用某间房：把这段时间里系统自动分到这间房的预订让出来（随后会自动另分一间） */
+    private void yieldAutoAssigned(Long roomId, LocalDateTime startUtc, LocalDateTime endUtc, Long excludeId) {
+        for (ReservationDO x : reservationMapper.selectActiveOverlapping(startUtc, endUtc)) {
+            if (roomId.equals(x.getRoomId()) && Boolean.TRUE.equals(x.getRoomAutoAssigned()) && !x.getId().equals(excludeId)
+                    && ReservationDO.BOOKED.equals(x.getStatus())) {
+                reservationMapper.yieldAutoAssigned(x.getId());
+            }
+        }
     }
 
     /**
@@ -199,7 +248,7 @@ public class ReservationService {
         }
     }
 
-    private void ensureLockRow() {
+    void ensureLockRow() {
         if (reservationLockMapper.selectForStore() != null) {
             return;
         }
@@ -216,6 +265,8 @@ public class ReservationService {
 
     /** BOOKED 且保留时间已过 → NO_SHOW（爽约）；返回释放条数 */
     public int releaseOverdue() {
+        // 先释放到期未付定金的（不算爽约），再处理超过保留时间的
+        reservationMapper.releaseUnpaid(svcContext.nowUtc());
         return reservationMapper.releaseOverdue(svcContext.nowUtc(),
                 configService.getBool(SvcConfigKeys.RESERVATION_FORFEIT_ON_NO_SHOW));
     }
@@ -224,7 +275,8 @@ public class ReservationService {
 
     /**
      * 到店：先开台（幂等键 rsv:预订编号），再条件更新预订 BOOKED → ARRIVED；重试安全（同一会话）。
-     * 只订房型的必须指定包房（房型一致）。包房正被散客占用时开台失败（交易模块 ROOM_OCCUPIED），预订不变。
+     * 没指定包房时：预订已有包房就用它；只订房型的（或系统自动分的房正被占用）自动挑一间同房型空闲包房，挑不到才要求指定。
+     * 包房正被散客占用时开台失败（交易模块 ROOM_OCCUPIED），预订不变。
      */
     public ReservationView arrive(Long reservationId, Long roomId, Integer guestCount) {
         releaseOverdue();
@@ -239,6 +291,13 @@ public class ReservationService {
             throw exception(RESERVATION_STATUS_INVALID, r.getStatus(), "到店");
         }
         Long targetRoomId = roomId != null ? roomId : r.getRoomId();
+        if (roomId == null && (targetRoomId == null || Boolean.TRUE.equals(r.getRoomAutoAssigned()))) {
+            Set<Long> occupied = occupiedRoomIds();
+            if (targetRoomId == null || occupied.contains(targetRoomId)) {
+                Long picked = pickRoom(r, occupied);
+                targetRoomId = picked != null ? picked : targetRoomId;
+            }
+        }
         if (targetRoomId == null) {
             throw exception(RESERVATION_ROOM_REQUIRED);
         }
@@ -250,15 +309,21 @@ public class ReservationService {
             throw exception(RESERVATION_ROOM_TYPE_MISMATCH, room.getRoomType(), r.getRoomType());
         }
         int guests = guestCount != null && guestCount > 0 ? guestCount : r.getGuestCount();
-        // 改派到别的包房：先查该包房这个时段有没有别人的预订（排他约束兜底）
-        if (!targetRoomId.equals(r.getRoomId()) && reservationMapper.selectActiveOverlapping(r.getStartUtc(), r.getEndUtc()).stream()
-                .anyMatch(x -> !x.getId().equals(r.getId()) && targetRoomId.equals(x.getRoomId()))) {
+        // 改派到别的包房：系统自动分的先让出，再查该包房这个时段有没有别人的预订（排他约束兜底）
+        Long target = targetRoomId;
+        if (!target.equals(r.getRoomId())) {
+            yieldAutoAssigned(target, r.getStartUtc(), r.getEndUtc(), r.getId());
+        }
+        if (!target.equals(r.getRoomId()) && reservationMapper.selectActiveOverlapping(r.getStartUtc(), r.getEndUtc()).stream()
+                .anyMatch(x -> !x.getId().equals(r.getId()) && target.equals(x.getRoomId()))) {
             throw exception(RESERVATION_ROOM_CONFLICT);
         }
         // 开台（幂等键 rsv:预订编号，重试得到同一会话）；开台自带事务，失败（如包房被散客占用）时预订不变
         Long sessionId = roomSessionService.open(targetRoomId, guests, r.getMemberId(), "rsv:" + r.getId());
+        // 重试时会话可能早已开在另一间（上次开台成功、更新预订前中断）：以会话实际占用的包房为准
+        Long openedRoomId = svcSessionResolver.currentRoomId(sessionId);
         try {
-            if (reservationMapper.arrive(r.getId(), targetRoomId, sessionId, svcContext.nowUtc()) != 1) {
+            if (reservationMapper.arrive(r.getId(), openedRoomId != null ? openedRoomId : target, sessionId, svcContext.nowUtc()) != 1) {
                 ReservationDO latest = reservationMapper.selectById(r.getId());
                 if (ReservationDO.ARRIVED.equals(latest.getStatus()) && sessionId.equals(latest.getSessionId())) {
                     return view(latest);
@@ -280,6 +345,11 @@ public class ReservationService {
      * 未付的定金作废（NONE）。
      */
     public ReservationView cancel(Long reservationId, String reason, Boolean refundDeposit) {
+        return cancel(reservationId, reason, refundDeposit, ReservationDO.CANCEL_STAFF);
+    }
+
+    /** @param cancelType 谁取消的（{@link ReservationDO#CANCEL_CUSTOMER} 等，写在预订上，顾客看到的是它而不是原因原文） */
+    ReservationView cancel(Long reservationId, String reason, Boolean refundDeposit, String cancelType) {
         ReservationDO r = validate(reservationId);
         if (refundDeposit == null) {
             // 前台没指定：按配置 service.reservation.freeCancelMinutes（默认 0 = 一律退）
@@ -299,17 +369,26 @@ public class ReservationService {
             depositStatus = ReservationDO.DEPOSIT_NONE;
         }
         String finalStatus = depositStatus;
-        transactionTemplate.executeWithoutResult(tx -> {
+        boolean done = Boolean.TRUE.equals(transactionTemplate.execute(tx -> {
             if (reservationMapper.cancel(r.getId(), svcContext.nowUtc(), StrUtil.blankToDefault(reason, "顾客取消"), finalStatus) != 1) {
-                throw exception(RESERVATION_STATUS_INVALID, reservationMapper.selectById(r.getId()).getStatus(), "取消");
+                return false;
             }
-            if (ReservationDO.DEPOSIT_REFUNDED.equals(finalStatus) && !DEPOSIT_CASH.equals(r.getDepositMethod())) {
-                DepositPaymentGateway gateway = depositGateways.getIfAvailable();
-                if (gateway != null) {
-                    gateway.refund(r.getDepositPaymentRef(), r.getDepositAmount(), r.getCurrency());
-                }
+            reservationMapper.setCancelType(r.getId(), cancelType);
+            if (ReservationDO.DEPOSIT_REFUNDED.equals(finalStatus)) {
+                refundInTransaction(r, "取消预订退定金");
             }
-        });
+            return true;
+        }));
+        if (!done) {
+            ReservationDO latest = reservationMapper.selectById(r.getId());
+            if (ReservationDO.BOOKED.equals(latest.getStatus()) && !latest.getDepositStatus().equals(r.getDepositStatus())) {
+                return cancel(reservationId, reason, true, cancelType); // 取消的同时定金刚到账：退回
+            }
+            throw exception(RESERVATION_STATUS_INVALID, latest.getStatus(), "取消");
+        }
+        if (ReservationDO.DEPOSIT_REFUNDED.equals(finalStatus)) {
+            refundAfterCommit(r);
+        }
         return view(reservationMapper.selectById(r.getId()));
     }
 
@@ -362,14 +441,64 @@ public class ReservationService {
             a.setOccurredAtUtc(now);
             a.setOperatorUserId(operator);
             reservationAuditMapper.insert(a);
-            if (ReservationDO.DEPOSIT_REFUNDED.equals(depositAfter) && !DEPOSIT_CASH.equals(r.getDepositMethod())) {
-                DepositPaymentGateway gateway = depositGateways.getIfAvailable();
-                if (gateway != null) {
-                    gateway.refund(r.getDepositPaymentRef(), r.getDepositAmount(), r.getCurrency());
-                }
+            if (ReservationDO.DEPOSIT_REFUNDED.equals(depositAfter)) {
+                refundInTransaction(r, "预订未到店，按门店规则退定金");
             }
         });
+        if (ReservationDO.DEPOSIT_REFUNDED.equals(depositAfter)) {
+            refundAfterCommit(r);
+        }
         return view(reservationMapper.selectById(r.getId()));
+    }
+
+    /** 退定金（预订状态变更的事务内）：现金当面退；小程序付的登记原路退款（提交后再调通道）；其余走定金通道扩展点 */
+    private void refundInTransaction(ReservationDO r, String why) {
+        if (DEPOSIT_CASH.equals(r.getDepositMethod())) {
+            return;
+        }
+        OnlineDepositRefunder refunder = onlineRefunder(r);
+        if (refunder != null) {
+            refunder.begin(r.getDepositPaymentRef(), why);
+            return;
+        }
+        DepositPaymentGateway gateway = depositGateways.getIfAvailable();
+        if (gateway != null) {
+            gateway.refund(r.getDepositPaymentRef(), r.getDepositAmount(), r.getCurrency());
+        }
+    }
+
+    private void refundAfterCommit(ReservationDO r) {
+        OnlineDepositRefunder refunder = onlineRefunder(r);
+        if (refunder != null) {
+            refunder.run(r.getDepositPaymentRef());
+        }
+    }
+
+    private OnlineDepositRefunder onlineRefunder(ReservationDO r) {
+        return onlineDepositRefunders == null || r.getDepositMethod() == null ? null : onlineDepositRefunders.orderedStream()
+                .filter(x -> x.supports(r.getDepositMethod())).findFirst().orElse(null);
+    }
+
+    /**
+     * 自动退回已结束预订里没用掉的线上定金（定时任务）：爽约且门店设为不没收的；到店消费低于定金、没能抵扣的；误开台取消的。
+     * 现金定金仍由门店当面退。
+     */
+    public int refundLeftDeposits(String depositMethod) {
+        int n = 0;
+        for (ReservationDO r : reservationMapper.selectLeftOnlineDeposits(depositMethod)) {
+            boolean won = Boolean.TRUE.equals(transactionTemplate.execute(tx -> {
+                if (reservationMapper.refundLeftDeposit(r.getId()) != 1) {
+                    return false;
+                }
+                refundInTransaction(r, "预订已结束，未抵扣的定金原路退回");
+                return true;
+            }));
+            if (won) {
+                refundAfterCommit(r);
+                n++;
+            }
+        }
+        return n;
     }
 
     /** 爽约时的定金状态：已收 → 没收 / 退回（按配置）；待支付 → 作废；其余不变 */
@@ -454,7 +583,139 @@ public class ReservationService {
      */
     public BillPaymentDO applyDeposit(Long reservationId, Long billId, String idempotencyKey) {
         ReservationDO r = validate(reservationId);
+        if (ReservationDO.DEPOSIT_APPLIED.equals(r.getDepositStatus())) {
+            // 开始结账时已自动抵扣到这张账单：返回那笔收款，不报错（前台 / 网关照旧再点一次抵扣也没关系）
+            BillPaymentDO auto = autoAppliedPayment(billId, r.getId());
+            if (auto != null) {
+                return auto;
+            }
+        }
         return billService.payWithExtension(billId, PAY_METHOD_DEPOSIT, r.getDepositAmount(), r.getId(), idempotencyKey);
+    }
+
+    // ==================== 定金自动抵扣（开始 / 取消结账扩展点） ====================
+
+    private static String autoApplyPrefix(Long reservationId) {
+        return "rsv-dep:" + reservationId + ":";
+    }
+
+    /** 本账单上仍有效（未撤销）的自动抵扣收款 */
+    private BillPaymentDO autoAppliedPayment(Long billId, Long reservationId) {
+        List<BillPaymentDO> payments = billService.getPayments(billId);
+        return payments.stream().filter(p -> PAY_METHOD_DEPOSIT.equals(p.getMethod()) && p.getAmount() > 0
+                        && StrUtil.startWith(p.getIdempotencyKey(), autoApplyPrefix(reservationId)))
+                .filter(p -> payments.stream().noneMatch(x -> reversalKey(p).equals(x.getIdempotencyKey())))
+                .findFirst().orElse(null);
+    }
+
+    private static String reversalKey(BillPaymentDO p) {
+        return "rsv-undo:" + p.getId();
+    }
+
+    /**
+     * 开始结账后自动抵扣已收定金（云端直连的结账；网关转发 / 离线重放由网关自己抵扣）。
+     * 定金必须整额抵：待付不足定金时不抵（线上定金随后自动原路退回）。
+     */
+    @Override
+    public void afterSettleStarted(BillDO bill, List<Long> sessionIds) {
+        if (TradeOrigin.get() != null && !TradeOrigin.CLOUD.equals(TradeOrigin.get())) {
+            return;
+        }
+        for (ReservationDO r : reservationMapper.selectListBySessions(sessionIds)) {
+            if (!ReservationDO.ARRIVED.equals(r.getStatus()) || !ReservationDO.DEPOSIT_PAID.equals(r.getDepositStatus())) {
+                continue;
+            }
+            BillDO now = billService.getBill(bill.getId());
+            if (!"SETTLING".equals(now.getStatus()) || now.getAmountDue() - now.getPaidAmount() < r.getDepositAmount()) {
+                continue;
+            }
+            int seq = billService.getPayments(bill.getId()).size();
+            billService.payWithExtension(bill.getId(), PAY_METHOD_DEPOSIT, r.getDepositAmount(), r.getId(),
+                    autoApplyPrefix(r.getId()) + seq);
+        }
+    }
+
+    /** 取消结账：账单上只有自动抵扣的定金时先撤回（定金恢复为已收，下次结账再抵），否则不动（照旧提示已有收款） */
+    @Override
+    public void beforeCancelSettle(BillDO bill) {
+        List<BillPaymentDO> payments = billService.getPayments(bill.getId());
+        if (payments.stream().filter(p -> !PAY_METHOD_DEPOSIT.equals(p.getMethod())).mapToLong(BillPaymentDO::getAmount).sum() != 0) {
+            return;
+        }
+        for (ReservationDO r : reservationMapper.selectListBySessions(billService.getSessionGroup(bill.getSessionId()))) {
+            BillPaymentDO p = autoAppliedPayment(bill.getId(), r.getId());
+            if (p != null && ReservationDO.DEPOSIT_APPLIED.equals(r.getDepositStatus())
+                    && billService.reversePayment(p.getId(), p.getAmount(), null, reversalKey(p)) != null) {
+                reservationMapper.unapplyDeposit(r.getId());
+            }
+        }
+    }
+
+    // ==================== 自动分房 ====================
+
+    /** 正被占用的包房（含并房、转房后的实际占用） */
+    Set<Long> occupiedRoomIds() {
+        return svcRoomOccupancyMapper.selectList(new LambdaQueryWrapperX<RoomOccupancyDO>()
+                .isNotNull(RoomOccupancyDO::getActiveRoomId)).stream().map(RoomOccupancyDO::getRoomId).collect(Collectors.toSet());
+    }
+
+    /**
+     * 到店前自动分房（定时任务）："预订将至"时间内（service.reservation.soonMinutes）还没有包房的预订分一间同房型空房，
+     * 房态随即显示"预订将至"；系统分的房被别人占用或停用时换一间；没有空房就等下一次。
+     */
+    public int autoAssign() {
+        LocalDateTime now = svcContext.nowUtc();
+        int soon = configService.getInt(SvcConfigKeys.RESERVATION_SOON_MINUTES);
+        List<ReservationDO> due = reservationMapper.selectBookedStartingBefore(now.plusMinutes(soon)).stream()
+                .filter(r -> r.getHoldUntilUtc().isAfter(now)
+                        && (r.getRoomId() == null || Boolean.TRUE.equals(r.getRoomAutoAssigned())))
+                .sorted(Comparator.comparing(ReservationDO::getStartUtc).thenComparing(ReservationDO::getId)).toList();
+        if (due.isEmpty()) {
+            return 0;
+        }
+        Set<Long> occupied = occupiedRoomIds();
+        int n = 0;
+        for (ReservationDO r : due) {
+            if (r.getRoomId() != null && !occupied.contains(r.getRoomId())) {
+                RoomDO room = roomMapper.selectById(r.getRoomId());
+                if (room != null && Integer.valueOf(0).equals(room.getStatus())) {
+                    continue;
+                }
+            }
+            Long picked = pickRoom(r, occupied);
+            if (picked == null) {
+                continue;
+            }
+            try {
+                n += reservationMapper.autoAssignRoom(r.getId(), picked);
+            } catch (DataAccessException e) {
+                // 排他约束：同一时刻别人把这间房订了，下一次再分
+                log.debug("[service] 预订 {} 自动分房撞上别的预订", r.getId());
+            }
+        }
+        return n;
+    }
+
+    /** 挑一间：同房型、正常、没人用、这段时间没有别的预订；坐得下的优先，再按客位少、排序靠前 */
+    private Long pickRoom(ReservationDO r, Set<Long> occupied) {
+        Set<Long> reserved = reservationMapper.selectActiveOverlapping(r.getStartUtc(), r.getEndUtc()).stream()
+                .filter(x -> !x.getId().equals(r.getId()) && x.getRoomId() != null).map(ReservationDO::getRoomId)
+                .collect(Collectors.toSet());
+        return roomMapper.selectList().stream()
+                .filter(x -> r.getRoomType().equals(x.getRoomType()) && Integer.valueOf(0).equals(x.getStatus())
+                        && !occupied.contains(x.getId()) && !reserved.contains(x.getId()))
+                .min(Comparator.comparing((RoomDO x) -> seats(x) < r.getGuestCount()).thenComparing(ReservationService::seats)
+                        .thenComparing(x -> x.getSort() == null ? 0 : x.getSort()).thenComparing(RoomDO::getId))
+                .map(RoomDO::getId).orElse(null);
+    }
+
+    /**
+     * 最多能接几位：客位数是做足疗的位子，不是包房能坐的人数，所以只有纯足疗房（一人一位）按它限制；
+     * K歌房、K歌+足疗房坐得下多少人系统没有登记，视为不限。
+     */
+    static int seats(RoomDO room) {
+        return !RoomTypeEnum.SPA.name().equals(room.getRoomType()) || room.getSeatCount() == null || room.getSeatCount() <= 0
+                ? Integer.MAX_VALUE : room.getSeatCount();
     }
 
     /** 收款扩展点回调（收款事务内）：预订必须已到店、定金已收、账单是预订开台的会话（或其并入目标）的账单 */
@@ -541,7 +802,7 @@ public class ReservationService {
         return v;
     }
 
-    private ReservationDO validate(Long id) {
+    ReservationDO validate(Long id) {
         ReservationDO r = id == null ? null : reservationMapper.selectById(id);
         if (r == null) {
             throw exception(RESERVATION_NOT_EXISTS);

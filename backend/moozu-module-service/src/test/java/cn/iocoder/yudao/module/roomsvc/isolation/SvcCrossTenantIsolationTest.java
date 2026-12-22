@@ -473,6 +473,42 @@ class SvcCrossTenantIsolationTest extends BaseDbUnitTest {
         assertEquals(WineDepositDO.DISPOSED, raw("moozu_svc_wine", ownId).get("status"));
     }
 
+    /** 线上预订（I1）的手写更新与查询：别的门店 / 品牌的行改不到、查不到；跨门店统计仍只在本租户 */
+    @Test
+    void onlineReservationCustomMethods() {
+        jdbc.update("UPDATE moozu_svc_reservation SET account_id = 77, source = 'MINI_APP', room_auto_assigned = TRUE");
+        long own = s(T1, 2);
+        Long ownId = row("moozu_svc_reservation", own);
+        for (long other : others(own)) {
+            Long id = row("moozu_svc_reservation", other);
+            assertEquals(0, in(T1, own, () -> reservationMapper.autoAssignRoom(id, 1L)));
+            assertEquals(0, in(T1, own, () -> reservationMapper.yieldAutoAssigned(id)));
+            assertEquals(0, in(T1, own, () -> reservationMapper.advanceNotice(id, "", "BOOKED", "BOOKED")));
+            jdbc.update("UPDATE moozu_svc_reservation SET status = 'NO_SHOW' WHERE id = ?", id);
+            assertEquals(0, in(T1, own, () -> reservationMapper.refundLeftDeposit(id)));
+            jdbc.update("UPDATE moozu_svc_reservation SET status = 'ARRIVED', deposit_status = 'APPLIED' WHERE id = ?", id);
+            assertEquals(0, in(T1, own, () -> reservationMapper.unapplyDeposit(id)));
+            jdbc.update("UPDATE moozu_svc_reservation SET status = 'CANCELLED', cancel_type = 'UNPAID', deposit_status = 'NONE' WHERE id = ?", id);
+            assertEquals(0, in(T1, own, () -> reservationMapper.setCancelType(id, "STAFF")));
+            assertEquals(0, in(T1, own, () -> reservationMapper.reviveUnpaid(id, "WECHAT", "x", T0)));
+            jdbc.update("UPDATE moozu_svc_reservation SET status = 'BOOKED', deposit_status = 'PENDING', pay_expires_at_utc = ? WHERE id = ?", T0, id);
+            assertEquals(0, in(T1, own, () -> reservationMapper.onlineDepositPaid(id, "WECHAT", "x", T0)));
+        }
+        assertEquals(0, in(T1, own, () -> reservationMapper.releaseUnpaid(T0.plusMinutes(1))), "别店到期未付的不归本店释放");
+        assertEquals(List.of(ownId), in(T1, own, () -> reservationMapper.selectListByAccount(77L)).stream().map(ReservationDO::getId).toList());
+        assertEquals(1L, in(T1, own, () -> reservationMapper.selectCountBooked(77L, T0)));
+        assertEquals(2, in(T1, own, () -> StoreUtils.executeIgnore(() -> reservationMapper.selectListByAccount(77L))).size(),
+                "我的预订跨本品牌两家门店，看不到别的品牌同一账号的");
+        assertEquals(2L, in(T1, own, () -> StoreUtils.executeIgnore(() -> reservationMapper.selectCountBooked(77L, T0))));
+        assertEquals(0L, in(T1, own, () -> StoreUtils.executeIgnore(() -> reservationMapper.selectCountNoShowSince(77L, T0.minusDays(1)))));
+        assertEquals(1, in(T1, own, () -> reservationMapper.selectOnlineBookedBefore(T0.plusDays(1))).size());
+        assertEquals(1, in(T1, own, () -> reservationMapper.selectNoticePending(T0)).size());
+        assertEquals(1, in(T1, own, () -> reservationMapper.autoAssignRoom(ownId, 301L)));
+        assertEquals(1, in(T1, own, () -> reservationMapper.advanceNotice(ownId, "", "BOOKED", "BOOKED")));
+        assertEquals(0, in(T1, own, () -> reservationMapper.advanceNotice(ownId, "", "BOOKED", "BOOKED")), "同一步只推进一次");
+        assertEquals(0, in(T1, own, () -> reservationMapper.cancel(ownId, T0, "x", ReservationDO.DEPOSIT_NONE)), "已收定金不能当没收过取消");
+    }
+
     @Test
     void reservationCustomMethods() {
         long own = s(T1, 2);

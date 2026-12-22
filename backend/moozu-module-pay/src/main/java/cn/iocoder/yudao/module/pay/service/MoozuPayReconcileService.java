@@ -46,6 +46,8 @@ public class MoozuPayReconcileService implements ReconcileCheck {
     @Resource
     private MoozuPayMerchantService moozuPayMerchantService;
     @Resource
+    private MoozuPayOrderService moozuPayOrderService;
+    @Resource
     private MoozuPayChannelRegistry moozuPayChannelRegistry;
     @Resource
     private MoozuPayStoreContext moozuPayStoreContext;
@@ -63,6 +65,13 @@ public class MoozuPayReconcileService implements ReconcileCheck {
     public void check(LocalDate businessDate, List<String> mismatches) {
         for (MoozuPayOrderDO o : moozuPayOrderMapper.selectListByBusinessDate(businessDate)) {
             if (!"SUCCESS".equals(o.getStatus())) {
+                continue;
+            }
+            if (!MoozuPayOrderService.BIZ_BILL.equals(o.getBizType()) && "APPLIED".equals(o.getApplyStatus())) {
+                String diff = moozuPayOrderService.reconcileBiz(o); // 业务收款（预订定金）没有账单收款行，由业务方核对
+                if (diff != null) {
+                    mismatches.add("支付单 " + o.getOrderNo() + " " + diff);
+                }
                 continue;
             }
             switch (o.getApplyStatus()) {
@@ -198,7 +207,13 @@ public class MoozuPayReconcileService implements ReconcileCheck {
             }
             localPay.put(o.getOrderNo(), o.getAmount());
             if (o.getAutoRefundNo() != null) {
-                localRefund.put(o.getAutoRefundNo(), o.getAmount());
+                // 业务收款（预订定金）退款处理中的还没到通道账单；退款可能在之后几天，把退款当天的账单也拉进来
+                if (!"PROCESSING".equals(o.getRefundStatus())) {
+                    localRefund.put(o.getAutoRefundNo(), o.getAmount());
+                }
+                if (o.getRefundedAtUtc() != null && dates.size() < 40) {
+                    dates.add(o.getRefundedAtUtc().atZone(ZoneOffset.UTC).withZoneSameInstant(statementZone).toLocalDate());
+                }
             }
             if (o.getBillPaymentId() != null) {
                 for (MoozuPayRefundDO r : StoreUtils.executeIgnore(() -> moozuPayRefundMapper.selectListByPaymentId(o.getBillPaymentId()))) {

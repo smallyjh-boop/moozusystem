@@ -139,6 +139,7 @@ func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken 
 		if err != nil {
 			return nil, 0, err
 		}
+		h["X-Gateway-Identity"] = c.DeviceCode // 云端据此按网关身份验签（见 GatewayIdentityFilter）
 		c.signDevice(h, method, u.Path, data)
 	}
 	raw, rtt, err := c.do(c.HTTP, method, full, data, h)

@@ -161,7 +161,8 @@ def main():
     cfg = call("GET", "/app-api/wx/config", tenant=T)
     check("小程序配置：模拟微信接口 + 收银模块模拟支付通道 + 订阅模板（含营销通知）",
           cfg["wechatChannel"] == "MOCK" and cfg["payGateway"] == "MOCK"
-          and set(cfg["templates"]) == {"CLOCK_EXTENSION_PENDING", "BILL_DUE", "RESERVATION_REMIND", "MARKETING_NOTICE"})
+          and set(cfg["templates"]) == {"CLOCK_EXTENSION_PENDING", "BILL_DUE", "RESERVATION_REMIND", "MARKETING_NOTICE",
+                                       "RESERVATION_SUCCESS", "RESERVATION_CANCELLED"})
     # 小程序付款走收银模块的微信通道：本店配置微信子商户（模拟通道）
     adm("POST", "/pay/merchant/save", {"channel": "WECHAT", "scopeStoreId": store, "subMchId": "wxapp" + SUFFIX,
                                        "secret": "s" * 12 + SUFFIX}, store=store)

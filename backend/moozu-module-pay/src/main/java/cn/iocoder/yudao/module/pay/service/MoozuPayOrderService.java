@@ -4,7 +4,9 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.framework.store.core.lock.MoozuJobLock;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.pay.api.PayBizHandler;
 import cn.iocoder.yudao.module.pay.channel.MoozuChannelModels.*;
 import cn.iocoder.yudao.module.pay.channel.MoozuPayChannelClient;
 import cn.iocoder.yudao.module.pay.dal.dataobject.MoozuPayNotifyLogDO;
@@ -21,11 +23,15 @@ import cn.iocoder.yudao.module.trade.service.bill.BillService;
 import cn.iocoder.yudao.module.trade.enums.TradeErrorCodes;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.pay.enums.MoozuPayErrorCodes.*;
@@ -45,6 +51,8 @@ public class MoozuPayOrderService {
     public static final String MODE_MICROPAY = "MICROPAY";
     /** 小程序 / 公众号内付款（顾客侧 app-api 调用，Q3） */
     public static final String MODE_JSAPI = "JSAPI";
+    /** 支付单业务类型：账单（默认） */
+    public static final String BIZ_BILL = "BILL";
 
     @Resource
     private MoozuPayOrderMapper moozuPayOrderMapper;
@@ -66,6 +74,11 @@ public class MoozuPayOrderService {
     private BillService billService;
     @Resource
     private TransactionTemplate transactionTemplate;
+    /** 业务收款（没有账单，如预订定金），按 biz_type 找处理方 */
+    @Resource
+    private ObjectProvider<PayBizHandler> moozuPayBizHandlers;
+    @Resource
+    private ObjectProvider<MoozuJobLock> moozuPayJobLock;
 
     /** 回调处理结果（写回调日志） */
     public record NotifyOutcome(String result, String ack) {
@@ -130,14 +143,20 @@ public class MoozuPayOrderService {
         if (amount <= 0 || amount > remaining - paying) {
             throw exception(PAY_AMOUNT_EXCEEDS, remaining, paying);
         }
-        MerchantCredential merchant = moozuPayMerchantService.resolve(channel, moozuPayStoreContext.storeId());
         MoozuPayOrderDO order = new MoozuPayOrderDO();
-        order.setOrderNo("MP" + IdUtil.getSnowflakeNextIdStr());
+        order.setBizType(BIZ_BILL);
         order.setBillId(billId);
+        order.setCurrency(bill.getCurrency());
+        return insertPaying(order, channel, payMode, amount, idempotencyKey);
+    }
+
+    /** 插入支付中的支付单（业务归属、币种由调用方填好） */
+    private NewOrder insertPaying(MoozuPayOrderDO order, String channel, String payMode, long amount, String idempotencyKey) {
+        MerchantCredential merchant = moozuPayMerchantService.resolve(channel, moozuPayStoreContext.storeId());
+        order.setOrderNo("MP" + IdUtil.getSnowflakeNextIdStr());
         order.setChannel(channel);
         order.setPayMode(payMode);
         order.setAmount(amount);
-        order.setCurrency(bill.getCurrency());
         order.setStatus("PAYING");
         order.setApplyStatus("NONE");
         order.setSubMchId(merchant.subMchId());
@@ -151,7 +170,7 @@ public class MoozuPayOrderService {
         } catch (DuplicateKeyException e) {
             MoozuPayOrderDO winner = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return new NewOrder(sameRequest(winner, billId, channel, payMode, amount), merchant, false);
+                return new NewOrder(sameRequest(winner, order.getBillId(), channel, payMode, amount), merchant, false);
             }
             throw e;
         }
@@ -168,11 +187,38 @@ public class MoozuPayOrderService {
      */
     public JsapiOrder createJsapi(Long billId, String channel, long amount, String payerAppId, String payerOpenId,
                                   String idempotencyKey) {
+        return jsapi(channel, payerAppId, payerOpenId, idempotencyKey, "账单 " + billId,
+                () -> insertOrder(billId, channel, MODE_JSAPI, amount, idempotencyKey));
+    }
+
+    /**
+     * 业务收款（没有账单，如预订定金）的小程序内付款：金额、币种由业务方按服务端记录给出。同一业务同时只有一张支付中的单：
+     * 已有支付中的直接复用（重新取调起参数），否则新建；并发由幂等键唯一索引兜底。
+     */
+    public JsapiOrder createBizJsapi(String bizType, Long bizId, String title, long amount, String currency, String channel,
+                                     String payerAppId, String payerOpenId) {
+        if (amount <= 0) {
+            throw exception(PAY_AMOUNT_EXCEEDS, 0, 0);
+        }
+        List<MoozuPayOrderDO> orders = moozuPayOrderMapper.selectListByBiz(bizType, bizId);
+        MoozuPayOrderDO paying = orders.stream().filter(o -> "PAYING".equals(o.getStatus())).findFirst().orElse(null);
+        String key = paying != null ? paying.getIdempotencyKey() : bizType + ":" + bizId + ":" + orders.size();
+        return jsapi(channel, payerAppId, payerOpenId, key, title, () -> {
+            MoozuPayOrderDO order = new MoozuPayOrderDO();
+            order.setBizType(bizType);
+            order.setBizId(bizId);
+            order.setCurrency(currency);
+            return insertPaying(order, channel, MODE_JSAPI, amount, key);
+        });
+    }
+
+    private JsapiOrder jsapi(String channel, String payerAppId, String payerOpenId, String idempotencyKey, String title,
+                             Supplier<NewOrder> creator) {
         MoozuPayChannelClient client = moozuPayChannelRegistry.payClient(channel);
         MoozuPayOrderDO order = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
         MerchantCredential merchant;
         if (order == null) {
-            NewOrder created = insertOrder(billId, channel, MODE_JSAPI, amount, idempotencyKey);
+            NewOrder created = creator.get();
             order = created.order();
             merchant = created.merchant();
         } else {
@@ -184,7 +230,7 @@ public class MoozuPayOrderService {
         JsapiResult result;
         try {
             result = client.createJsapi(merchant, new CreateRequest(order.getOrderNo(), MODE_JSAPI, order.getAmount(),
-                    order.getCurrency(), "账单 " + order.getBillId(), null, notifyUrl(order.getChannel()),
+                    order.getCurrency(), title, null, notifyUrl(order.getChannel()),
                     order.getBusinessDate()), payerAppId, payerOpenId);
         } catch (ServiceException e) {
             if (PAY_MODE_INVALID.getCode().equals(e.getCode())) {
@@ -288,9 +334,13 @@ public class MoozuPayOrderService {
      */
     public String onPaid(MoozuPayOrderDO order, String channelTradeNo) {
         boolean won = moozuPayOrderMapper.markSuccess(order.getId(), channelTradeNo, moozuPayStoreContext.nowUtc()) == 1;
+        if (!won && moozuPayOrderMapper.reopenPaid(order.getId(), channelTradeNo, moozuPayStoreContext.nowUtc()) == 1) {
+            // 本地已关闭 / 失败，但通道说已支付（关单与付款竞态）：按已支付处理，能入账就入账，不能就原路退款
+            log.warn("[pay] 订单 {} 本地已关闭 / 失败但通道已支付，重新入账", order.getOrderNo());
+            won = true;
+        }
         MoozuPayOrderDO now = moozuPayOrderMapper.selectById(order.getId());
         if (!"SUCCESS".equals(now.getStatus())) {
-            // 本地已关闭 / 失败，但通道说已支付：极少见（关单与付款竞态），按无法入账原路退款
             log.error("[pay] 订单 {} 本地状态 {} 但通道已支付", now.getOrderNo(), now.getStatus());
             return "IGNORED_" + now.getStatus();
         }
@@ -303,6 +353,12 @@ public class MoozuPayOrderService {
 
     /** 入账（幂等）：同一订单任意多次、并发调用只写一笔账单收款 */
     public String apply(MoozuPayOrderDO order) {
+        if (!BIZ_BILL.equals(order.getBizType()) && order.getBizType() != null) {
+            // 同一支付单的入账 / 拒收退款串行：避免一边判定拒收退款、另一边恰好又占上房入账
+            MoozuJobLock lock = moozuPayJobLock.getIfAvailable();
+            return lock == null ? applyBiz(order) : lock.callExclusive("pay:biz:" + order.getOrderNo(),
+                    Duration.ofSeconds(10), Duration.ofSeconds(60), () -> applyBiz(order));
+        }
         String operator = order.getOperatorUserId() == null ? null : String.valueOf(order.getOperatorUserId());
         BillPaymentDO payment;
         try {
@@ -315,6 +371,112 @@ public class MoozuPayOrderService {
         return "APPLIED";
     }
 
+    /**
+     * 业务收款入账：业务方记到账；业务方拒收（ServiceException）则原路全额退款。
+     * 一旦决定拒收先落退款单号：退款结果不明重试时只继续退款，绝不会又去入账（避免钱退了、业务却记成已收）。
+     */
+    private String applyBiz(MoozuPayOrderDO order) {
+        MoozuPayOrderDO latest = moozuPayOrderMapper.selectById(order.getId());
+        if (!"PENDING".equals(latest.getApplyStatus())) {
+            return "DUPLICATE";
+        }
+        if (latest.getAutoRefundNo() != null && latest.getRefundStatus() == null) {
+            return rejectAndRefund(latest, "业务已拒收，继续退款");
+        }
+        PayBizHandler handler = bizHandler(latest.getBizType());
+        try {
+            handler.onPaid(latest.getBizId(), latest.getOrderNo(), latest.getChannel(), latest.getAmount());
+        } catch (ServiceException e) {
+            if (moozuPayOrderMapper.markBizRejecting(latest.getId(), "AR" + latest.getOrderNo().substring(2)) != 1) {
+                return "PENDING"; // 并发：别的线程在处理
+            }
+            return rejectAndRefund(latest, e.getMessage());
+        }
+        moozuPayOrderMapper.markApplied(latest.getId(), null);
+        return "APPLIED";
+    }
+
+    private PayBizHandler bizHandler(String bizType) {
+        return moozuPayBizHandlers.orderedStream().filter(h -> h.bizType().equals(bizType)).findFirst()
+                .orElseThrow(() -> new IllegalStateException("没有登记收款业务 " + bizType));
+    }
+
+    /** 业务对账（每日对账调用） */
+    String reconcileBiz(MoozuPayOrderDO order) {
+        return bizHandler(order.getBizType()).reconcile(order.getBizId(), order.getOrderNo(), order.getAmount(),
+                order.getRefundStatus());
+    }
+
+    // ==================== 业务收款：整笔退款 ====================
+
+    /** 第一步（可在业务事务内）：登记整笔退款，只会成功一次；已登记过返回 false */
+    public boolean beginBizRefund(String orderNo, String reason) {
+        MoozuPayOrderDO order = requireOrder(orderNo);
+        return moozuPayOrderMapper.markBizRefunding(order.getId(), "DR" + orderNo.substring(2),
+                StrUtil.maxLength(reason, 250)) == 1;
+    }
+
+    /** 第二步（业务事务提交后）：调通道退款（退款单号固定，重复调用幂等）；结果不明 / 失败保持处理中，由 {@link #syncBiz} 重试 */
+    public void runBizRefund(String orderNo) {
+        MoozuPayOrderDO order = requireOrder(orderNo);
+        if (!"PROCESSING".equals(order.getRefundStatus())) {
+            return;
+        }
+        try {
+            MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(), order.getStoreId(),
+                    order.getSubMchId());
+            MoozuPayChannelClient client = moozuPayChannelRegistry.payClient(order.getChannel());
+            RefundResult r = client.queryRefund(merchant, orderNo, order.getAutoRefundNo());
+            if ("FAILED".equals(r.status())) { // 通道没有这笔退款：发起
+                r = client.refund(merchant, new RefundRequest(orderNo, order.getAutoRefundNo(), order.getAmount(),
+                        order.getAmount(), order.getRefundReason(), refundNotifyUrl(order.getChannel())));
+            }
+            if ("SUCCESS".equals(r.status())) {
+                bizRefunded(order);
+            } else if ("FAILED".equals(r.status())) {
+                log.error("[pay] 业务收款 {} 退款失败，待重试：{}", orderNo, r.failReason());
+            }
+        } catch (RuntimeException e) {
+            log.warn("[pay] 业务收款 {} 退款异常，待重试", orderNo, e);
+        }
+    }
+
+    void bizRefunded(MoozuPayOrderDO order) {
+        if (moozuPayOrderMapper.markBizRefunded(order.getId(), moozuPayStoreContext.nowUtc()) == 1) {
+            moozuPayAuditService.record(MoozuPayAuditService.AUTO_REFUND, "PAY_ORDER", order.getId(), order.getAmount(),
+                    order.getRefundReason(), null, Map.of("refundNo", order.getAutoRefundNo(), "bizType", order.getBizType()),
+                    order.getOperatorUserId());
+        }
+    }
+
+    /**
+     * 本店某业务待处理支付单逐个收尾（定时任务调用）：已支付待入账 → 入账 / 退款；退款处理中 → 查询 / 重试；
+     * 支付中 → stillPayable 返回 false 的向通道关单（通道已支付则按成功入账），否则主动查询一次。
+     */
+    public int syncBiz(String bizType, Predicate<MoozuPayOrderDO> stillPayable) {
+        int n = 0;
+        for (MoozuPayOrderDO o : moozuPayOrderMapper.selectListBizUnfinished(bizType)) {
+            try {
+                if ("PROCESSING".equals(o.getRefundStatus())) {
+                    runBizRefund(o.getOrderNo());
+                }
+                if ("PAYING".equals(o.getStatus()) && !stillPayable.test(o)) {
+                    close(o.getOrderNo());
+                } else if ("PAYING".equals(o.getStatus()) || "PENDING".equals(o.getApplyStatus())) {
+                    sync(o.getOrderNo());
+                }
+                n++;
+            } catch (RuntimeException e) {
+                log.warn("[pay] 业务收款收尾失败 order={}", o.getOrderNo(), e);
+            }
+        }
+        return n;
+    }
+
+    public List<MoozuPayOrderDO> listByBiz(String bizType, Long bizId) {
+        return moozuPayOrderMapper.selectListByBiz(bizType, bizId);
+    }
+
     /** 账单无法入账：原路全额退款（退款单号固定，重试幂等），成功或处理中才标记 REJECTED */
     private String rejectAndRefund(MoozuPayOrderDO order, String reason) {
         String refundNo = "AR" + order.getOrderNo().substring(2);
@@ -322,7 +484,7 @@ public class MoozuPayOrderService {
             MerchantCredential merchant = moozuPayMerchantService.resolveBySubMch(order.getChannel(), order.getStoreId(),
                     order.getSubMchId());
             RefundResult r = moozuPayChannelRegistry.payClient(order.getChannel()).refund(merchant,
-                    new RefundRequest(order.getOrderNo(), refundNo, order.getAmount(), order.getAmount(), "账单无法入账自动退款",
+                    new RefundRequest(order.getOrderNo(), refundNo, order.getAmount(), order.getAmount(), "无法入账自动退款",
                             refundNotifyUrl(order.getChannel())));
             if ("FAILED".equals(r.status())) {
                 log.error("[pay] 订单 {} 无法入账且自动退款失败：{}", order.getOrderNo(), r.failReason());
@@ -332,9 +494,9 @@ public class MoozuPayOrderService {
             log.error("[pay] 订单 {} 无法入账，自动退款异常，待补单重试", order.getOrderNo(), e);
             return "PENDING";
         }
-        if (moozuPayOrderMapper.markRejected(order.getId(), StrUtil.maxLength("账单无法入账：" + reason, 200), refundNo) == 1) {
+        if (moozuPayOrderMapper.markRejected(order.getId(), StrUtil.maxLength("无法入账：" + reason, 200), refundNo) == 1) {
             moozuPayAuditService.record(MoozuPayAuditService.AUTO_REFUND, "PAY_ORDER", order.getId(), order.getAmount(),
-                    "账单无法入账，原路全额退款：" + reason, null, Map.of("refundNo", refundNo), order.getOperatorUserId());
+                    "无法入账，原路全额退款：" + reason, null, Map.of("refundNo", refundNo), order.getOperatorUserId());
         }
         return "REJECTED";
     }
@@ -402,8 +564,8 @@ public class MoozuPayOrderService {
 
     public List<MoozuPayProfitShareDO> profitShare(String orderNo, List<ProfitShareReceiver> receivers) {
         MoozuPayOrderDO order = requireOrder(orderNo);
-        if (!"APPLIED".equals(order.getApplyStatus())) {
-            throw exception(PROFIT_SHARE_NOT_ALLOWED);
+        if (!"APPLIED".equals(order.getApplyStatus()) || !BIZ_BILL.equals(order.getBizType())) {
+            throw exception(PROFIT_SHARE_NOT_ALLOWED); // 定金等业务收款可能整笔退回，不分账
         }
         long already = moozuPayProfitShareMapper.selectListByOrderId(order.getId()).stream()
                 .filter(s -> "SUCCESS".equals(s.getStatus())).mapToLong(MoozuPayProfitShareDO::getAmount).sum();
@@ -484,7 +646,7 @@ public class MoozuPayOrderService {
 
     /** 幂等重放必须是同一张账单、同一通道、同一方式、同一金额 */
     private static MoozuPayOrderDO sameRequest(MoozuPayOrderDO found, Long billId, String channel, String payMode, long amount) {
-        if (!found.getBillId().equals(billId) || !found.getChannel().equals(channel)
+        if (!Objects.equals(found.getBillId(), billId) || !found.getChannel().equals(channel)
                 || !found.getPayMode().equals(payMode) || found.getAmount() != amount) {
             throw exception(TradeErrorCodes.IDEMPOTENCY_CONFLICT);
         }

@@ -15,7 +15,9 @@
         { "path": "service", "style": { "navigationBarTitleText": "点单 / 呼叫 / 存酒" } },
         { "path": "extension", "style": { "navigationBarTitleText": "确认加钟" } },
         { "path": "member", "style": { "navigationBarTitleText": "会员中心" } },
-        { "path": "bill", "style": { "navigationBarTitleText": "账单" } }
+        { "path": "bill", "style": { "navigationBarTitleText": "账单" } },
+        { "path": "reserve", "style": { "navigationBarTitleText": "预订包房" } },
+        { "path": "my-reservations", "style": { "navigationBarTitleText": "我的预订", "enablePullDownRefresh": true } }
       ]
     },
     {

@@ -33,6 +33,8 @@ import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 public class MiniAppAdminController {
 
     @Resource
+    private cn.iocoder.yudao.module.app.framework.MiniAppProperties miniAppProperties;
+    @Resource
     private MiniSceneService miniSceneService;
     @Resource
     private MiniAdminService miniAdminService;
@@ -103,5 +105,19 @@ public class MiniAppAdminController {
         return success(miniAdminService.messages(openId, templateKey));
     }
 
+
+    /** 顾客自助预订入口：h5Url 未配置 H5 地址时为空；miniPath 为小程序页面路径（公众号菜单、海报小程序码用） */
+    public record ReservationEntry(String h5Url, String miniPath) {
+    }
+
+    @GetMapping("/reservation/entry")
+    @Operation(summary = "线上预订入口链接（带本品牌参数）")
+    @PreAuthorize("@ss.hasPermission('service:reservation:query')")
+    public CommonResult<ReservationEntry> reservationEntry() {
+        String query = "brand=" + cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getRequiredTenantId() + "&to=reserve";
+        String h5 = miniAppProperties.getH5EntryUrl();
+        return success(new ReservationEntry(h5 == null || h5.isBlank() ? null : h5 + (h5.contains("?") ? "&" : "?") + query,
+                miniAppProperties.getWechat().getEntryPage() + "?" + query));
+    }
 
 }

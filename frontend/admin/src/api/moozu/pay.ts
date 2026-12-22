@@ -7,7 +7,13 @@ import type { Id } from './index'
 export interface PayOrderVO {
   id: Id
   orderNo: string
-  billId: Id
+  /** 业务收款（预订定金）没有账单 */
+  billId?: Id
+  /** BILL / RSV_DEPOSIT */
+  bizType?: string
+  bizId?: Id
+  /** 业务收款整笔退款：空 / PROCESSING / SUCCESS */
+  refundStatus?: string
   channel: string
   payMode: string
   amount: number

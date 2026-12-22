@@ -81,6 +81,11 @@
       </view>
     </template>
 
+    <view v-if="state !== 'guest'" class="card links">
+      <view class="btn btn-ghost link" data-testid="member-reserve" @click="go('reserve')">{{ t('reserve.title') }}</view>
+      <view class="btn btn-ghost link" data-testid="member-my-reservations" @click="go('my-reservations')">{{ t('reserve.mine') }}</view>
+    </view>
+
     <view v-if="state !== 'guest'" class="muted center" @click="doLogout">{{ t('member.logout') }}</view>
   </view>
 </template>
@@ -89,7 +94,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { bindMemberToRoom, getMemberAssets, myBill, type MemberAssets } from '@/api/customer'
-import { getCustomer, getMember } from '@/api/context'
+import { getBrand, getCustomer, getMember } from '@/api/context'
 import { bindPhone, canLogin, ensureLogin, logout, memberMe, type MemberView } from '@/api/wx'
 import { money, t } from '@/locale'
 import { errorText } from '@/utils/errors'
@@ -114,7 +119,11 @@ function dateOf(v: unknown): string {
 }
 
 function tenantId() {
-  return getCustomer()?.tenantId ?? getMember()?.tenantId
+  return getCustomer()?.tenantId ?? getMember()?.tenantId ?? getBrand()
+}
+
+function go(page: string) {
+  uni.navigateTo({ url: '/pages-customer/' + page })
 }
 
 async function refresh() {
@@ -210,6 +219,14 @@ async function doLogout() {
   display: block;
   font-size: 20px;
   font-weight: 700;
+}
+.links {
+  display: flex;
+  gap: 10px;
+}
+.link {
+  flex: 1;
+  margin: 0;
 }
 .stats {
   display: flex;

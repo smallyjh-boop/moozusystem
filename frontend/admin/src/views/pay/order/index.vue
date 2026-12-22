@@ -86,7 +86,9 @@
     />
     <el-table :data="orders" size="small" data-testid="order-table" empty-text="没有支付单">
       <el-table-column label="支付单号" prop="orderNo" min-width="200" />
-      <el-table-column label="账单" prop="billId" min-width="170" />
+      <el-table-column label="账单" min-width="170">
+        <template #default="{ row }">{{ row.billId || bizLabel(row) }}</template>
+      </el-table-column>
       <el-table-column label="通道" width="80">
         <template #default="{ row }">{{ CHANNEL_LABELS[row.channel] || row.channel }}</template>
       </el-table-column>
@@ -136,7 +138,9 @@
     <template v-if="detail">
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="支付单号">{{ detail.order.orderNo }}</el-descriptions-item>
-        <el-descriptions-item label="账单">{{ detail.order.billId }}</el-descriptions-item>
+        <el-descriptions-item label="账单">{{
+          detail.order.billId || bizLabel(detail.order)
+        }}</el-descriptions-item>
         <el-descriptions-item label="通道 / 方式">
           {{ CHANNEL_LABELS[detail.order.channel] }} /
           {{ PAY_MODES[detail.order.payMode] || detail.order.payMode }}
@@ -209,6 +213,14 @@ defineOptions({ name: 'MoozuPayOrder' })
 
 const PAY_MODES: Record<string, string> = { NATIVE: '主扫', MICROPAY: '被扫', JSAPI: '小程序' }
 
+/** 没有账单的收款（预订定金）及其退款状态 */
+const bizLabel = (o: PayApi.PayOrderVO) =>
+  (o.bizType === 'RSV_DEPOSIT' ? '预订定金' : o.bizType || '-') +
+  (o.refundStatus === 'SUCCESS'
+    ? '（已退款）'
+    : o.refundStatus === 'PROCESSING'
+      ? '（退款中）'
+      : '')
 const billId = ref('')
 const orderNo = ref('')
 const orders = ref<PayOrderVO[]>([])

@@ -272,6 +272,11 @@ public class MoozuPayRefundService {
         }
         MoozuPayRefundDO refund = moozuPayRefundMapper.selectByRefundNo(n.refundNo());
         if (refund == null) {
+            if ("PROCESSING".equals(order.getRefundStatus()) && n.refundNo().equals(order.getAutoRefundNo())
+                    && "SUCCESS".equals(n.status())) {
+                moozuPayOrderService.bizRefunded(order); // 业务收款（预订定金）整笔退款
+                return "COMPLETED";
+            }
             // 自动退款（AR 单号）记在订单上，没有退款单：只记日志，由对账核对
             log.info("[pay] 退款通知 refund={} status={}（无退款单）", n.refundNo(), n.status());
             return "UNKNOWN_REFUND";

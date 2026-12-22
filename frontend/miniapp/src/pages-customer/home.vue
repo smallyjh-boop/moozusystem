@@ -56,6 +56,10 @@
         <text class="tile-icon">🧾</text>
         <text class="tile-text">{{ t('home.bill') }}</text>
       </view>
+      <view class="tile" data-testid="tile-reserve" @click="go('reserve')">
+        <text class="tile-icon">📅</text>
+        <text class="tile-text">{{ t('reserve.next') }}</text>
+      </view>
     </view>
     <view v-if="isMember" class="btn btn-ghost" data-testid="subscribe" @click="doSubscribe">
       {{ t('home.subscribe') }}
