@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.framework.store.core.util.StoreUtils;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
 import cn.iocoder.yudao.module.device.channel.DeviceChannel;
 import cn.iocoder.yudao.module.device.channel.MqttUplinkHandler;
 import cn.iocoder.yudao.module.device.channel.NatsDeviceChannel;
@@ -161,6 +162,7 @@ public class DeviceUplinkService implements MqttUplinkHandler {
         Map<Long, DeviceDO> byId = new HashMap<>();
         scope.forEach(d -> byId.put(d.getId(), d));
         registryService.updateGuestBaseUrl(device, req.getGuestBaseUrl());
+        registryService.updateEgressIp(device, ServletUtils.getClientIP());
         try {
             eventPublisher.publishEvent(new DevicePolledEvent(device));
         } catch (RuntimeException e) {
@@ -213,6 +215,7 @@ public class DeviceUplinkService implements MqttUplinkHandler {
     public HeartbeatResp heartbeat(DeviceDO device, HeartbeatReq req, String via) {
         heartbeat(device, req.getChildrenOnline(), scope(device), via);
         registryService.updateGuestBaseUrl(device, req.getGuestBaseUrl());
+        registryService.updateEgressIp(device, ServletUtils.getClientIP());
         if (StrUtil.isNotBlank(req.getFirmwareVersion())) {
             upgradeService.onFirmwareReported(device, req.getFirmwareVersion());
         }

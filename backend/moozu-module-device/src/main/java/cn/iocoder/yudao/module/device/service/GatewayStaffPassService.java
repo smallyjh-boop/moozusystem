@@ -8,6 +8,8 @@ import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.clock.dal.dataobject.TechnicianDO;
 import cn.iocoder.yudao.module.clock.dal.mysql.TechnicianMapper;
+import cn.iocoder.yudao.framework.common.util.servlet.ServletUtils;
+import cn.iocoder.yudao.module.device.framework.SameSite;
 import cn.iocoder.yudao.module.device.dal.dataobject.DeviceDO;
 import cn.iocoder.yudao.module.device.dal.mysql.DeviceMapper;
 import cn.iocoder.yudao.module.device.enums.DeviceType;
@@ -81,9 +83,10 @@ public class GatewayStaffPassService {
      * @param pass       凭证（每个请求带，明文传输）
      * @param key        本人 key：只用来签名，不能发给网关、不能写日志
      * @param gatewayUrl 签凭证那台网关的店内地址（私网）
+     * @param onSite     员工设备与网关同一外网出口（人在店里）：只有这时前端才自动跳到店内页，店外只给按钮
      */
     public record Issued(String pass, String key, String gatewayUrl, long issuedAtMs, long expiresAtMs, String name,
-                         List<String> perms, Long technicianId) {
+                         List<String> perms, Long technicianId, boolean onSite) {
     }
 
     /**
@@ -140,7 +143,7 @@ public class GatewayStaffPassService {
         String pass = StaffOfflinePassCrypto.sign(secret, new StaffOfflinePassCrypto.Pass(tenantId, storeId,
                 gateway.getDeviceCode(), user.getId(), technicianId, perms, nowMs, exp, name, normalizeOrigin(returnOrigin)));
         return new Issued(pass, StaffOfflinePassCrypto.key(secret, pass), url, nowMs, exp, name, perms,
-                technicianId == 0 ? null : technicianId);
+                technicianId == 0 ? null : technicianId, SameSite.same(gateway.getEgressIp(), ServletUtils.getClientIP()));
     }
 
     /** 返回来源：https 任意主机；http 只允许本机与私网地址（店内部署 / 开发）；其余返回空串 */

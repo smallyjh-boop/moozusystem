@@ -16,11 +16,14 @@ export const OVERLAYS: Record<string, { label: string; type: 'danger' | 'warning
   SETTLING: { label: '结账中', type: 'warning' },
   SETTLE_STALE: { label: '结账超时', type: 'danger' },
   OVERTIME: { label: '超时未结', type: 'danger' },
-  MERGED: { label: '已并房', type: 'info' }
+  MERGED: { label: '已并房', type: 'info' },
+  CALL: { label: '呼叫', type: 'warning' },
+  CALL_TIMEOUT: { label: '呼叫超时', type: 'danger' },
+  RESERVATION_SOON: { label: '即将到店', type: 'info' }
 }
 
 /** 需要闪烁提醒的叠加标记 */
-export const BLINK_OVERLAYS = ['SETTLE_STALE', 'OVERTIME']
+export const BLINK_OVERLAYS = ['SETTLE_STALE', 'OVERTIME', 'CALL_TIMEOUT']
 
 export const ROOM_TYPES: Record<string, string> = {
   KTV_SMALL: 'K歌小包',

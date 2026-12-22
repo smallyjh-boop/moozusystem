@@ -103,3 +103,8 @@ body.watch .step output{font-size:calc(var(--u)*13);min-width:calc(var(--u)*18)}
 body.watch canvas.qr{width:calc(var(--u)*54);margin:0 auto}
 body.watch #dlg .soft{color:#b9c0cc}
 body.watch #toast{display:none}
+/* 小圆表的二维码页：竖向空间不够，压缩按钮和行距，让"连店内 Wi-Fi"的提示完整露出来 */
+body.watch.round canvas.qr{width:calc(var(--u)*52)}
+body.watch.round canvas.qr + p{margin:0;font-size:calc(var(--u)*5.6);line-height:1.15}
+body.watch.round #dlg:has(canvas.qr) .foot button{min-height:0;height:calc(var(--u)*13)}
+body.watch.round #dlg:has(canvas.qr) .foot{padding-top:calc(var(--u)*2)}

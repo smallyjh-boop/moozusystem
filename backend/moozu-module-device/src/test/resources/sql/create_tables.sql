@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS "moozu_device" (
     "last_seen_at_utc" timestamp,
     "last_seen_via" varchar(16),
     "guest_base_url" varchar(128),
+    "egress_ip" varchar(64),
     "registered_at_utc" timestamp NOT NULL,
     "creator" varchar(64) DEFAULT '',
     "create_time" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -43,6 +43,8 @@ public class DeviceDO extends StoreBaseDO {
     private String lastSeenVia;
     /** 网关店内访问地址（G2，只存私网地址，见 {@link cn.iocoder.yudao.module.device.framework.GuestBaseUrls}） */
     private String guestBaseUrl;
+    /** 网关访问云端的外网出口地址：只用来判断员工设备是否在店内，不作鉴权 */
+    private String egressIp;
     private LocalDateTime registeredAtUtc;
 
     public boolean isRevoked() {

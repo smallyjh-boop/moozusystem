@@ -59,6 +59,9 @@ public interface DeviceMapper extends BaseMapperX<DeviceDO> {
             + "AND guest_base_url IS DISTINCT FROM #{url,jdbcType=VARCHAR}")
     int updateGuestBaseUrl(@Param("id") Long id, @Param("url") String url);
 
+    @Update("UPDATE moozu_device SET egress_ip = #{ip} WHERE id = #{id} AND egress_ip IS DISTINCT FROM #{ip}")
+    int updateEgressIp(@Param("id") Long id, @Param("ip") String ip);
+
     @Update("UPDATE moozu_device SET firmware_version = #{version} WHERE id = #{id} "
             + "AND (firmware_version IS NULL OR firmware_version <> #{version})")
     int updateFirmware(@Param("id") Long id, @Param("version") String version);

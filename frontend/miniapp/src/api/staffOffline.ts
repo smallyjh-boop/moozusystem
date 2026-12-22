@@ -25,6 +25,8 @@ interface OfflinePass {
   pass: string
   key: string
   gatewayUrl: string
+  /** 与网关同一外网出口（人在店里）：H5 只有这时才自动跳；手表固定在店里，不看这个 */
+  onSite?: boolean
   expiresAtMs: number
   storeId: string
   username: string
@@ -89,7 +91,7 @@ async function renew() {
   lastAskAt = Date.now()
   lastAskFor = who
   try {
-    const r = await request<{ pass: string; key: string; gatewayUrl: string; expiresAtMs: number } | null>(
+    const r = await request<{ pass: string; key: string; gatewayUrl: string; expiresAtMs: number; onSite?: boolean } | null>(
       '/device/staff-offline-pass/issue', { method: 'POST', body: { returnOrigin: pageOrigin() || undefined }, auth: techAuth(), timeout: 8000 })
     const cur = getTech()
     if (!cur || `${cur.username}@${cur.storeId}` !== who) return
@@ -99,7 +101,7 @@ async function renew() {
       return
     }
     const p: OfflinePass = { pass: r.pass, key: r.key, gatewayUrl: r.gatewayUrl, expiresAtMs: Number(r.expiresAtMs), storeId: String(t.storeId),
-      username: t.username || '' }
+      username: t.username || '', onSite: r.onSite === true }
     uni.setStorageSync(K, p)
     // 手表外壳：把入口存进 App，页面整个打不开时由外壳直接打开网关页
     if (LAN.test(p.gatewayUrl)) saveOfflineEntry(pageUrl(p, 'net'))
@@ -165,7 +167,7 @@ function enter(reason: 'net' | 'lease'): boolean {
   // #ifdef H5
   gateway = false
   const last = Number(uni.getStorageSync(K_JUMP) || 0)
-  if (Date.now() - last > REJUMP_AFTER_MS) {
+  if (Date.now() - last > REJUMP_AFTER_MS && (p.onSite || location.hash.includes('pages-tech/watch'))) {
     uni.setStorageSync(K_JUMP, Date.now())
     location.assign(pageUrl(p, reason))
   }

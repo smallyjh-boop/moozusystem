@@ -378,7 +378,7 @@
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 复盘（2026-12-22）：
   - 已修 S16（严重）：店内 Wi-Fi 上不登录就能借网关的店长令牌操作 `/admin-api/*`（合并 E2 / E3 时引入）；新 `gateway/internal/pos/staffauth.go`、`staffauth_test.go`
-  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③断网员工界面与自动切换已完成（H2）；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修；⑦并房计价已修（各房各算再相加，规则引擎按 `group` 分组，Java / Go 共享用例 R36–R40）；同时修了连环并房（A→B→C）漏算 A 房费与点单、A 房不释放
+  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③断网员工界面与自动切换已完成（H2）；主线合入时加了"只有在店里才自动跳"：云端记网关外网出口（`moozu_device.egress_ip`，V4.9.1），签发凭证时返回 `onSite`（`SameSite`），店外（老板在家 / 总部）只给按钮；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修；⑦并房计价已修（各房各算再相加，规则引擎按 `group` 分组，Java / Go 共享用例 R36–R40）；同时修了连环并房（A→B→C）漏算 A 房费与点单、A 房不释放
 - 注意：`yudao-server` 启动包以前在"只改依赖模块"时不会重新打包（2026-12-22 已用 `forceCreation` 根治），更早的端到端结果可能测到旧包
 - 下一步：
   1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房小程序确认加钟页已由 Q 完成（H5）

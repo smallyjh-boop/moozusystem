@@ -98,7 +98,8 @@ async function issue() {
       issuedAtMs: Number(json.data.issuedAtMs),
       expiresAtMs: Number(json.data.expiresAtMs),
       userId,
-      storeId
+      storeId,
+      onSite: json.data.onSite === true
     }
     if (!isLanUrl(p.gatewayUrl)) return
     localStorage.setItem(OFFLINE_PASS_KEY, JSON.stringify(p))
@@ -127,7 +128,8 @@ function switchToGateway(reason: 'net' | 'lease') {
   if (!p) return // 没有网关的门店：保持原来的报错，不切换
   switching = reason
   const last = Number(sessionStorage.getItem(JUMP_KEY) || 0)
-  const auto = Date.now() - last > REJUMP_AFTER_MS
+  const jumped = Date.now() - last <= REJUMP_AFTER_MS
+  const auto = p.onSite && !jumped
   const what = reason === 'net' ? '网络中断' : '门店目前由店内网关营业'
   const note = ElNotification({
     title: what,
@@ -140,7 +142,9 @@ function switchToGateway(reason: 'net' | 'lease') {
         'p',
         auto
           ? '正在转到店内收银页面，可继续开台、点单、派钟、收现金。网络恢复后自动回来。'
-          : '刚才没能停留在店内收银页面。请确认本机连着店内网络，再点下面的按钮。'
+          : jumped
+            ? '刚才没能停留在店内收银页面。请确认本机连着店内网络，再点下面的按钮。'
+            : '如果你现在就在店里，可以打开店内收银页面继续营业；不在店里请等网络恢复。'
       ),
       auto
         ? null

@@ -193,6 +193,16 @@ public class DeviceRegistryService {
         d.setGuestBaseUrl(url);
     }
 
+    /** 记下网关的外网出口地址，变化才写库 */
+    public void updateEgressIp(DeviceDO d, String ip) {
+        if (ip == null || ip.isBlank() || ip.length() > 64 || !DeviceType.GATEWAY.name().equals(d.getDeviceType())
+                || ip.equals(d.getEgressIp())) {
+            return;
+        }
+        deviceMapper.updateEgressIp(d.getId(), ip);
+        d.setEgressIp(ip);
+    }
+
     public boolean isOnline(DeviceDO d) {
         return !d.isRevoked() && d.getLastSeenAtUtc() != null && d.getLastSeenAtUtc()
                 .plusNanos(deviceProperties.getOfflineAfterMs() * 1_000_000).isAfter(LocalDateTime.now(ZoneOffset.UTC));

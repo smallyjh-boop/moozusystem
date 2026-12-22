@@ -84,6 +84,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
       throw new Error('网络抖 5 秒不该切换：' + page.url())
     ok('网络抖 5 秒不切换')
 
+    // 人不在店里（与网关不是同一外网出口）：不自动跳到打不开的店内地址，只给按钮
+    const setOnSite = (v) =>
+      page.evaluate(
+        ([k, on]) =>
+          localStorage.setItem(
+            k,
+            JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), onSite: on })
+          ),
+        [PASS_KEY, v]
+      )
+    if (!(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)).onSite, PASS_KEY)))
+      throw new Error('店内设备应判定为在店里')
+    await setOnSite(false)
+    await net(false)
+    await t(page, 'offline-go').waitFor({ timeout: 40000 })
+    await sleep(4000)
+    if (page.url() !== home) throw new Error('店外不该自动跳转：' + page.url())
+    await shot(page, '0-offsite')
+    await net(true)
+    await t(page, 'offline-notice').waitFor({ state: 'detached', timeout: 40000 })
+    await setOnSite(true)
+    ok('店外断网：不自动跳转，只给按钮，恢复后提示自动收起')
+
     const t0 = Date.now()
     await net(false)
     await t(page, 'offline-notice').waitFor({ timeout: 40000 })

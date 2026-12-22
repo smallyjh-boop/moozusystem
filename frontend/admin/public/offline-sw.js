@@ -27,7 +27,7 @@ button{min-height:46px;padding:0 22px;border:0;border-radius:8px;background:#1f5
       if(r.status>=502&&r.status<=504)throw 0;location.reload()}).catch(function(){clearTimeout(k);fails++;
       if(fails>=3){
         if(!pass()){t.textContent='网络恢复后会自动打开。'}
-        else if(Date.now()-Number(sessionStorage.getItem(JUMP)||0)>120000){t.textContent='正在转到店内收银页面，网络恢复后自动回来…';open();return}
+        else if(pass().onSite&&Date.now()-Number(sessionStorage.getItem(JUMP)||0)>120000){t.textContent='正在转到店内收银页面，网络恢复后自动回来…';open();return}
         else{t.textContent='请确认本机连着店内网络，再打开店内收银页面。网络恢复后会自动回到后台。';go.hidden=false}
       }
       setTimeout(check,2000)})}

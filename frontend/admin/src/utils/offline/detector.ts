@@ -36,6 +36,8 @@ export interface StaffPass {
   /** 签给谁、哪家店：换了账号或门店就作废重取 */
   userId: string
   storeId: string
+  /** 与网关同一外网出口（人在店里）：只有这时才自动跳到店内页；店外（老板在家、总部）跳过去打不开 */
+  onSite: boolean
 }
 
 /** 只跳私网 IPv4 的 http(s) 地址（云端已校验，这里再校验一次，防本地存储被改） */
