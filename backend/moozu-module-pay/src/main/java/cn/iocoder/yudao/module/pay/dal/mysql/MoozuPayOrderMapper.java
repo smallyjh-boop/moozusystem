@@ -48,6 +48,39 @@ public interface MoozuPayOrderMapper extends BaseMapperX<MoozuPayOrderDO> {
                 .and(w -> w.eq(MoozuPayOrderDO::getStatus, "PAYING").or().eq(MoozuPayOrderDO::getApplyStatus, "PENDING")));
     }
 
+    /** 某业务的支付单（业务收款，如一笔预订的定金） */
+    default List<MoozuPayOrderDO> selectListByBiz(String bizType, Long bizId) {
+        return selectList(new LambdaQueryWrapperX<MoozuPayOrderDO>().eq(MoozuPayOrderDO::getBizType, bizType)
+                .eq(MoozuPayOrderDO::getBizId, bizId).orderByAsc(MoozuPayOrderDO::getCreatedAtUtc).orderByAsc(MoozuPayOrderDO::getId));
+    }
+
+    /** 本店某业务待处理的支付单：支付中、已支付待入账、退款处理中 */
+    default List<MoozuPayOrderDO> selectListBizUnfinished(String bizType) {
+        return selectList(new LambdaQueryWrapperX<MoozuPayOrderDO>().eq(MoozuPayOrderDO::getBizType, bizType)
+                .and(w -> w.eq(MoozuPayOrderDO::getStatus, "PAYING").or().eq(MoozuPayOrderDO::getApplyStatus, "PENDING")
+                        .or().eq(MoozuPayOrderDO::getRefundStatus, "PROCESSING")));
+    }
+
+    /** 本地已关闭 / 失败、通道却确认已支付（关单与付款竞态）：重新打开为待入账，后续入账或自动退款，不能丢钱 */
+    @Update("UPDATE moozu_pay_order SET status = 'SUCCESS', apply_status = 'PENDING', channel_trade_no = #{tradeNo}, "
+            + "success_at_utc = #{now} WHERE id = #{id} AND status IN ('CLOSED', 'FAILED')")
+    int reopenPaid(@Param("id") Long id, @Param("tradeNo") String tradeNo, @Param("now") LocalDateTime now);
+
+    /** 业务拒收：先占住退款单号再退款，之后重试只会继续退款、不会又去入账 */
+    @Update("UPDATE moozu_pay_order SET auto_refund_no = #{refundNo} "
+            + "WHERE id = #{id} AND apply_status = 'PENDING' AND auto_refund_no IS NULL")
+    int markBizRejecting(@Param("id") Long id, @Param("refundNo") String refundNo);
+
+    /** 业务收款入账后发起整笔退款（只能一次） */
+    @Update("UPDATE moozu_pay_order SET refund_status = 'PROCESSING', auto_refund_no = #{refundNo}, refund_reason = #{reason} "
+            + "WHERE id = #{id} AND status = 'SUCCESS' AND apply_status <> 'REJECTED' AND biz_type <> 'BILL' "
+            + "AND refund_status IS NULL AND auto_refund_no IS NULL")
+    int markBizRefunding(@Param("id") Long id, @Param("refundNo") String refundNo, @Param("reason") String reason);
+
+    @Update("UPDATE moozu_pay_order SET refund_status = 'SUCCESS', refunded_at_utc = #{now} "
+            + "WHERE id = #{id} AND refund_status = 'PROCESSING'")
+    int markBizRefunded(@Param("id") Long id, @Param("now") LocalDateTime now);
+
     /** 支付成功：只有支付中的单能成功一次（回调、查询、被扫结果并发时只有一个赢家） */
     @Update("UPDATE moozu_pay_order SET status = 'SUCCESS', apply_status = 'PENDING', channel_trade_no = #{tradeNo}, "
             + "success_at_utc = #{now} WHERE id = #{id} AND status = 'PAYING'")

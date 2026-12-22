@@ -27,11 +27,10 @@
           />
         </el-select>
         <el-button @click="load">刷新</el-button>
-        <el-button
-          type="primary"
-          class="ml-auto"
-          data-testid="rsv-create-open"
-          @click="openCreate()"
+        <el-button class="ml-auto" data-testid="rsv-link" @click="copyLink"
+          >复制线上预订链接</el-button
+        >
+        <el-button type="primary" data-testid="rsv-create-open" @click="openCreate()"
           >新建预订</el-button
         >
       </div>
@@ -71,10 +70,23 @@
 
       <el-table :data="list" size="small" class="mt-12px" data-testid="rsv-table">
         <el-table-column label="预订号" prop="reservation.reservationNo" width="170" />
-        <el-table-column label="包房 / 房型" width="120">
-          <template #default="{ row }">{{
-            row.roomNo || ROOM_TYPES[row.reservation.roomType] || row.reservation.roomType
-          }}</template>
+        <el-table-column label="来源" width="80">
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="row.reservation.source === 'MINI_APP' ? 'success' : 'info'"
+              data-testid="rsv-source"
+              >{{ sourceLabel(row.reservation.source) }}</el-tag
+            >
+          </template>
+        </el-table-column>
+        <el-table-column label="包房 / 房型" width="140">
+          <template #default="{ row }"
+            >{{ row.roomNo || ROOM_TYPES[row.reservation.roomType] || row.reservation.roomType
+            }}<span v-if="row.reservation.roomAutoAssigned" class="text-gray-400"
+              >（自动分）</span
+            ></template
+          >
         </el-table-column>
         <el-table-column label="时段" width="150">
           <template #default="{ row }"
@@ -153,7 +165,7 @@
         type="info"
         :closable="false"
         class="mt-8px"
-        title="超过保留时间未到店的预订会自动标为爽约，也可手动「标记爽约」（必填原因；还没过保留时间要经理强制）；定金按门店配置没收或退回。取消时可选择是否退定金。到店开台后，结账时可在收银台用定金抵扣。"
+        title="超过保留时间未到店的预订会自动标为爽约，也可手动「标记爽约」（必填原因；还没过保留时间要经理强制）；定金按门店配置没收或退回。取消时可选择是否退定金。到店开台后，开始结账时自动抵扣定金。只订房型的到店前自动分好包房。"
       />
     </template>
   </ContentWrap>
@@ -162,6 +174,9 @@
     <el-descriptions v-if="current" :column="1" border size="small">
       <el-descriptions-item label="预订号">{{
         current.reservation.reservationNo
+      }}</el-descriptions-item>
+      <el-descriptions-item label="来源">{{
+        sourceLabel(current.reservation.source)
       }}</el-descriptions-item>
       <el-descriptions-item label="包房">{{
         current.roomNo || ROOM_TYPES[current.reservation.roomType || ''] || '-'
@@ -475,6 +490,25 @@ const doCreate = async () => {
   await load()
 }
 
+// ==================== 线上预订入口 ====================
+const sourceLabel = (s?: string) => (s === 'MINI_APP' ? '小程序' : '店员')
+/** 顾客自助预订入口：H5 链接（可做成海报二维码 / 公众号菜单）；小程序内页面路径带同样的参数 */
+const copyLink = async () => {
+  const entry = await SvcApi.getReservationEntry()
+  await ElMessageBox.alert(
+    `H5 链接：${entry.h5Url || '（未配置 H5 地址 moozu.app.h5-entry-url）'}\n小程序路径：${entry.miniPath}\n\n要先在「规则确认单」打开“线上预订”，顾客才看得到本店。`,
+    '线上预订入口',
+    {
+      customStyle: { whiteSpace: 'pre-line', wordBreak: 'break-all', maxWidth: '560px' },
+      confirmButtonText: entry.h5Url ? '复制 H5 链接' : '知道了'
+    }
+  )
+  if (entry.h5Url && navigator.clipboard) {
+    await navigator.clipboard.writeText(entry.h5Url)
+    ElMessage.success('已复制')
+  }
+}
+
 // ==================== 操作 ====================
 const doCollect = async (row: ReservationViewVO) => {
   await ElMessageBox.confirm(
@@ -489,9 +523,15 @@ const doCollect = async (row: ReservationViewVO) => {
 const doArrive = async (row: ReservationViewVO) => {
   let roomId: string | undefined
   if (!row.reservation.roomId) {
-    const { value } = await ElMessageBox.prompt('只订了房型，请输入到店包房号', '到店开台')
-    roomId = rooms.value.find((r) => r.roomNo === value.trim())?.roomId as string | undefined
-    if (!roomId) return ElMessage.error('没有这个包房号')
+    const { value } = await ElMessageBox.prompt(
+      '直接确定，系统自动分一间同房型空房；要指定就输入包房号',
+      '到店开台',
+      { inputPlaceholder: '包房号（可不填）' }
+    )
+    if (value?.trim()) {
+      roomId = rooms.value.find((r) => r.roomNo === value.trim())?.roomId as string | undefined
+      if (!roomId) return ElMessage.error('没有这个包房号')
+    }
   } else {
     await ElMessageBox.confirm(
       `${row.reservation.guestName} 到店，开台 ${row.roomNo}？`,

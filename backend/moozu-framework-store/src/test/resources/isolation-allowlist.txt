@@ -104,3 +104,10 @@ cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#notify 支
 cn.iocoder.yudao.module.roomsvc.service.ReservationService#noShowStats C1 品牌级爽约次数：按全局账号统计本品牌所有门店的爽约预订数（跨门店），只返回计数、不返回别店明细；仍受租户隔离与行级安全
 cn.iocoder.yudao.module.pay.controller.admin.MoozuPayNotifyController#refundNotify 微信退款结果回调不带 tenant-id 头（@TenantIgnore 放过租户过滤器）；进入后立即 TenantUtils.execute(路径上的租户) + StoreUtils.execute(路径上的门店)，用本租户子商户凭据解密定位订单（RLS 生效），按订单下单时的子商户验签，查不到 / 验签不过都不处理
 cn.iocoder.yudao.server.MoozuDeploymentSafetyConfiguration#checkSeedAccounts E2 启动安全闸：启动时用平台级只读计数检查芋道演示账号 / 演示租户 / OAuth2 客户端是否已加固（跨租户、只取计数、不返回任何行），不经请求链路
+
+# ===================== I1 顾客小程序自助预订 =====================
+cn.iocoder.yudao.module.roomsvc.service.OnlineReservationService#doCreate 每位顾客同时有效预订数按品牌统计：按登录令牌里的本人账号跨门店 COUNT，只取计数；仍受租户隔离与行级安全
+cn.iocoder.yudao.module.roomsvc.service.OnlineReservationService#noShows 近期爽约次数按品牌统计：按本人账号跨门店 COUNT，只取计数；仍受租户隔离与行级安全
+cn.iocoder.yudao.module.roomsvc.service.OnlineReservationService#mine 我的预订：按登录令牌里的本人账号（为空直接返回空列表）跨本品牌门店查，返回前逐条切到预订所在门店；仍受租户隔离与行级安全
+cn.iocoder.yudao.module.roomsvc.service.OnlineReservationService#releaseMine 同 mine：找出本人有到期预订的门店，再逐店用 StoreUtils.execute 做惰性释放
+cn.iocoder.yudao.module.roomsvc.service.OnlineReservationService#requireMine 按编号跨门店定位预订并核对账号是本人，不是本人一律当不存在；之后写入都切到预订所在门店；仍受租户隔离与行级安全

@@ -41,6 +41,22 @@ public class CustomerPayDebugController {
         @NotBlank @Size(max = 32) private String orderNo;
     }
 
+    @Resource
+    private cn.iocoder.yudao.module.app.service.CustomerReservationPayService customerReservationPayService;
+
+    @Data
+    public static class MockDepositReq {
+        @jakarta.validation.constraints.NotNull private Long reservationId;
+    }
+
+    @PostMapping("/deposit")
+    @Operation(summary = "模拟预订定金支付成功（仅调试；只能付自己的预订）")
+    public CommonResult<MiniPayService.OrderView> deposit(
+            @RequestHeader(value = MiniTokenService.HEADER_MEMBER, required = false) String memberToken,
+            @Valid @RequestBody MockDepositReq req) {
+        return success(customerReservationPayService.mockPaySuccess(miniTokenService.requireMember(memberToken), req.getReservationId()));
+    }
+
     @PostMapping("/notify")
     @Operation(summary = "模拟支付成功（仅调试）")
     public CommonResult<MiniPayService.OrderView> notify(

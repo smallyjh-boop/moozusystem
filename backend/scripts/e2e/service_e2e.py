@@ -56,7 +56,6 @@ WINE_TAKE_FAILED = 1_110_004_002
 RESERVATION_NOT_EXISTS = 1_110_005_000
 RESERVATION_ROOM_CONFLICT = 1_110_005_002
 RESERVATION_TYPE_FULL = 1_110_005_003
-RESERVATION_ROOM_REQUIRED = 1_110_005_005
 RESERVATION_ROOM_TYPE_MISMATCH = 1_110_005_006
 RESERVATION_EXPIRED = 1_110_005_007
 DEPOSIT_STATUS_INVALID = 1_110_005_008
@@ -436,8 +435,6 @@ def main():
     again = call("POST", "/service/debug/mock-pay/callback", None, tenant, None, cb)
     check("回调：签名错 / 换租户 / 金额不符都被拒；正确回调定金记已收，重复回调幂等",
           paid["depositStatus"] == "PAID" and again["depositStatus"] == "PAID")
-    api("POST", "/service/reservation/arrive", {"reservationId": type_only["reservation"]["id"]},
-        expect_code=RESERVATION_ROOM_REQUIRED)
     api("POST", "/service/reservation/arrive", {"reservationId": type_only["reservation"]["id"], "roomId": spa[0]},
         expect_code=RESERVATION_ROOM_TYPE_MISMATCH)
     arrived_t = api("POST", "/service/reservation/arrive", {"reservationId": type_only["reservation"]["id"], "roomId": r5})
@@ -454,8 +451,10 @@ def main():
     bill = api("POST", f"/trade/bill/start-settle?sessionId={rs}")
     applied = api("POST", "/service/reservation/deposit/apply", {"reservationId": rv["reservation"]["id"],
                                                                 "billId": bill["id"], "idempotencyKey": key()})
-    api("POST", "/service/reservation/deposit/apply", {"reservationId": rv["reservation"]["id"], "billId": bill["id"],
-                                                       "idempotencyKey": key()}, expect_code=DEPOSIT_STATUS_INVALID)
+    again_apply = api("POST", "/service/reservation/deposit/apply", {"reservationId": rv["reservation"]["id"], "billId": bill["id"],
+                                                                     "idempotencyKey": key()})
+    check("I1：开始结账时定金已自动抵扣，前台再点抵扣返回同一笔收款、不重复", bill["paidAmount"] == 10000
+          and applied["id"] == again_apply["id"], bill)
     rest = bill["amountDue"] - 10000
     api("POST", "/trade/bill/pay", {"billId": bill["id"], "method": "CASH", "amount": rest, "idempotencyKey": key()})
     d = session_detail(rs)

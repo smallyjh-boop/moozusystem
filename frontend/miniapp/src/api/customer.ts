@@ -9,7 +9,7 @@
  * 我的资产 / 存酒 / 绑定会员 / 用券走 /app-api/customer/*（member-token + room-token）；
  * 小程序支付走收银模块的统一支付通道（JSAPI 支付单，/app-api/wx-pay/*）。
  */
-import { getCustomer, getMember, memberAuth, roomAuth, roomMemberAuth, setCustomer } from './context'
+import { getCustomer, getMember, memberAuth, roomAuth, roomMemberAuth, setBrand, setCustomer } from './context'
 import { newIdempotencyKey, request, sceneTenant, type ApiError, type Id, type RequestAuth } from './request'
 import type { PayParams } from './wx'
 
@@ -98,6 +98,7 @@ export async function enterRoom(scene: string, locator?: string): Promise<RoomIn
     offlineOnly: !!r.offlineOnly,
     roomId: r.room?.roomId
   })
+  setBrand(tenantId)
   clearOfflineOrders()
   return r.room
 }

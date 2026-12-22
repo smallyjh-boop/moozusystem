@@ -29,7 +29,7 @@ import static cn.iocoder.yudao.module.app.enums.MiniAppErrorCodes.WX_TEMPLATE_UN
  *     <li>授权：前端 wx.requestSubscribeMessage 用户点"允许"后上报 → 该模板额度 +1（一次性订阅：一次授权发一条）</li>
  *     <li>发送：按业务键幂等（同一事件同一顾客只发一次）；无额度记 NO_QUOTA 不发；有额度则交给触达通道
  *     （REAL 模式为 {@link WxSubscribeTouchChannel}，本地为营销模块的模拟通道，可在 /marketing/mock-channel/messages 查看）</li>
- *     <li>用途：CLOCK_EXTENSION_PENDING 加钟待确认、BILL_DUE 账单待付、RESERVATION_REMIND 预订提醒（预订由 L 调 {@link #send}）</li>
+ *     <li>用途：CLOCK_EXTENSION_PENDING 加钟待确认、BILL_DUE 账单待付、RESERVATION_* 预订成功 / 提醒 / 取消（{@link ReservationNoticeService}）</li>
  * </ul>
  * 模板字段名（thing1 / amount2 …）取决于在小程序后台选用的模板，上线时按实际模板调整 data 的键。
  */

@@ -18,7 +18,11 @@ public class MoozuPayOrderDO extends StoreBaseDO {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String orderNo;
+    /** 账单编号（业务收款为空） */
     private Long billId;
+    /** 收款业务：BILL（默认）/ 其他见 {@link cn.iocoder.yudao.module.pay.api.PayBizHandler} */
+    private String bizType;
+    private Long bizId;
     private String channel;
     private String payMode;
     private Long amount;
@@ -35,6 +39,10 @@ public class MoozuPayOrderDO extends StoreBaseDO {
     private LocalDateTime lastSyncAtUtc;
     private String failReason;
     private String autoRefundNo;
+    /** 业务收款入账后整笔退款：空 / PROCESSING / SUCCESS */
+    private String refundStatus;
+    private String refundReason;
+    private LocalDateTime refundedAtUtc;
     private Long operatorUserId;
     private String idempotencyKey;
     private LocalDateTime createdAtUtc;

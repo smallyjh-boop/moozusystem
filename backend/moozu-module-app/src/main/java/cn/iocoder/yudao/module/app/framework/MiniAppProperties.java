@@ -46,6 +46,8 @@ public class MiniAppProperties {
                 "CLOCK_EXTENSION_PENDING", "mock-tpl-clock-ext",
                 "BILL_DUE", "mock-tpl-bill-due",
                 "RESERVATION_REMIND", "mock-tpl-reservation",
+                "RESERVATION_SUCCESS", "mock-tpl-reservation-ok",
+                "RESERVATION_CANCELLED", "mock-tpl-reservation-cancel",
                 "MARKETING_NOTICE", "mock-tpl-marketing"));
     }
 

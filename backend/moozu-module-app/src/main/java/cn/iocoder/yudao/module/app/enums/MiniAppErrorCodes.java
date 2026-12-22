@@ -46,6 +46,9 @@ public interface MiniAppErrorCodes {
     ErrorCode PAY_NEED_OPENID = new ErrorCode(1_114_003_005, "小程序支付需要先微信登录");
     ErrorCode PAY_IDEMPOTENCY_CONFLICT = new ErrorCode(1_114_003_006, "幂等键已用于其他支付");
 
+    // ========== 顾客自助预订 1-114-006-xxx（I1；预订规则错误码在包房服务 1-110-005-02x） ==========
+    ErrorCode RESERVATION_NEED_PHONE = new ErrorCode(1_114_006_000, "预订需要手机号，请先授权手机号");
+
     // ========== 顾客自助结账 1-114-005-xxx（E4） ==========
     ErrorCode SELF_CHECKOUT_DISABLED = new ErrorCode(1_114_005_000, "本店未开通自助结账，请联系服务员结账");
     ErrorCode SELF_CHECKOUT_CLOCK_ACTIVE = new ErrorCode(1_114_005_001, "还有进行中的钟（{}），请技师下钟后再结账");

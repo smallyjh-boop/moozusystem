@@ -52,7 +52,7 @@ public interface SvcErrorCodes {
     ErrorCode RESERVATION_ROOM_CONFLICT = new ErrorCode(1_110_005_002, "该包房在这个时段已有预订");
     ErrorCode RESERVATION_TYPE_FULL = new ErrorCode(1_110_005_003, "房型 {} 在这个时段已订满");
     ErrorCode RESERVATION_STATUS_INVALID = new ErrorCode(1_110_005_004, "预订状态为 {}，不能{}");
-    ErrorCode RESERVATION_ROOM_REQUIRED = new ErrorCode(1_110_005_005, "只订了房型的预订，到店时必须指定包房");
+    ErrorCode RESERVATION_ROOM_REQUIRED = new ErrorCode(1_110_005_005, "没有同房型的空闲包房可自动分配，请指定包房");
     ErrorCode RESERVATION_ROOM_TYPE_MISMATCH = new ErrorCode(1_110_005_006, "包房房型 {} 与预订房型 {} 不一致");
     ErrorCode RESERVATION_EXPIRED = new ErrorCode(1_110_005_007, "预订已超过保留时间，已自动释放");
     ErrorCode DEPOSIT_STATUS_INVALID = new ErrorCode(1_110_005_008, "定金状态为 {}，不能{}");
@@ -64,6 +64,16 @@ public interface SvcErrorCodes {
     ErrorCode RESERVATION_NO_SHOW_REASON_REQUIRED = new ErrorCode(1_110_005_014, "标记爽约必须填写原因");
     ErrorCode RESERVATION_NO_SHOW_FORCE_DENIED = new ErrorCode(1_110_005_015, "没有强制标记爽约的权限（service:reservation:no-show-force）");
 
+    // ---------- 线上预订（顾客小程序，I1） ----------
+    ErrorCode ONLINE_DISABLED = new ErrorCode(1_110_005_020, "该门店暂未开放线上预订，请致电门店");
+    ErrorCode ONLINE_SLOT_INVALID = new ErrorCode(1_110_005_021, "该时段不可预订，请重新选择时间");
+    ErrorCode ONLINE_FULL = new ErrorCode(1_110_005_022, "该时段这种房型已订满，请换个时间或房型");
+    ErrorCode ONLINE_LIMIT = new ErrorCode(1_110_005_023, "您已有 {} 个未到店的预订，到店或取消后才能再订");
+    ErrorCode ONLINE_BLOCKED = new ErrorCode(1_110_005_024, "您近期多次预订未到店，暂不能线上预订，请致电门店");
+    ErrorCode ONLINE_PAY_UNAVAILABLE = new ErrorCode(1_110_005_025, "该预订需要付定金，但门店暂未开通线上支付，请致电门店");
+    ErrorCode ONLINE_CANCEL_TOO_LATE = new ErrorCode(1_110_005_026, "已到预订时间，不能自助取消，请联系门店");
+    ErrorCode ONLINE_DEPOSIT_NOT_PAYABLE = new ErrorCode(1_110_005_027, "该预订已失效或不需要付定金");
+    ErrorCode ONLINE_DEPOSIT_REJECTED = new ErrorCode(1_110_005_028, "预订已释放且该时段已订满，定金原路退回");
     // ========== 企业挂账 1-110-006-xxx ==========
     ErrorCode CORP_NOT_EXISTS = new ErrorCode(1_110_006_000, "挂账单位不存在");
     ErrorCode CORP_CODE_EXISTS = new ErrorCode(1_110_006_001, "单位编码已存在：{}");

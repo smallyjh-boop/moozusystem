@@ -91,8 +91,8 @@ export async function ensureLogin(tenantId: Id, force = false): Promise<LoginRes
 }
 
 /** 手机号授权：小程序传 getPhoneNumber 事件里的 code；H5 模拟传 "phone:手机号" */
-export async function bindPhone(code: string): Promise<LoginResult> {
-  const r = await request<LoginResult>('/wx/phone', { method: 'POST', body: { code }, auth: memberAuth(), api: 'app' })
+export async function bindPhone(code: string, tenant?: Id): Promise<LoginResult> {
+  const r = await request<LoginResult>('/wx/phone', { method: 'POST', body: { code }, auth: memberAuth(tenant), api: 'app' })
   const m = getMember()
   if (m) setMember({ ...m, needPhone: false, registered: r.registered })
   return r
@@ -111,8 +111,8 @@ export async function logout() {
 }
 
 /** 订阅消息授权：小程序弹窗；H5 模拟直接同意。返回各模板剩余额度 */
-export async function subscribe(templateKeys: string[]): Promise<Record<string, number>> {
-  const tenantId = getCustomer()?.tenantId ?? getMember()?.tenantId
+export async function subscribe(templateKeys: string[], tenant?: Id): Promise<Record<string, number>> {
+  const tenantId = tenant ?? getCustomer()?.tenantId ?? getMember()?.tenantId
   if (tenantId === undefined) throw new Error('no tenant')
   const cfg = await wxConfig(tenantId)
   let accepted = templateKeys
