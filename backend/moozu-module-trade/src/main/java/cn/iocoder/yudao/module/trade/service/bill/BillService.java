@@ -202,7 +202,7 @@ public class BillService {
                 // 会员身份（未绑定 / 停用 / 不在会员通用范围内按散客），等级折扣由规则表达式 discountBps 决定
                 RoomSessionDO session = sessionMapper.selectById(sessionId);
                 BrandMemberTradeApi.MemberPricing member = memberApi.pricing(session.getMemberId(), store.getId());
-                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goods, member);
+                RoomPricingService.Result priced = roomPricingService.price(store, sessionId, segments, nowUtc, goods, member);
                 int n = 0;
                 for (RoomPricingService.Line line : priced.getRoomLines()) {
                     billMapper.nextItemSeq(bill.getId());
@@ -544,7 +544,7 @@ public class BillService {
             StoreDO store = storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
             long fee = 0;
             if (store.getRoomPricingRuleId() != null) {
-                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc, goodsAmount(billIds));
+                RoomPricingService.Result priced = roomPricingService.price(store, sessionId, segments, nowUtc, goodsAmount(billIds));
                 for (RoomPricingService.Line line : priced.getRoomLines()) {
                     fee = Math.addExact(fee, line.getAmount());
                 }

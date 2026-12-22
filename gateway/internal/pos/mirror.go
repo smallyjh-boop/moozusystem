@@ -61,10 +61,11 @@ type snapSession struct {
 	RoomType         string          `json:"roomType"`
 	MergedSessionIDs []cloud.FlexInt `json:"mergedSessionIds"`
 	Segments         []struct {
-		RoomID   cloud.FlexInt  `json:"roomId"`
-		RoomType string         `json:"roomType"`
-		StartUs  cloud.FlexInt  `json:"startUs"`
-		EndUs    *cloud.FlexInt `json:"endUs"`
+		SessionID cloud.FlexInt  `json:"sessionId"`
+		RoomID    cloud.FlexInt  `json:"roomId"`
+		RoomType  string         `json:"roomType"`
+		StartUs   cloud.FlexInt  `json:"startUs"`
+		EndUs     *cloud.FlexInt `json:"endUs"`
 	} `json:"segments"`
 	BillID     cloud.FlexInt `json:"billId"`
 	AmountDue  cloud.FlexInt `json:"amountDue"`
@@ -247,8 +248,12 @@ func (p *POS) mirrorSession(tx *sql.Tx, s *snapSession, now int64) (string, erro
 		if g.EndUs != nil {
 			end = int64(*g.EndUs)
 		}
-		if _, err := tx.Exec(`INSERT INTO session_segments(session_ref, room_id, room_type, start_us, end_us) VALUES(?,?,?,?,?)`,
-			ref, int64(g.RoomID), g.RoomType, int64(g.StartUs), end); err != nil {
+		group := int64(g.SessionID) // 0 = 主会话；并入的会话各成一组，分开计价
+		if g.SessionID == s.ID {
+			group = 0
+		}
+		if _, err := tx.Exec(`INSERT INTO session_segments(session_ref, room_id, room_type, start_us, end_us, group_id) VALUES(?,?,?,?,?,?)`,
+			ref, int64(g.RoomID), g.RoomType, int64(g.StartUs), end, group); err != nil {
 			return "", err
 		}
 	}

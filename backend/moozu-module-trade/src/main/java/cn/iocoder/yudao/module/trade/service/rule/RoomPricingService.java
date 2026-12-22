@@ -14,9 +14,11 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.trade.enums.TradeErrorCodes.PRICING_FAILED;
@@ -46,15 +48,16 @@ public class RoomPricingService {
         private String detailJson;
     }
 
-    public Result price(StoreDO store, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount) {
-        return price(store, segments, nowUtc, goodsAmount, MemberPricing.NONE);
+    public Result price(StoreDO store, Long mainSessionId, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount) {
+        return price(store, mainSessionId, segments, nowUtc, goodsAmount, MemberPricing.NONE);
     }
 
     /**
      * 计价。member 为会话绑定的会员身份（已按会员通用范围判定）：规则表达式可用 isMember / memberLevel，
      * 会员等级折扣通过 discountBps 表达式生效；计价过程里记录会员编号与判定结果，便于回放。
+     * 并房（segments 来自多个会话）时每个会话一组、主会话在前：各房各算再相加，见 {@link PricingEngine#priceRoom}。
      */
-    public Result price(StoreDO store, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount,
+    public Result price(StoreDO store, Long mainSessionId, List<RoomOccupancyDO> segments, LocalDateTime nowUtc, long goodsAmount,
                         MemberPricing member) {
         ObjectNode in = RuleService.MAPPER.createObjectNode();
         in.put("ruleId", store.getRoomPricingRuleId());
@@ -65,8 +68,15 @@ public class RoomPricingService {
         memberNode.put("isMember", member.isMember());
         memberNode.put("level", member.level() == null ? "" : member.level());
         ArrayNode segs = in.putArray("segments");
-        segments.stream().sorted((a, b) -> a.getStartAtUtc().compareTo(b.getStartAtUtc())).forEach(s -> {
+        boolean merged = segments.stream().map(RoomOccupancyDO::getSessionId).distinct().count() > 1;
+        segments.stream().sorted(Comparator
+                .comparing((RoomOccupancyDO s) -> !Objects.equals(s.getSessionId(), mainSessionId))
+                .thenComparing(RoomOccupancyDO::getSessionId, Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(RoomOccupancyDO::getStartAtUtc)).forEach(s -> {
             ObjectNode n = segs.addObject();
+            if (merged) {
+                n.put("group", String.valueOf(s.getSessionId()));
+            }
             n.put("roomType", s.getRoomType());
             n.put("start", s.getStartAtUtc().toInstant(ZoneOffset.UTC).toString());
             LocalDateTime end = s.getEndAtUtc() != null ? s.getEndAtUtc() : nowUtc;

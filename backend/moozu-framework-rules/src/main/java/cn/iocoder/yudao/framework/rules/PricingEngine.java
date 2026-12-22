@@ -29,7 +29,8 @@ public final class PricingEngine {
         this.book = book;
     }
 
-    private record Segment(String roomType, Instant start, Instant end) {}
+    /** group：并房时每个原会话一组（可空 = 同一组）。组内时段不能重叠；不同组（两间房同时使用）可以重叠 */
+    private record Segment(String roomType, Instant start, Instant end, String group) {}
 
     private static final class Line {
         int segIndex;
@@ -48,6 +49,11 @@ public final class PricingEngine {
 
     // ---------------------------------------------------------------- 房费
 
+    /**
+     * 并房计价口径（用户 2026-12-22 确认"各房各算再相加"）：segments 按 group 分组，第一组是主会话。
+     * 赠送时长、满时折扣按各组自己的时长与房费计算（不能靠并房凑时长）；点单金额并入主会话那组一起打折；
+     * 低消 = 各组低消之和，与整单折后金额比较。只有一组时与不分组完全相同。规则版本按主会话开台时间选。
+     */
     public Map<String, Object> priceRoom(JsonNode in) {
         // 1. 输入校验
         ZoneId zone;
@@ -57,16 +63,20 @@ public final class PricingEngine {
             throw new RuleException("INVALID_INPUT", "bad timezone");
         }
         List<Segment> segs = new ArrayList<>();
+        Map<String, Instant> groupEnd = new LinkedHashMap<>();
         for (JsonNode s : in.path("segments")) {
             Instant st = instant(text(s, "start"));
             Instant en = instant(text(s, "end"));
             if (en.isBefore(st)) {
                 throw new RuleException("INVALID_INPUT", "segment end before start");
             }
-            if (!segs.isEmpty() && st.isBefore(segs.get(segs.size() - 1).end())) {
+            String group = s.path("group").asText("");
+            Instant prevEnd = groupEnd.get(group);
+            if (prevEnd != null && st.isBefore(prevEnd)) {
                 throw new RuleException("INVALID_INPUT", "segments overlap or not sorted");
             }
-            segs.add(new Segment(text(s, "roomType"), st, en));
+            groupEnd.put(group, en);
+            segs.add(new Segment(text(s, "roomType"), st, en, group));
         }
         if (segs.isEmpty()) {
             throw new RuleException("INVALID_INPUT", "no segments");
@@ -128,66 +138,40 @@ public final class PricingEngine {
             }
         }
 
-        // 5. 赠送时长（CEL），从时间轴尾部扣减
-        long totalMinutes = 0;
-        long grossFee = 0;
-        for (Line l : lines) {
-            totalMinutes = Money.add(totalMinutes, l.minutes);
-            grossFee = Money.add(grossFee, Money.mulDivHalfUp(l.pricePerHour, l.minutes, 60));
-        }
-        Map<String, Object> act = new HashMap<>();
-        act.put("totalMinutes", totalMinutes);
-        act.put("isMember", isMember);
-        act.put("memberLevel", memberLevel);
-        act.put("goodsAmount", goods);
-        act.put("roomFee", grossFee);
-        long free = 0;
+        // 5–6. 逐组：赠送时长、金额、低消、折扣
         CelSandbox.Compiled freeExpr = rs.expression("freeMinutes", CelSandbox.ROOM_VARS);
-        if (freeExpr != null) {
-            free = freeExpr.evalInt(act);
-            if (free < 0) {
-                throw new RuleException("INVALID_RESULT", "freeMinutes < 0");
-            }
-            free = Math.min(free, totalMinutes);
-        }
-        long remaining = free;
-        for (int i = lines.size() - 1; i >= 0 && remaining > 0; i--) {
-            Line l = lines.get(i);
-            long take = Math.min(remaining, l.minutes);
-            l.chargedMinutes = l.minutes - take;
-            remaining -= take;
-        }
-
-        // 6. 金额
-        // 低消：MAX 取各段（时长 > 0）命中行的最大值；LAST 只看最后一个有时长的段（转房后的房型），
-        // 该段内跨时段时取其中最大值
-        int lastSeg = -1;
-        for (Line l : lines) {
-            if (l.minutes > 0) {
-                lastSeg = Math.max(lastSeg, l.segIndex);
-            }
-        }
-        boolean lastOnly = RuleBook.MIN_CHARGE_LAST.equals(rs.minChargePolicy);
+        CelSandbox.Compiled discExpr = rs.expression("discountBps", CelSandbox.ROOM_VARS);
+        long totalMinutes = 0;
+        long free = 0;
         long roomFee = 0;
         long minCharge = 0;
-        for (Line l : lines) {
-            l.amount = Money.mulDivHalfUp(l.pricePerHour, l.chargedMinutes, 60);
-            roomFee = Money.add(roomFee, l.amount);
-            if (l.minutes > 0 && (!lastOnly || l.segIndex == lastSeg)) {
-                minCharge = Math.max(minCharge, l.minCharge);
-            }
-        }
-        long subtotal = Money.add(roomFee, goods);
-        act.put("roomFee", roomFee);
+        long subtotal = 0;
+        long discounted = 0;
         long bps = 10000;
-        CelSandbox.Compiled discExpr = rs.expression("discountBps", CelSandbox.ROOM_VARS);
-        if (discExpr != null) {
-            bps = discExpr.evalInt(act);
-            if (bps < 0 || bps > 10000) {
-                throw new RuleException("INVALID_RESULT", "discountBps out of range");
+        List<Map<String, Object>> outGroups = new ArrayList<>();
+        for (String group : groupEnd.keySet()) {
+            boolean main = outGroups.isEmpty();
+            List<Line> own = lines.stream().filter(l -> segs.get(l.segIndex).group().equals(group)).toList();
+            GroupFee g = priceGroup(rs, own, main ? goods : 0, goods, isMember, memberLevel, freeExpr, discExpr);
+            totalMinutes = Money.add(totalMinutes, g.minutes());
+            free = Money.add(free, g.free());
+            roomFee = Money.add(roomFee, g.roomFee());
+            minCharge = Money.add(minCharge, g.minCharge());
+            subtotal = Money.add(subtotal, g.subtotal());
+            discounted = Money.add(discounted, g.discounted());
+            if (main) {
+                bps = g.bps();
             }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("group", group);
+            m.put("totalMinutes", g.minutes());
+            m.put("freeMinutes", g.free());
+            m.put("roomFee", g.roomFee());
+            m.put("discountBps", g.bps());
+            m.put("discountAmount", Money.sub(g.subtotal(), g.discounted()));
+            m.put("minCharge", g.minCharge());
+            outGroups.add(m);
         }
-        long discounted = Money.mulDivHalfUp(subtotal, bps, 10000);
         long discountAmount = Money.sub(subtotal, discounted);
         long topUp = discounted < minCharge ? minCharge - discounted : 0; // 低消不打折：与折后金额比较
         long total = Money.add(discounted, topUp);
@@ -222,7 +206,73 @@ public final class PricingEngine {
         out.put("minCharge", minCharge);
         out.put("minChargeTopUp", topUp);
         out.put("total", total);
+        if (outGroups.size() > 1) {
+            out.put("groups", outGroups); // 只在并房时输出；discountBps 为主会话那组的折扣
+        }
         return out;
+    }
+
+    private record GroupFee(long minutes, long free, long roomFee, long minCharge, long subtotal, long bps, long discounted) {}
+
+    /** 一组（一间房的一次使用，含转房各段）：ownGoods = 并入本组一起打折的点单金额，goods = 整单点单金额（表达式变量） */
+    private static GroupFee priceGroup(RuleBook.RuleSet rs, List<Line> lines, long ownGoods, long goods, boolean isMember,
+                                       String memberLevel, CelSandbox.Compiled freeExpr, CelSandbox.Compiled discExpr) {
+        // 赠送时长（CEL），从时间轴尾部扣减
+        long totalMinutes = 0;
+        long grossFee = 0;
+        for (Line l : lines) {
+            totalMinutes = Money.add(totalMinutes, l.minutes);
+            grossFee = Money.add(grossFee, Money.mulDivHalfUp(l.pricePerHour, l.minutes, 60));
+        }
+        Map<String, Object> act = new HashMap<>();
+        act.put("totalMinutes", totalMinutes);
+        act.put("isMember", isMember);
+        act.put("memberLevel", memberLevel);
+        act.put("goodsAmount", goods);
+        act.put("roomFee", grossFee);
+        long free = 0;
+        if (freeExpr != null) {
+            free = freeExpr.evalInt(act);
+            if (free < 0) {
+                throw new RuleException("INVALID_RESULT", "freeMinutes < 0");
+            }
+            free = Math.min(free, totalMinutes);
+        }
+        long remaining = free;
+        for (int i = lines.size() - 1; i >= 0 && remaining > 0; i--) {
+            Line l = lines.get(i);
+            long take = Math.min(remaining, l.minutes);
+            l.chargedMinutes = l.minutes - take;
+            remaining -= take;
+        }
+        // 低消：MAX 取各段（时长 > 0）命中行的最大值；LAST 只看最后一个有时长的段（转房后的房型），
+        // 该段内跨时段时取其中最大值
+        int lastSeg = -1;
+        for (Line l : lines) {
+            if (l.minutes > 0) {
+                lastSeg = Math.max(lastSeg, l.segIndex);
+            }
+        }
+        boolean lastOnly = RuleBook.MIN_CHARGE_LAST.equals(rs.minChargePolicy);
+        long roomFee = 0;
+        long minCharge = 0;
+        for (Line l : lines) {
+            l.amount = Money.mulDivHalfUp(l.pricePerHour, l.chargedMinutes, 60);
+            roomFee = Money.add(roomFee, l.amount);
+            if (l.minutes > 0 && (!lastOnly || l.segIndex == lastSeg)) {
+                minCharge = Math.max(minCharge, l.minCharge);
+            }
+        }
+        long subtotal = Money.add(roomFee, ownGoods);
+        act.put("roomFee", roomFee);
+        long bps = 10000;
+        if (discExpr != null) {
+            bps = discExpr.evalInt(act);
+            if (bps < 0 || bps > 10000) {
+                throw new RuleException("INVALID_RESULT", "discountBps out of range");
+            }
+        }
+        return new GroupFee(totalMinutes, free, roomFee, minCharge, subtotal, bps, Money.mulDivHalfUp(subtotal, bps, 10000));
     }
 
     /** 本地时间 → 瞬时。夏令时空档顺延（加上空档长度），重叠取较早偏移。Go 版必须实现同样语义。 */

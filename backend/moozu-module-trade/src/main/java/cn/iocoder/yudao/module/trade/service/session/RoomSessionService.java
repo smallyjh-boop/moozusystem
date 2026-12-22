@@ -182,6 +182,7 @@ public class RoomSessionService {
                     || sessionMapper.markMerged(sourceSessionId, targetSessionId) != 1) {
                 throw exception(SESSION_NOT_OPEN);
             }
+            sessionMapper.moveMergedChildren(sourceSessionId, targetSessionId);
             // 并入方绑了会员而主会话没有：会员随并房带到主会话（结账按主会话的会员计价）
             if (target.getMemberId() == null && source.getMemberId() != null) {
                 sessionMapper.updateMember(targetSessionId, source.getMemberId());

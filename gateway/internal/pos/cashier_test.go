@@ -221,7 +221,13 @@ func TestEstimateMatchesSharedRuleCases(t *testing.T) {
 			if j == len(c.Input.Segments)-1 {
 				en = time.Time{} // 还在用的包房：没有结束时间，按计价时刻
 			}
-			segs = append(segs, seg(100, g.RoomType, st, en))
+			sg := seg(100, g.RoomType, st, en)
+			if g.Group == c.Input.Segments[0].Group {
+				sg["sessionId"] = 1000 + i // 主会话
+			} else {
+				sg["sessionId"] = 900000 + int(g.Group[0]) // 并入的会话
+			}
+			segs = append(segs, sg)
 		}
 		if bad {
 			continue
@@ -436,7 +442,17 @@ func TestMirrorFollowsCloudChanges(t *testing.T) {
 	r.f.set(func() { r.f.snap = snapOf(pr, a, c) })
 	r.refresh(t)
 	a["mergedSessionIds"] = []int{4}
-	a["segments"] = append(a["segments"].([]any), seg(100, "KTV", st.Add(time.Hour), time.Time{}))
+	alone, err := r.p.priceSession(r.p.db, "c1", st.Add(4*time.Hour).UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.p.priceSession(r.p.db, "c4", st.Add(4*time.Hour).UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := seg(100, "KTV", st.Add(time.Hour), time.Time{})
+	merged["sessionId"] = 4
+	a["segments"] = append(a["segments"].([]any), merged)
 	a["items"] = []any{item(20, "dk", "PRODUCT", 500, 0)}
 	r.f.set(func() { r.f.snap = snapOf(pr, a) })
 	r.refresh(t)
@@ -447,6 +463,11 @@ func TestMirrorFollowsCloudChanges(t *testing.T) {
 	_ = r.p.db.QueryRow(`SELECT session_ref FROM items WHERE key='dk'`).Scan(&ref)
 	if ref != "c1" || r.p.roomSession(100, `'OPEN'`) != "c1" {
 		t.Fatalf("并房后明细与包房归主会话：%s", ref)
+	}
+	// 并房后两间房同时使用（时段重叠）：各房各算再相加
+	both, err := r.p.priceSession(r.p.db, "c1", st.Add(4*time.Hour).UnixMilli())
+	if err != nil || both.RoomFee != alone.RoomFee+other.RoomFee || len(both.Lines) != len(alone.Lines)+len(other.Lines) {
+		t.Fatalf("并房计价：%+v，单独 %+v / %+v：%v", both, alone, other, err)
 	}
 	// 快照不完整时不能把本地会话误关
 	r.f.set(func() { r.f.snap = map[string]any{} })
