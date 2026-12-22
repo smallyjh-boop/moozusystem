@@ -154,6 +154,8 @@ public class EdgeSnapshotService {
 
     @Data
     public static class Segment {
+        /** 占用段所属的原会话：并房时各会话分开计价（各房各算再相加） */
+        private Long sessionId;
         private Long roomId;
         private String roomType;
         /** 微秒：按小时计价时分钟向下取整，截到毫秒会差一分钟 */
@@ -290,6 +292,7 @@ public class EdgeSnapshotService {
         for (RoomOccupancyDO o : edgeOccupancyMapper.selectListBySessions(ids)) {
             Session v = owner.get(o.getSessionId());
             Segment seg = new Segment();
+            seg.setSessionId(o.getSessionId());
             seg.setRoomId(o.getRoomId());
             seg.setRoomType(o.getRoomType());
             seg.setStartUs(us(o.getStartAtUtc()));

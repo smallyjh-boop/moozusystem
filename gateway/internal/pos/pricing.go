@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"strconv"
 	"time"
 
 	"moozu/gateway/internal/clock"
@@ -28,6 +28,7 @@ type segmentRow struct {
 	RoomType string
 	StartUs  int64
 	EndUs    int64 // 未结束 = 计价时刻
+	Group    int64 // 0 = 主会话；其它 = 并入的云端会话编号
 }
 
 type feeLine struct {
@@ -123,7 +124,8 @@ func (p *POS) priceSession(q dbq, ref string, atMs int64) (*priced, error) {
 		in := rules.RoomInput{RuleID: pr.cfg.RuleID, Timezone: pr.cfg.Timezone, Currency: pr.cfg.Currency,
 			GoodsAmount: max(0, goods), Member: &member}
 		for _, g := range segs {
-			in.Segments = append(in.Segments, rules.SegmentInput{RoomType: g.RoomType, Start: rfc3339(g.StartUs), End: rfc3339(g.EndUs)})
+			in.Segments = append(in.Segments, rules.SegmentInput{RoomType: g.RoomType, Start: rfc3339(g.StartUs), End: rfc3339(g.EndUs),
+				Group: strconv.FormatInt(g.Group, 10)})
 		}
 		r, err := pr.engine.PriceRoom(in)
 		if err != nil {
@@ -180,9 +182,10 @@ func (p *POS) uncertainty(q queryer, s *sessionRow, pr *pricer, hasMember bool) 
 
 func rfc3339(us int64) string { return time.UnixMicro(us).UTC().Format(time.RFC3339Nano) }
 
-// loadSegments 会话的占用段（按开始时间）；旧版本网关库里没有占用段的会话按"开台到现在一段"
+// loadSegments 会话的占用段（主会话在前，并入的会话各成一组，组内按开始时间）；旧版本网关库里没有占用段的会话按"开台到现在一段"
 func loadSegments(q dbq, s *sessionRow, nowUs int64) ([]segmentRow, error) {
-	rows, err := q.Query(`SELECT room_type, start_us, end_us FROM session_segments WHERE session_ref=? ORDER BY start_us`, s.Ref)
+	rows, err := q.Query(`SELECT room_type, start_us, end_us, group_id FROM session_segments WHERE session_ref=?
+		ORDER BY group_id, start_us`, s.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +194,7 @@ func loadSegments(q dbq, s *sessionRow, nowUs int64) ([]segmentRow, error) {
 	for rows.Next() {
 		var g segmentRow
 		var end sql.NullInt64
-		if err := rows.Scan(&g.RoomType, &g.StartUs, &end); err != nil {
+		if err := rows.Scan(&g.RoomType, &g.StartUs, &end, &g.Group); err != nil {
 			return nil, err
 		}
 		g.EndUs = nowUs
@@ -201,9 +204,8 @@ func loadSegments(q dbq, s *sessionRow, nowUs int64) ([]segmentRow, error) {
 		out = append(out, g)
 	}
 	if len(out) == 0 {
-		out = append(out, segmentRow{s.RoomType, s.OpenedAtMs * 1000, nowUs})
+		out = append(out, segmentRow{RoomType: s.RoomType, StartUs: s.OpenedAtMs * 1000, EndUs: nowUs})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].StartUs < out[j].StartUs })
 	return out, rows.Err()
 }
 

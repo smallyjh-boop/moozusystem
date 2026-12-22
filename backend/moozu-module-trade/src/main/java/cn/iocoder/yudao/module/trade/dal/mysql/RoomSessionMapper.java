@@ -36,6 +36,11 @@ public interface RoomSessionMapper extends BaseMapperX<RoomSessionDO> {
             + "WHERE id = #{id} AND status = 'OPEN'")
     int markMerged(@Param("id") Long id, @Param("targetId") Long targetId);
 
+    /** 连环并房（A 并入 B，B 再并入 C）：B 名下已并入的会话改挂到 C，结账时才不会漏算、漏释放 */
+    @Update("UPDATE moozu_room_session SET merged_into_session_id = #{targetId} "
+            + "WHERE merged_into_session_id = #{id} AND status = 'MERGED'")
+    int moveMergedChildren(@Param("id") Long id, @Param("targetId") Long targetId);
+
     @Update("UPDATE moozu_room_session SET status = 'CANCELLED', closed_at_utc = #{now} WHERE id = #{id} AND status = 'OPEN'")
     int markCancelled(@Param("id") Long id, @Param("now") LocalDateTime now);
 

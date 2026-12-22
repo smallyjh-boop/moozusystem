@@ -83,17 +83,18 @@ class BillDueEstimatorTest {
             return count(segments.stream().filter(x -> ids.contains(x.getSessionId()))
                     .sorted(Comparator.comparing(RoomOccupancyDO::getStartAtUtc)).toList());
         });
-        // 假计价：结果依赖占用段（顺序、房型、时长）和商品金额，任何一项传错都会对不上
-        when(pricing.price(any(), anyList(), any(), anyLong())).thenAnswer(i -> {
-            List<RoomOccupancyDO> segs = i.getArgument(1);
-            long goods = i.getArgument(3);
+        // 假计价：结果依赖主会话、占用段（顺序、房型、时长）和商品金额，任何一项传错都会对不上
+        when(pricing.price(any(), any(), anyList(), any(), anyLong())).thenAnswer(i -> {
+            long main = i.getArgument(1);
+            List<RoomOccupancyDO> segs = i.getArgument(2);
+            long goods = i.getArgument(4);
             if (segs.stream().anyMatch(s -> "BAD".equals(s.getRoomType()))) {
                 throw new IllegalStateException("计价失败");
             }
             RoomPricingService.Result r = new RoomPricingService.Result();
             for (int k = 0; k < segs.size(); k++) {
                 RoomPricingService.Line line = new RoomPricingService.Line();
-                line.setAmount((k + 1) * 1000L + segs.get(k).getRoomId() + segs.get(k).getStartAtUtc().getMinute());
+                line.setAmount((k + 1) * 1000L + segs.get(k).getRoomId() + segs.get(k).getStartAtUtc().getMinute() + main * 7);
                 r.getRoomLines().add(line);
             }
             r.setDiscountAmount(goods / 10);

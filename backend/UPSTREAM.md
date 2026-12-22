@@ -39,6 +39,7 @@
 | 2026-12-10 | `web` `ApiAccessLogFilter#SANITIZE_KEYS` | 加 mobile、phone、contactPhone、contactMobile、authCode、extToken、secretKey、apiV3Key | 访问日志 / 错误日志不记录手机号明文、授权码、令牌、商户密钥 |
 | 2026-12-10 | `infra` `SecurityConfiguration` | actuator 只放行 health、info、prometheus，其余 `/actuator/**` 拒绝 | 原来全部免登录，配合 `exposure.include='*'` 会暴露 heapdump / env |
 | 2026-12-10 | `yudao-server` 新增 `MoozuDeploymentSafetyConfiguration` | 启动安全闸（规则在 moozu-framework-store `DeploymentSafetyChecker`）+ 芋道种子演示账号检查 | 默认 local 配置、种子账号上线的防线（见 docs/security-review.md） |
+| 2026-12-22 | `yudao-server/pom.xml` | maven-jar-plugin `forceCreation=true` | 只改依赖模块时启动包不重新打包，端到端会测到旧代码 |
 
 ## 合入上游记录
 （暂无）

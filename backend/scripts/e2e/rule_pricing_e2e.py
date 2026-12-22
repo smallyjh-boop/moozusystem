@@ -139,6 +139,27 @@ def main():
     for b in (bill_old, bill_new):
         api("POST", "/trade/bill/pay", {"billId": b["id"], "method": "CASH", "amount": b["amountDue"],
                                         "idempotencyKey": key()})
+    print("== 6. 连环并房：A 并入 B，B 再并入 C，三间房同时使用（时段重叠），各房各算再相加")
+    group_rooms = [medium[2], medium[3], vip[1]]
+    ga, gb, gc = [api("POST", "/trade/session/open", {"roomId": r, "idempotencyKey": key()}) for r in group_rooms]
+    api("POST", "/trade/bill/add-item", {"sessionId": ga, "itemType": "PRODUCT", "name": "啤酒", "quantity": 1,
+                                         "unitPrice": 3000, "idempotencyKey": key()})
+    clock(120)
+    api("POST", "/trade/session/merge", {"targetSessionId": gb, "sourceSessionId": ga})
+    api("POST", "/trade/session/merge", {"targetSessionId": gc, "sourceSessionId": gb})
+    bill_g = api("POST", f"/trade/bill/start-settle?sessionId={gc}")
+    dg = json.loads(api("GET", f"/trade/session/get?id={gc}")["bill"]["pricingDetail"])
+    fees = sorted(g["roomFee"] for g in dg.get("groups", []))
+    check("三间房都计费：中包 2 小时 19600 × 2、VIP 2 小时 59600",
+          len(fees) == 3 and all(abs(x - y) <= 2 for x, y in zip(fees, [19600, 19600, 59600])), str(dg))
+    check("各 2 小时不能凑成 6 小时拿赠送", dg["freeMinutes"] == 0, str(dg["freeMinutes"]))
+    check("第一间房的点单没有漏", dg["goodsAmount"] == 3000, str(dg["goodsAmount"]))
+    check("低消相加（50000 × 2 + 100000），整单补足到 200000", dg["minCharge"] == 200000 and bill_g["amountDue"] == 200000,
+          str(bill_g["amountDue"]))
+    api("POST", "/trade/bill/pay", {"billId": bill_g["id"], "method": "CASH", "amount": bill_g["amountDue"],
+                                    "idempotencyKey": key()})
+    reopened = [api("POST", "/trade/session/open", {"roomId": r, "idempotencyKey": key()}) for r in group_rooms]
+    check("结清后三间房都释放，可以重新开台", len(reopened) == 3)
     call("POST", "/trade/debug/clock/reset", platform, 1)
     rep = api("GET", f"/trade/reconcile/daily?businessDate={d_old['bill']['businessDate']}")
     check("对账平衡", rep["balanced"], str(rep["mismatches"]))

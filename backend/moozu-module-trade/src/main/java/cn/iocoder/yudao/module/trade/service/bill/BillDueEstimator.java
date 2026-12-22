@@ -114,7 +114,7 @@ public class BillDueEstimator {
             long itemSum = items.stream().mapToLong(BillItemDO::getAmount).reduce(0L, Math::addExact);
             long fee = 0;
             if (store.getRoomPricingRuleId() != null) {
-                RoomPricingService.Result priced = roomPricingService.price(store, segments, nowUtc,
+                RoomPricingService.Result priced = roomPricingService.price(store, sessionIds.get(0), segments, nowUtc,
                         BillService.goodsAmountOf(items));
                 for (RoomPricingService.Line line : priced.getRoomLines()) {
                     fee = Math.addExact(fee, line.getAmount());

@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -102,6 +102,11 @@ func Open(dataDir string) (*sql.DB, error) {
 			db.Close()
 			return nil, fmt.Errorf("加列：%w", err)
 		}
+	}
+	// v6：占用段所属的并入会话（0 = 主会话），并房时各房分开计价
+	if err := addColumn(db, "session_segments", "group_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("加列：%w", err)
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		db.Close()
