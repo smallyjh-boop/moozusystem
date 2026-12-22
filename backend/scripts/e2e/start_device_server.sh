@@ -34,6 +34,7 @@ nohup "${DEVICE_JAVA:-/usr/lib/jvm/java-25-openjdk-amd64/bin/java}" -Duser.timez
   --spring.datasource.dynamic.datasource.platform.url="$URL" \
   --spring.flyway.url="jdbc:postgresql://127.0.0.1:5432/$DB" \
   --spring.data.redis.database="${DEVICE_REDIS_DB:-13}" \
+  --moozu.edge.staff-write-fresh-ms=0 \
   --moozu.edge.lease-ttl-ms="${DEVICE_LEASE_TTL_MS:-15000}" \
   --moozu.device.offline-after-ms="${DEVICE_OFFLINE_AFTER_MS:-6000}" \
   --moozu.device.reconcile-interval-ms=2000 \

@@ -361,7 +361,7 @@
   - `EstimateDue`（`internal/pos/estimate.go`）+ `GET /pos/estimate`；`SettleCash` 可重复调用、自动抵扣定金、有钟没下拒绝
   - 重放：交易新增 `OfflineBillService` / `OfflineBillMapper`（差额写 ADJUST、超收现金照样入账）；edge `EdgeOfflineReconcileCheck` 进每日对账、`EdgeReplayIssueEvent` → audit `EdgeReplayIssueListener` 立即登记 `OFFLINE_MISMATCH` / `OFFLINE_REJECTED`（**audit 模块新增依赖 edge**）
   - 顺带修：真实断网（请求无回应）时心跳 / 重放持锁等超时会卡住柜台每次操作最多 10 秒，租约改为请求期间不持状态锁、连不上后直接按断网处理；反向代理 502–504 按断网处理
-  - 新开关 `moozu.edge.staff-write-fresh-ms`（默认 0 = 现状）：**现状是网关持有租约期间，收银员在云端后台开台 / 收银一律被拒**，要让后台与网关并用须设为大于心跳间隔（如 15000）——待产品 / 主线决定默认值
+  - 新开关 `moozu.edge.staff-write-fresh-ms`（主线定为默认 25000：门店在线时后台可开台收银，断网后拒绝；0 = 一律经网关）：**现状是网关持有租约期间，收银员在云端后台开台 / 收银一律被拒**，要让后台与网关并用须设为大于心跳间隔（如 15000）——待产品 / 主线决定默认值
   - 测试：见 `docs/PLAN.md` H1 与提交说明；`offline_cashier_e2e.py` 33 项、`offline_clock_service_e2e.py` 86 项（改为 0.0.0.0 + 口令）、`device_e2e.py` 73 项、`offline_drill_e2e.py` 44 项
   - 发现未修：门店绑定了房费规则且并过房 → 云端结账报 `1101005002 segments overlap`（与断网无关，云端本来就有），网关断网同样拒绝；需先定两间房同时用怎么计价
   - 待产品确认：断网少收 / 多收的差额自动写 ADJUST 并结清（而不是挂着等处理）；定金断网自动抵扣
@@ -370,7 +370,7 @@
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 复盘（2026-12-22）：
   - 已修 S16（严重）：店内 Wi-Fi 上不登录就能借网关的店长令牌操作 `/admin-api/*`（合并 E2 / E3 时引入）；新 `gateway/internal/pos/staffauth.go`、`staffauth_test.go`
-  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③收银后台没有断网切换网关的界面，技师端 / 手表只能手动设基址，断网收银 / 钟房只有网关接口可用；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修
+  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③收银后台没有断网切换网关的界面，技师端 / 手表只能手动设基址，断网收银 / 钟房只有网关接口可用；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修；⑦**绑定房费规则的门店并房后结不了账**（两间房时段重叠，规则引擎报 1101005002；云端和网关都一样，待用户定计价口径，建议各房按各自时段计价后相加）
 - 下一步：
   1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房小程序确认加钟页已由 Q 完成（H5）
   2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向
