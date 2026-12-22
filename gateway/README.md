@@ -64,7 +64,7 @@
 
 ## 本地接口（只监听店内网段，部署时用防火墙限制来源）
 
-鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。技师 / 顾客的店内接口自带身份、不要求该口令：`/admin-api/*`（调用方自己的登录令牌，断网只认网关见过的令牌）、`/local/clock/confirm`（一次性确认码）、`/local/guest/order` / `/local/guest/call`（只在断网时受理，凭断网点单凭证 `X-Guest-Pass`）；其余 `/local/*`、`/pos/*`、`/status` 都要口令。
+鉴权（安全审查 E2）：`listen` 不是本机地址时必须配置 `localApiToken`（≥16 位随机串，否则启动报错），调用带 `Authorization: Bearer <口令>`；演练接口 `/debug/*` 只在监听本机地址或 `debugApi: true` 时开放。顾客接口凭各自凭证、不要求该口令（清单见 `localauth.go` 的 `selfAuthenticatedPath`）。员工接口 `/admin-api/*` 必须带本地口令，或云端认可的员工登录令牌（在线核对，断网只认 24 小时内验过的，S16）；技师接口 `/admin-api/clock/tech/*` 必须带技师自己的令牌。其余 `/local/*`、`/pos/*`、`/status` 都要口令。
 
 | 接口 | 说明 |
 |---|---|

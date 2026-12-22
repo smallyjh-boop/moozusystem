@@ -78,7 +78,7 @@ func TestGuestPageAndOrderOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := withCORS(guardLocalAPI(cfg, a.Handler()))
+	h := a.LocalHandler()
 	do := func(method, path, pass, auth, body string) (int, map[string]any, string) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if pass != "" {
@@ -171,14 +171,14 @@ func TestGuestPageAndOrderOverHTTP(t *testing.T) {
 	if !strings.Contains(raw, `"DUPLICATE"`) || m["data"].(map[string]any)["ref"] != callRef {
 		t.Fatalf("同房同类型合并：%s", raw)
 	}
-	if code, _, _ := do("GET", "/admin-api/service/call/active", "", "", ""); code != 200 {
-		t.Fatalf("员工呼叫列表免本地口令（带员工自己的令牌）：%d", code)
+	if code, _, _ := do("GET", "/admin-api/service/call/active", "", token, ""); code != 200 {
+		t.Fatalf("收银台凭本地口令看呼叫列表：%d", code)
 	}
-	_, m, raw = do("GET", "/admin-api/service/call/active", "", "", "")
+	_, m, raw = do("GET", "/admin-api/service/call/active", "", token, "")
 	if list, _ := m["data"].([]any); len(list) != 1 || !strings.Contains(raw, `"GUEST"`) || !strings.Contains(raw, `"热水"`) {
 		t.Fatalf("断网时员工经网关看到顾客呼叫：%s", raw)
 	}
-	_, m, raw = do("POST", "/admin-api/service/call/done?id="+callRef, "", "", "")
+	_, m, raw = do("POST", "/admin-api/service/call/done?id="+callRef, "", token, "")
 	if m["code"].(float64) != 0 || !strings.Contains(raw, `"DONE"`) {
 		t.Fatalf("员工完成：%s", raw)
 	}

@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS printed_tickets(order_key TEXT NOT NULL, station TEXT
   msg_id TEXT, at_ms INTEGER NOT NULL, skipped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(order_key, station));
 -- v3 顾客断网呼叫（G3）的会话索引：同房同类型合并窗口查询
 CREATE INDEX IF NOT EXISTS svc_calls_session ON svc_calls(session_ref, call_type, at_ms);
+-- v4 员工令牌（只存摘要）：云端校验通过的员工登录令牌，断网时只认近期验过的
+CREATE TABLE IF NOT EXISTS staff_tokens(token_hash TEXT PRIMARY KEY, verified_at_ms INTEGER NOT NULL);
 -- 目录缓存（服务项目、技师、菜单）：在线时定期从云端拉取，断网时只读
 CREATE TABLE IF NOT EXISTS catalog(kind TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at_ms INTEGER NOT NULL);
 `

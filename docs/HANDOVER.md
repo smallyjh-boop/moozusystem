@@ -358,6 +358,9 @@
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
+- 复盘（2026-12-22）：
+  - 已修 S16（严重）：店内 Wi-Fi 上不登录就能借网关的店长令牌操作 `/admin-api/*`（合并 E2 / E3 时引入）；新 `gateway/internal/pos/staffauth.go`、`staffauth_test.go`
+  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③收银后台没有断网切换网关的界面，技师端 / 手表只能手动设基址，断网收银 / 钟房只有网关接口可用；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修
 - 下一步：
   1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房小程序确认加钟页已由 Q 完成（H5）
   2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向

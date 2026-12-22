@@ -190,7 +190,7 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}
 	}()
-	srv := &http.Server{Addr: a.cfg.Listen, Handler: withCORS(guardLocalAPI(a.cfg, a.Handler())), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: a.cfg.Listen, Handler: a.LocalHandler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -227,6 +227,11 @@ func (a *App) Status() map[string]any {
 	st["events"] = append([]string(nil), a.events...)
 	a.evMu.Unlock()
 	return st
+}
+
+// LocalHandler 对外监听用的完整处理链：跨源 → 鉴权 → 接口
+func (a *App) LocalHandler() http.Handler {
+	return withCORS(guardLocalAPI(a.cfg, a.pos.StaffTokenOK, a.Handler()))
 }
 
 // Handler 本地接口：只监听店内网段（收银台、运维）；鉴权见 guardLocalAPI（localApiToken），部署时仍用防火墙限制来源

@@ -12,7 +12,8 @@ import (
 //   - 配置了 localApiToken：所有接口都要 Authorization: Bearer <口令>（常量时间比较）
 //   - 没配口令：只允许监听本机地址（config.Validate 已拒绝非本机地址无口令的配置）
 //   - 演练接口 /debug/*：监听本机地址或显式 debugApi=true 才开放，否则 404
-func guardLocalAPI(cfg *config.Config, next http.Handler) http.Handler {
+//   - 员工接口 /admin-api/*：见 staffPath；staffOK 判断是不是云端认可的员工令牌
+func guardLocalAPI(cfg *config.Config, staffOK func(token string) bool, next http.Handler) http.Handler {
 	token := strings.TrimSpace(cfg.LocalAPIToken)
 	debugAllowed := cfg.DebugAPI || config.ListenIsLoopback(cfg.Listen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,9 +22,21 @@ func guardLocalAPI(cfg *config.Config, next http.Handler) http.Handler {
 			return
 		}
 		if token != "" && !selfAuthenticatedPath(r.URL.Path) {
-			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "msg": "本地接口口令不正确"})
+			got := bearerOf(r)
+			isLocal := subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+			switch {
+			case !strings.HasPrefix(r.URL.Path, "/admin-api/"):
+				if !isLocal {
+					writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "msg": "本地接口口令不正确"})
+					return
+				}
+			case isLocal:
+				// 收银台持本地口令：以网关身份转发（口令不能发给云端）
+				r = r.Clone(r.Context())
+				r.Header.Del("Authorization")
+			case got == "", !strings.HasPrefix(r.URL.Path, "/admin-api/clock/tech/") && !staffOK(got):
+				// 必须拦在这里：下游对空令牌会改用网关配置的店长令牌转发
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "msg": "请先登录员工账号"})
 				return
 			}
 		}
@@ -31,8 +44,9 @@ func guardLocalAPI(cfg *config.Config, next http.Handler) http.Handler {
 	})
 }
 
-// selfAuthenticatedPath 店内技师 / 顾客接口自带身份，不要求本地接口口令（技师 / 顾客手机拿不到口令）：
-//   - /admin-api/*：带调用方自己的云端登录令牌；在线转发云端校验，断网只认网关见过的令牌摘要（见 README「钟房与点单离线」）
+// selfAuthenticatedPath 顾客接口自带凭证，不要求本地口令或员工登录。
+// 员工接口 /admin-api/* 不在此列：必须带本地口令或云端认可的员工令牌；技师端 /admin-api/clock/tech/* 必须带令牌，
+// 在线由云端校验，断网只认网关见过的技师令牌、只能报自己的钟（pos.techOf）
 //   - /local/clock/confirm：加钟确认页，凭一次性确认码（只存摘要）
 //   - /local/guest/order、/local/guest/call（G3）：断网时顾客连店内 Wi-Fi 点单 / 呼叫，凭断网点单凭证（X-Guest-Pass，云端用本网关设备密钥签发，只能给自己包房的当前会话点单）
 //   - /local/guest/menu、/local/guest/orders（G2）：店内点单页读菜单 / 本房已点，凭同一凭证
@@ -42,9 +56,9 @@ func guardLocalAPI(cfg *config.Config, next http.Handler) http.Handler {
 // /local/guest/stickers（桌贴码清单，含各包房密钥）不在此列，需要本地口令
 func selfAuthenticatedPath(path string) bool {
 	switch path {
-	case "/local/clock/confirm", "/local/guest/order", "/local/guest/call", "/local/guest/menu", "/local/guest/orders", "/local/guest/pass",
+	case "/local/clock/confirm", "/admin-api/clock/customer/extension/confirm", "/local/guest/order", "/local/guest/call", "/local/guest/menu", "/local/guest/orders", "/local/guest/pass",
 		"/guest", "/guest/":
 		return true
 	}
-	return strings.HasPrefix(path, "/admin-api/")
+	return false
 }

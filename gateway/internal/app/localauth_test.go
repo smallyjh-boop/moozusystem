@@ -24,7 +24,7 @@ func call(h http.Handler, method, path, auth string) int {
 }
 
 func TestLocalAPIRequiresTokenWhenConfigured(t *testing.T) {
-	h := guardLocalAPI(&config.Config{Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-token"}, okHandler())
+	h := guardLocalAPI(&config.Config{Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-token"}, func(tok string) bool { return tok == "staff-login-token" }, okHandler())
 	if c := call(h, "POST", "/pos/settle-cash", ""); c != 401 {
 		t.Fatalf("无口令应 401，得到 %d", c)
 	}
@@ -40,7 +40,7 @@ func TestLocalAPIRequiresTokenWhenConfigured(t *testing.T) {
 }
 
 func TestLocalAPILoopbackWithoutTokenKeepsDrillWorking(t *testing.T) {
-	h := guardLocalAPI(&config.Config{Listen: "127.0.0.1:18090"}, okHandler())
+	h := guardLocalAPI(&config.Config{Listen: "127.0.0.1:18090"}, func(tok string) bool { return tok == "staff-login-token" }, okHandler())
 	if c := call(h, "POST", "/pos/open", ""); c != 200 {
 		t.Fatalf("本机监听无口令应放行，得到 %d", c)
 	}
@@ -59,11 +59,14 @@ func TestConfigRejectsLanListenWithoutToken(t *testing.T) {
 }
 
 func TestStaffAndGuestPathsCarryOwnIdentity(t *testing.T) {
-	h := withCORS(guardLocalAPI(&config.Config{Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-token"}, okHandler()))
+	h := withCORS(guardLocalAPI(&config.Config{Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-token"}, func(tok string) bool { return tok == "staff-login-token" }, okHandler()))
 	for _, p := range []string{"/admin-api/clock/tech/my", "/local/clock/confirm", "/local/guest/order"} {
 		if c := call(h, "POST", p, "Bearer staff-login-token"); c != 200 {
 			t.Fatalf("%s 自带身份，不应要求本地口令，得到 %d", p, c)
 		}
+	}
+	if c := call(h, "POST", "/admin-api/clock/order/dispatch", "Bearer staff-login-token"); c != 200 {
+		t.Fatalf("云端认可的员工令牌应放行，得到 %d", c)
 	}
 	for _, p := range []string{"/local/clock/orders", "/local/ops/sync", "/status"} {
 		if c := call(h, "GET", p, ""); c != 401 {
