@@ -39,6 +39,36 @@ object WatchConfig {
         return url + sep + "round=1"
     }
 
+    private val LAN_HOST = Regex("^(10\\.\\d{1,3}|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d{1,3}\\.\\d{1,3}$")
+
+    /**
+     * 断网入口（店内网关技师页，带员工断网凭证，由手表版页面在线时存进来）：只接受私网 IPv4 上的 /staff/ 页面，
+     * 其他一律当作没有 —— 页面被篡改也不能让外壳打开别的网站。
+     */
+    fun offlineEntry(raw: String?): String? {
+        val s = raw?.trim().orEmpty()
+        if (s.length > 4096 || s.any { it.isWhitespace() }) return null
+        val uri = try {
+            URI(s)
+        } catch (e: Exception) {
+            return null
+        }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawPath != "/staff/") return null
+        val host = uri.host ?: return null
+        if (!LAN_HOST.matches(host) || host.split('.').any { it.toInt() > 255 }) return null
+        if (uri.rawFragment?.contains("pass=") != true) return null
+        return s
+    }
+
+    /** 主页面连续加载失败几次后改开断网入口：失败后每 5 秒重试一次，第 3 次失败约 10 秒，一时抖动不切换 */
+    const val OFFLINE_AFTER_FAILS = 3
+
+    /** 打开过断网入口又失败（手表没连店内 Wi-Fi 等）：先回到重连主页面，过一阵再试 */
+    fun useOfflineEntry(mainFails: Int, entry: String?, msSinceEntryFailed: Long): Boolean =
+        entry != null && mainFails >= OFFLINE_AFTER_FAILS && msSinceEntryFailed > 60_000
+
     /** 页面请求的振动时长限制在 50 毫秒到 5 秒 */
     fun clampVibrate(ms: Long): Long = ms.coerceIn(50L, 5000L)
 }

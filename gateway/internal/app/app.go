@@ -37,6 +37,10 @@ type App struct {
 
 	evMu   sync.Mutex
 	events []string
+
+	staff staffGuard
+	// syncKick 员工断网页写入后立即尝试重放（网络通时操作马上到云端，不等下一次心跳）
+	syncKick chan struct{}
 }
 
 func New(cfg *config.Config) (*App, error) {
@@ -44,10 +48,12 @@ func New(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{cfg: cfg, db: db, clock: clock.New()}
+	a := &App{cfg: cfg, db: db, clock: clock.New(), syncKick: make(chan struct{}, 1)}
 	a.guestBase = GuestBaseURL(cfg.Ops.GuestBaseURL, cfg.Listen, nil)
 	a.cloud = cloud.New(cfg.Cloud.BaseURL, cfg.Cloud.TenantID, cfg.Cloud.StoreID, a.clock,
 		time.Duration(cfg.Cloud.TimeoutMs)*time.Millisecond)
+	// 长轮询的超时要长于轮询等待，否则空闲时每次都"超时"、会被当成断网
+	a.cloud.PollHTTP = &http.Client{Timeout: time.Duration(cfg.Channel.PollWaitMs+cfg.Cloud.TimeoutMs) * time.Millisecond}
 	a.cloud.Token = cfg.Cloud.Token
 	a.cloud.DeviceCode, a.cloud.DeviceSecret = cfg.Cloud.DeviceCode, cfg.Cloud.DeviceSecret
 	a.cloud.EdgeSecret = cfg.Cloud.EdgeSharedSecret
@@ -99,13 +105,17 @@ func New(cfg *config.Config) (*App, error) {
 	}
 	a.pos = pos.New(db, a.cloud, a.clock, a.lease, a.relays,
 		pos.Options{Rooms: rooms, PerHour: cfg.Pricing.PerHour, DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
+	if err := a.pos.EnsureStaffTables(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("建表：%w", err)
+	}
 	a.pos.SetOps(pos.OpsOptions{
 		ExtensionConfirmTTL:    time.Duration(cfg.Ops.ExtensionConfirmTTLMinutes) * time.Minute,
 		RequireCustomerConfirm: *cfg.Ops.RequireCustomerConfirm,
 		TicketPrinter:          cfg.Ops.TicketPrinter,
 		StationPrinters:        cfg.Ops.StationPrinters,
 		ClockPrinter:           cfg.Ops.ClockPrinter,
-		ConfirmURL:             cfg.Ops.ConfirmURL,
+		ConfirmURL:             confirmURL(cfg.Ops.ConfirmURL, a.guestBase),
 		MaxQuantity:            cfg.Ops.MaxQuantity,
 		GuestCallMerge:         time.Duration(cfg.Ops.GuestCallMergeSeconds) * time.Second,
 		CallPrinter:            cfg.Ops.CallPrinter,
@@ -160,6 +170,7 @@ func (a *App) Run(ctx context.Context) error {
 				case <-ctx.Done():
 					return
 				case <-t.C:
+				case <-a.syncKick:
 				}
 			}
 		}()
@@ -176,12 +187,18 @@ func (a *App) Run(ctx context.Context) error {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		refreshEvery := time.Duration(a.cfg.Ops.CatalogRefreshMs) * time.Millisecond
-		var lastRefresh time.Time
+		var lastRefresh, lastNames time.Time
+		namesEvery := 10 * refreshEvery // 包房 / 客位名称变化少，拉得稀一些
 		for {
 			a.pos.ClockTick()
 			if time.Since(lastRefresh) >= refreshEvery {
 				a.pos.RefreshFromCloud()
+				a.pos.MirrorActiveCalls()
 				lastRefresh = time.Now()
+			}
+			if time.Since(lastNames) >= namesEvery {
+				a.pos.RefreshStaffCatalog()
+				lastNames = time.Now()
 			}
 			select {
 			case <-ctx.Done():
@@ -212,6 +229,7 @@ func (a *App) Status() map[string]any {
 	st := a.pos.Status()
 	st["deviceCode"] = a.cfg.Cloud.DeviceCode
 	st["netUp"] = a.cloud.NetUp()
+	st["online"] = a.cloud.Online()
 	st["guestBaseUrl"] = a.guestBase
 	st["clockAnchored"] = a.clock.Anchored()
 	st["cloudTimeEstimateMs"] = a.clock.NowMs()
@@ -274,6 +292,7 @@ func (a *App) Handler() http.Handler {
 		reply(w, out, err)
 	})
 	a.registerOps(mux)
+	a.registerStaff(mux)
 	// 演练：模拟断网 / 恢复
 	mux.HandleFunc("POST /debug/network", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

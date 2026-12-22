@@ -60,19 +60,42 @@ type Client struct {
 	EdgeSecret   string
 	Clock        *clock.Clock
 	HTTP         *http.Client
-	netUp        atomic.Bool
+	// PollHTTP 设备通道长轮询用的 HTTP 客户端（超时要长于轮询等待）；nil 用 HTTP
+	PollHTTP *http.Client
+	netUp    atomic.Bool
+	// down 最近一次请求网络不通；lastOK 最近一次请求成功的时刻（纳秒，单调时间换算）
+	down   atomic.Bool
+	lastOK atomic.Int64
+	born   time.Time
 }
 
 func New(base, tenant, store string, clk *clock.Clock, timeout time.Duration) *Client {
 	c := &Client{Base: strings.TrimRight(base, "/"), Tenant: tenant, Store: store, Clock: clk,
-		HTTP: &http.Client{Timeout: timeout}}
+		HTTP: &http.Client{Timeout: timeout}, born: time.Now()}
 	c.netUp.Store(true)
 	return c
 }
 
 // SetNetUp 演练用：模拟断网 / 恢复
-func (c *Client) SetNetUp(up bool) { c.netUp.Store(up) }
-func (c *Client) NetUp() bool      { return c.netUp.Load() }
+func (c *Client) SetNetUp(up bool) {
+	c.netUp.Store(up)
+	c.down.Store(false)
+}
+
+// NetUp 演练开关（"网线"是否插着）；真实网络是否通用 Online
+func (c *Client) NetUp() bool { return c.netUp.Load() }
+
+// Online 能否连上云端：开关打开，且最近一次请求不是网络不通。真断网时第一次失败后立即按断网处理，
+// 不再让每个操作都等满超时；租约心跳 / 设备通道持续尝试，成功一次即恢复
+func (c *Client) Online() bool { return c.netUp.Load() && !c.down.Load() }
+
+// offline 记下网络不通；请求发出之后别的请求成功过（例如断网前发出的长轮询这时才超时），不算
+func (c *Client) offline(startedAt int64) error {
+	if c.lastOK.Load() <= startedAt {
+		c.down.Store(true)
+	}
+	return ErrOffline
+}
 
 // EdgeSign 与后端 GatewayAuthenticator.sign 同一算法（租约接口）
 func EdgeSign(secret, gatewayID, storeID, leaseToken string, tsMs int64, method, uri string) string {
@@ -125,7 +148,7 @@ func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken 
 		h["X-Lease-Token"] = leaseToken
 		h["X-Gateway-Sign"] = EdgeSign(c.EdgeSecret, c.DeviceCode, c.Store, leaseToken, ts, method, u.Path)
 	}
-	return c.do(method, full, data, h)
+	return c.do(c.HTTP, method, full, data, h)
 }
 
 // Device 设备通道接口（POST /admin-api/device/channel/{path}），一机一密钥签名
@@ -144,7 +167,11 @@ func (c *Client) Device(path string, body any) (json.RawMessage, time.Duration, 
 		"X-Device-Store": c.Store, "X-Device-Id": c.DeviceCode, "X-Device-Ts": strconv.FormatInt(ts, 10),
 		"X-Device-Nonce": n, "X-Device-Sign": DeviceSign(c.DeviceSecret, c.DeviceCode, c.Store, ts, n, "POST", uri, data),
 	}
-	return c.do("POST", c.Base+uri, data, h)
+	hc := c.HTTP
+	if path == "poll" && c.PollHTTP != nil {
+		hc = c.PollHTTP
+	}
+	return c.do(hc, "POST", c.Base+uri, data, h)
 }
 
 func marshal(body any) ([]byte, error) {
@@ -154,7 +181,7 @@ func marshal(body any) ([]byte, error) {
 	return json.Marshal(body)
 }
 
-func (c *Client) do(method, full string, data []byte, headers map[string]string) (json.RawMessage, time.Duration, error) {
+func (c *Client) do(hc *http.Client, method, full string, data []byte, headers map[string]string) (json.RawMessage, time.Duration, error) {
 	if !c.netUp.Load() {
 		return nil, 0, ErrOffline
 	}
@@ -172,10 +199,11 @@ func (c *Client) do(method, full string, data []byte, headers map[string]string)
 		req.Header.Set(k, v)
 	}
 	start := time.Now()
-	resp, err := c.HTTP.Do(req)
+	startedAt := int64(start.Sub(c.born))
+	resp, err := hc.Do(req)
 	rtt := time.Since(start)
 	if err != nil {
-		return nil, rtt, ErrOffline
+		return nil, rtt, c.offline(startedAt)
 	}
 	defer resp.Body.Close()
 	if !c.netUp.Load() {
@@ -188,8 +216,11 @@ func (c *Client) do(method, full string, data []byte, headers map[string]string)
 		Msg  string          `json:"msg"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return nil, rtt, fmt.Errorf("decode %s: http %d: %w", full, resp.StatusCode, err)
+		// 不是云端的应答：代理返回的 502–504 页面、上网认证页、应答中途断线，都按网络不通处理（写操作带幂等键，重放安全）
+		return nil, rtt, c.offline(startedAt)
 	}
+	c.lastOK.Store(int64(time.Since(c.born)))
+	c.down.Store(false)
 	if r.Code != 0 {
 		return nil, rtt, &Error{Code: r.Code, Msg: r.Msg}
 	}

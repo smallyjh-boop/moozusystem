@@ -18,6 +18,8 @@ import { isCanceledByRequestCancellation, throwIfRequestCanceled } from './reque
 import router, { resetRouter } from '@/router'
 import { deleteUserCache } from '@/hooks/web/useCache'
 import { ApiEncrypt } from '@/utils/encrypt'
+import { observeAxios } from '@/utils/offline'
+import { clearOfflinePass } from '@/utils/offline/storage'
 
 const tenantEnable = import.meta.env.VITE_APP_TENANT_ENABLE
 const { result_code, base_url, request_timeout } = config
@@ -142,6 +144,9 @@ service.interceptors.request.use(
     return Promise.reject(error)
   }
 )
+
+// moozu：断网自动切换店内网关（只观察结果，须先于下面的拦截器注册）
+observeAxios(service)
 
 // response 拦截器
 service.interceptors.response.use(
@@ -344,6 +349,7 @@ const handleAuthorized = () => {
       resetRouter() // 重置静态路由表
       deleteUserCache() // 删除用户缓存
       removeToken()
+      clearOfflinePass() // moozu：登录失效，断网凭证一并清掉
       isRelogin.show = false
       // 干掉token后再走一次路由让它过router.beforeEach的校验
       window.location.href = window.location.href

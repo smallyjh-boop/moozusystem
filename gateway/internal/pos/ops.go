@@ -240,6 +240,9 @@ func (p *POS) RefreshFromCloud() {
 		return
 	}
 	get := func(path string) json.RawMessage {
+		if !p.cloud.Online() {
+			return nil // 拉取途中断网：不再逐个等超时（持锁，会卡住收银）
+		}
 		data, err := p.forwardAs("", "GET", path, nil)
 		if err != nil {
 			return nil

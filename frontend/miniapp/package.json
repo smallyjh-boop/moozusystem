@@ -11,6 +11,7 @@
     "type-check": "vue-tsc --noEmit",
     "i18n:check": "node --experimental-strip-types --no-warnings scripts/check-i18n.mjs",
     "test:watch": "node --experimental-strip-types --no-warnings --test scripts/test-watch.mjs",
+    "test:staff-sign": "node --experimental-strip-types --no-warnings --test scripts/test-staff-sign.mjs",
     "smoke": "node smoke/smoke.cjs",
     "smoke:watch": "node smoke/watch-smoke.cjs"
   },

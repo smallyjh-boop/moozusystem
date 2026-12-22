@@ -1,0 +1,70 @@
+{
+  "_comment": "员工断网凭证共享测试向量：Java（StaffOfflinePassCryptoTest）、Go 网关（internal/staffpass）、网关员工页 crypto.js 与小程序 utils/staffSign.ts 读同一份，改算法必须同时改",
+  "cases": [
+    {
+      "expiresAtMs": 1700043200000,
+      "issuedAtMs": 1700000000000,
+      "key": "48424e76cbc4334c5728f095f20cd2de9ffdae0c278570d45bcd256671dc2123",
+      "name": "前台|小王",
+      "pass": "czF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDA3fDB8b3Blbix2aWV3LHNldHRsZSxvcmRlcnwxNzAwMDAwMDAwMDAwfDE3MDAwNDMyMDAwMDB8NVltTjVZLXdmT1d3ai1lT2l3fGFIUjBjSE02THk5aFpHMXBiaTVsZUdGdGNHeGxMbU52YlE.pqtXZjt2GQJqh2LA1XDmaK_iAjX_0jIHP5gDXhM3OQY",
+      "payload": "s1|101|202|gw-01|1900000000000000007|0|open,view,settle,order|1700000000000|1700043200000|5YmN5Y-wfOWwj-eOiw|aHR0cHM6Ly9hZG1pbi5leGFtcGxlLmNvbQ",
+      "perms": [
+        "open",
+        "view",
+        "settle",
+        "order"
+      ],
+      "returnOrigin": "https://admin.example.com",
+      "technicianId": "0",
+      "userId": "1900000000000000007"
+    },
+    {
+      "expiresAtMs": 1700043200000,
+      "issuedAtMs": 1700000000000,
+      "key": "6474adc9aa952ee59e354023183ddbe3f89d4564410a81e3b9ba2f91103f12fe",
+      "name": "001",
+      "pass": "czF8MTAxfDIwMnxndy0wMXw4fDE4MDAwMDAwMDAwMDAwMDAwMDl8dGVjaHwxNzAwMDAwMDAwMDAwfDE3MDAwNDMyMDAwMDB8TURBeHw.YYX3fq6EYtcSC_tUXFnynBxZTzmylYcINsY_X0OtiTU",
+      "payload": "s1|101|202|gw-01|8|1800000000000000009|tech|1700000000000|1700043200000|MDAx|",
+      "perms": [
+        "tech"
+      ],
+      "returnOrigin": "",
+      "technicianId": "1800000000000000009",
+      "userId": "8"
+    }
+  ],
+  "deviceSecret": "0775dfd836a0094beae8b76879fdcbd5ae927f70ec37760d408f9998207940d1",
+  "gatewayCode": "gw-01",
+  "invalid": [
+    "",
+    "x.y",
+    "czF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDA3fDB8b3Blbix2aWV3LHNldHRsZSxvcmRlcnwxNzAwMDAwMDAwMDAwfDE3MDAwNDMyMDAwMDB8NVltTjVZLXdmT1d3ai1lT2l3fGFIUjBjSE02THk5aFpHMXBiaTVsZUdGdGNHeGxMbU52YlE.pqtXZjt2GQJqh2LA1XDmaK_iAjX_0jIHP5gDXhM3AAA",
+    "zF8MTAxfDIwMnxndy0wMXwxOTAwMDAwMDAwMDAwMDAwMDA3fDB8b3Blbix2aWV3LHNldHRsZSxvcmRlcnwxNzAwMDAwMDAwMDAwfDE3MDAwNDMyMDAwMDB8NVltTjVZLXdmT1d3ai1lT2l3fGFIUjBjSE02THk5aFpHMXBiaTVsZUdGdGNHeGxMbU52YlE.pqtXZjt2GQJqh2LA1XDmaK_iAjX_0jIHP5gDXhM3OQY",
+    "czF8MTAxfDIwMnxndy0wXXwxOTAwMDAwMDAwMDAwMDAwMDA3fDB8b3Blbix2aWV3LHNldHRsZSxvcmRlcnwxNzAwMDAwMDAwMDAwfDE3MDAwNDMyMDAwMDB8NVltTjVZLXdmT1d3ai1lT2l3fGFIUjBjSE02THk5aFpHMXBiaTVsZUdGdGNHeGxMbU52YlE.pqtXZjt2GQJqh2LA1XDmaK_iAjX_0jIHP5gDXhM3OQY"
+  ],
+  "masterKey": "master-key-for-test",
+  "passKey": "475ec5813604443d58987e9943f560c37f43338adf63f6731e1f4a9c9ff4986e",
+  "requests": [
+    {
+      "body": "",
+      "key": "48424e76cbc4334c5728f095f20cd2de9ffdae0c278570d45bcd256671dc2123",
+      "method": "GET",
+      "nonce": "n-0123456789abcdef",
+      "sign": "e460400898d14b3e47216ac9060cd4d36b4e0d40d14a4dd546fef1cf7520632c",
+      "ts": "1700000001000",
+      "uri": "/local/staff/state"
+    },
+    {
+      "body": "{\"remark\":\"少冰，谢谢\",\"lines\":[{\"skuId\":\"1\",\"quantity\":2}]}",
+      "key": "48424e76cbc4334c5728f095f20cd2de9ffdae0c278570d45bcd256671dc2123",
+      "method": "POST",
+      "nonce": "n-fedcba9876543210",
+      "sign": "6a9db5fc68d4d602ccadcec74c912a3e2b938ea3433b0ae83fe72fc21e6686ba",
+      "ts": "1700000002000",
+      "uri": "/local/staff/order?x=%E4%B8%AD"
+    }
+  ],
+  "secretVersion": 1,
+  "storeId": "202",
+  "tenantId": "101"
+}

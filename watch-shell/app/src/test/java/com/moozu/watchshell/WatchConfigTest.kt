@@ -1,7 +1,9 @@
 package com.moozu.watchshell
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WatchConfigTest {
@@ -40,6 +42,31 @@ class WatchConfigTest {
             WatchConfig.pageUrl("http://a/#/pages-tech/watch?lang=en", true))
         assertEquals("http://a/#/pages-tech/watch", WatchConfig.pageUrl("http://a/#/pages-tech/watch", false))
         assertEquals("http://a/#/pages-tech/watch?round=0", WatchConfig.pageUrl("http://a/#/pages-tech/watch?round=0", true))
+    }
+
+    @Test
+    fun offlineEntryOnlyLanStaffPage() {
+        val ok = "http://192.168.1.2:8090/staff/#pass=a.b&key=c&watch=1"
+        assertEquals(ok, WatchConfig.offlineEntry(ok))
+        assertEquals("http://10.0.0.8/staff/#pass=a", WatchConfig.offlineEntry("http://10.0.0.8/staff/#pass=a"))
+        for (bad in listOf(null, "", "http://203.0.113.5:8090/staff/#pass=a", "http://evil.example.com/staff/#pass=a",
+            "http://192.168.1.2.evil.com/staff/#pass=a", "http://192.168.1.2:8090/other#pass=a", "http://192.168.1.2/staff/?x=1#pass=a",
+            "http://u@192.168.1.2/staff/#pass=a", "http://192.168.1.2/staff/", "javascript:alert(1)", "http://192.168.1.999/staff/#pass=a",
+            "http://172.32.0.1/staff/#pass=a", "http://127.0.0.1/staff/#pass=a")) {
+            assertNull("$bad", WatchConfig.offlineEntry(bad))
+        }
+    }
+
+    @Test
+    fun switchesOnlyAfterSustainedFailure() {
+        val e = "http://10.0.0.8/staff/#pass=a"
+        val long = Long.MAX_VALUE / 2
+        assertFalse(WatchConfig.useOfflineEntry(1, e, long))
+        assertFalse(WatchConfig.useOfflineEntry(2, e, long))
+        assertTrue(WatchConfig.useOfflineEntry(3, e, long))
+        assertFalse("没有网关的门店不切换", WatchConfig.useOfflineEntry(30, null, long))
+        assertFalse("网关页刚打不开：先回去重连主页面", WatchConfig.useOfflineEntry(5, e, 10_000))
+        assertTrue(WatchConfig.useOfflineEntry(20, e, 61_000))
     }
 
     @Test

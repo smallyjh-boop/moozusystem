@@ -265,7 +265,8 @@ export default {
       started: '已上钟',
       finished: '已下钟',
       performance: '我的业绩',
-      logout: '退出登录'
+      logout: '退出登录',
+      gatewayMode: '网络中断，已改用店内网络，可照常上钟、下钟、加钟'
     },
     perf: {
       today: '今日',

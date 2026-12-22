@@ -96,7 +96,13 @@ public class SvcOrderService {
      */
     public OrderView placeReplayed(Long sessionId, List<LineInput> lines, String remark, String channel,
                                    String idempotencyKey) {
-        return doPlace(sessionId, lines, remark, channel, null, null, idempotencyKey, PRINTED_BY_GATEWAY);
+        return placeReplayed(sessionId, lines, remark, channel, idempotencyKey, null);
+    }
+
+    /** 同上，带操作人（员工断网页代客点单，H2） */
+    public OrderView placeReplayed(Long sessionId, List<LineInput> lines, String remark, String channel,
+                                   String idempotencyKey, Long operator) {
+        return doPlace(sessionId, lines, remark, channel, null, operator, idempotencyKey, PRINTED_BY_GATEWAY);
     }
 
     private OrderView doPlace(Long sessionId, List<LineInput> lines, String remark, String channel, Long guestTokenId,

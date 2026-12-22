@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -35,7 +36,8 @@ import java.lang.ref.WeakReference
 
 /**
  * 全屏 WebView 打开手表版页面，注入 JS 桥 MoozuWatch.vibrate(ms) / MoozuWatch.keepScreenOn(bool)。
- * 断网（主页面加载失败）时显示"网络断开，正在重连"，每 5 秒或网络恢复时重试。
+ * 断网（主页面加载失败）时显示"网络断开，正在重连"，每 5 秒或网络恢复时重试；连续失败约 10 秒且存有断网入口
+ * （页面在线时用 MoozuWatch.saveOfflineEntry 存的店内网关技师页）时改开网关页，网络恢复后由网关页自己跳回来。
  * 左上角连点 5 下进入设置页。
  */
 class MainActivity : ComponentActivity() {
@@ -59,6 +61,9 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var loadedUrl: String? = null
     private var loadFailed = false
+    private var mainFails = 0
+    private var onOfflineEntry = false
+    private var entryFailedAt = Long.MIN_VALUE / 2
     private var loaded = false
     private var clockActive = false
     private var cornerTaps = 0
@@ -138,11 +143,25 @@ class MainActivity : ComponentActivity() {
         loadFailed = false
         loaded = false
         handler.removeCallbacks(retry)
-        webView.loadUrl(url)
+        val entry = prefs.offlineEntry
+        onOfflineEntry = WatchConfig.useOfflineEntry(mainFails, entry, SystemClock.elapsedRealtime() - entryFailedAt)
+        if (onOfflineEntry && entry != null) {
+            // 先清空再打开：同一地址只有 # 不同时 WebView 不会重新加载
+            webView.loadUrl("about:blank")
+            webView.loadUrl(entry)
+        } else {
+            webView.loadUrl(url)
+        }
     }
 
     private fun showOffline() {
         loadFailed = true
+        if (onOfflineEntry) {
+            entryFailedAt = SystemClock.elapsedRealtime()
+            onOfflineEntry = false
+        } else {
+            mainFails++
+        }
         offline.visibility = View.VISIBLE
         handler.removeCallbacks(retry)
         handler.postDelayed(retry, 5000)
@@ -210,8 +229,9 @@ class MainActivity : ComponentActivity() {
 
     private inner class Client : WebViewClient() {
         override fun onPageFinished(view: WebView, url: String) {
-            if (!loadFailed) {
+            if (!loadFailed && url != "about:blank") {
                 loaded = true
+                mainFails = 0
                 offline.visibility = View.GONE
             }
         }
@@ -233,6 +253,13 @@ class MainActivity : ComponentActivity() {
         fun vibrate(ms: Long) {
             val a = ref.get() ?: return
             a.runOnUiThread { a.vibrate(WatchConfig.clampVibrate(ms)) }
+        }
+
+        /** 手表版页面在线时存断网入口；空串 = 清掉（退出登录、门店没有网关） */
+        @JavascriptInterface
+        fun saveOfflineEntry(url: String) {
+            val a = ref.get() ?: return
+            a.runOnUiThread { a.prefs.offlineEntry = url }
         }
 
         @JavascriptInterface

@@ -115,7 +115,8 @@ def sign_headers(store, gateway_id, token, method, path):
     return {"X-Gateway-Id": gateway_id, "X-Gateway-Ts": str(ts), "X-Lease-Token": str(token), "X-Gateway-Sign": sig}
 
 
-def main():
+def main(run_fn=None, cfg_patch=None):
+    """run_fn / cfg_patch：别的演练（offline_staff_e2e.py）复用同一套准备，换掉断网后的步骤、改网关配置"""
     print(f"== 1. 准备（后缀 {SUFFIX}），云端 {CLOUD}")
     platform = http("POST", BASE + "/system/auth/login", {"tenant-id": "1"},
                     {"username": "admin", "password": "admin123"})[1]["accessToken"]
@@ -213,6 +214,8 @@ def main():
         "dataDir": work,
         "listen": f"127.0.0.1:{GW_PORT}",
     }
+    if cfg_patch:
+        cfg_patch(cfg)
     cfg_path = os.path.join(work, "gateway.json")
     with open(cfg_path, "w") as f:
         json.dump(cfg, f)
@@ -220,7 +223,7 @@ def main():
     proc = subprocess.Popen([binary, "-config", cfg_path], stdout=log, stderr=subprocess.STDOUT)
     print(f"   网关 pid={proc.pid}，目录 {work}")
     try:
-        run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, seats_a, seats_b, beer_sku, fruit_sku,
+        (run_fn or run)(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, seats_a, seats_b, beer_sku, fruit_sku,
             gw_dev, work, printer_path)
     finally:
         proc.send_signal(signal.SIGTERM)

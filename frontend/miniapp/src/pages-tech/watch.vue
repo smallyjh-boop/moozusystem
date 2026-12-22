@@ -21,6 +21,7 @@
     <view v-else-if="extQr" class="overlay qr-box" data-testid="watch-ext-qr" :data-url="extQr.url" @click="closeQr">
       <!-- #ifdef MP-WEIXIN -->
       <image v-if="extQr.wxacode" class="wxacode" :src="extQr.wxacode" mode="aspectFit" :style="{ width: qrSize + 'px', height: qrSize + 'px' }" />
+      <QrCode v-else :text="extQr.url" :size="qrSize" />
       <!-- #endif -->
       <!-- #ifndef MP-WEIXIN -->
       <QrCode :text="extQr.url" :size="qrSize" />

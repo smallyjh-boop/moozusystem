@@ -89,6 +89,8 @@ public class EdgeSyncService {
     private TradeClock clock;
     @Resource
     private EdgeStoreOpsReplayer storeOpsReplayer;
+    @Resource
+    private EdgeOperatorContext edgeOperatorContext;
 
     @Data
     public static class Command {
@@ -145,6 +147,10 @@ public class EdgeSyncService {
         @Size(max = 64) private String callRef;
         /** 云端呼叫编号（呼叫不是经本网关离线登记的时用） */
         private Long callId;
+        // ---------- 操作人（员工断网页，凭员工断网凭证认人，H2） ----------
+        /** 操作员工编号；空 = 不知道是谁（老接口 / 顾客操作），按网关登录令牌的身份写入 */
+        private Long operatorUserId;
+        @Size(max = 64) private String operatorName;
     }
 
     @Data
@@ -228,10 +234,10 @@ public class EdgeSyncService {
         Instant at = occurredAt;
         TradeOrigin.set(cmd.isOffline() ? TradeOrigin.GATEWAY_OFFLINE : TradeOrigin.GATEWAY);
         try {
-            clock.callAt(at, () -> {
+            clock.callAt(at, () -> edgeOperatorContext.callAs(cmd.getOperatorUserId(), () -> {
                 execute(cmd, result);
                 return null;
-            });
+            }));
             result.setStatus(STATUS_OK);
         } catch (ServiceException e) {
             result.setStatus(STATUS_REJECTED);
@@ -261,6 +267,8 @@ public class EdgeSyncService {
         entry.setAmountMismatch(result.isAmountMismatch());
         entry.setResultJson(abbreviate(JsonUtils.toJsonString(result), 1000));
         entry.setCreatedAtUtc(BusinessDayUtils.utc(now));
+        entry.setOperatorUserId(cmd.getOperatorUserId());
+        entry.setOperatorName(cmd.getOperatorName());
         try {
             logMapper.insert(entry);
         } catch (DuplicateKeyException e) {

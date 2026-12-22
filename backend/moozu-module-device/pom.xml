@@ -21,6 +21,12 @@
             <artifactId>moozu-module-trade</artifactId>
             <version>${revision}</version>
         </dependency>
+        <!-- 员工断网凭证要带技师编号（H2） -->
+        <dependency>
+            <groupId>cn.iocoder.boot</groupId>
+            <artifactId>moozu-module-clock</artifactId>
+            <version>${revision}</version>
+        </dependency>
         <!-- E4：代理商门户登记设备（校验代理商名下品牌与实施权限）；平台模块不依赖设备模块 -->
         <dependency>
             <groupId>cn.iocoder.boot</groupId>

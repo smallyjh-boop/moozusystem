@@ -12,6 +12,7 @@ export type VibrateVia = 'bridge' | 'navigator' | 'uni' | 'none'
 interface WatchBridge {
   vibrate?: (ms: number) => void
   keepScreenOn?: (on: boolean) => void
+  saveOfflineEntry?: (url: string) => void
 }
 
 function bridge(): WatchBridge | null {
@@ -55,6 +56,18 @@ export function keepScreenOn(on: boolean) {
   if (b && typeof b.keepScreenOn === 'function') {
     try {
       b.keepScreenOn(on)
+    } catch (e) {
+      // 忽略
+    }
+  }
+}
+
+/** 把店内网关技师页的入口（带凭证）存进外壳：页面整个打不开时外壳直接打开它；空串 = 清掉 */
+export function saveOfflineEntry(url: string) {
+  const b = bridge()
+  if (b && typeof b.saveOfflineEntry === 'function') {
+    try {
+      b.saveOfflineEntry(url)
     } catch (e) {
       // 忽略
     }

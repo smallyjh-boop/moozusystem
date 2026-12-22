@@ -1,6 +1,7 @@
 <template>
   <view class="container">
     <LangSwitch />
+    <view v-if="gatewayMode" class="notice" data-testid="gateway-mode">{{ t('tech.home.gatewayMode') }}</view>
     <view v-if="error" class="error" data-testid="tech-error">{{ error }}</view>
     <view v-if="me" class="card">
       <view class="row">
@@ -54,6 +55,7 @@
       <text class="card-title">{{ t('tech.home.extQrTitle') }}</text>
       <!-- #ifdef MP-WEIXIN -->
       <image v-if="ext.wxacode" class="wxacode" :src="ext.wxacode" mode="aspectFit" />
+      <QrCode v-else :text="ext.url" :size="220" />
       <!-- #endif -->
       <!-- #ifndef MP-WEIXIN -->
       <QrCode :text="ext.url" :size="220" />
@@ -75,16 +77,21 @@ import LangSwitch from '@/components/LangSwitch.vue'
 import QrCode from '@/components/QrCode.vue'
 import { getTech } from '@/api/context'
 import { logout, myStatus, reportFinish, reportStart, requestExtensionQr, setWorkStatus, type MyStatus } from '@/api/tech'
+import { isGatewayMode } from '@/api/staffOffline'
 import { t } from '@/locale'
 
 const me = ref<MyStatus | null>(null)
 const error = ref('')
+/** 断网，已改走店内网关（小程序；H5 直接跳到网关页） */
+const gatewayMode = ref(false)
 const now = ref(Date.now())
 const loadedAt = ref(Date.now())
 const ext = ref<{ url: string; ttl: number; wxacode?: string } | null>(null)
 const storeName = getTech()?.storeName || ''
 let timer: ReturnType<typeof setInterval> | null = null
 let tick = 0
+/** 上次没拉到：改为每 4 秒重试，断网约 10 秒就能切到店内网关 */
+let failing = false
 
 const clock = computed(() => me.value?.currentClock || null)
 // 剩余秒数：以服务端返回值为准，本地按经过时间递减（避免手机时钟不准）
@@ -107,11 +114,14 @@ async function load() {
   }
   try {
     me.value = await myStatus()
+    failing = false
     loadedAt.value = Date.now()
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
+    failing = true
   }
+  gatewayMode.value = isGatewayMode()
 }
 
 onShow(() => {
@@ -119,8 +129,8 @@ onShow(() => {
   if (!timer) {
     timer = setInterval(() => {
       now.value = Date.now()
-      // 每 15 秒刷新一次（派钟、顾客确认加钟后自动更新）；TODO 改为推送
-      if (++tick % 15 === 0) load()
+      // 每 8 秒刷新一次（派钟、顾客确认加钟后自动更新）；TODO 改为推送
+      if (++tick % (failing ? 4 : 8) === 0) load()
     }, 1000)
   }
 })
@@ -181,6 +191,14 @@ function doLogout() {
 </script>
 
 <style scoped>
+.notice {
+  background: #fff3dd;
+  color: #8a4f00;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
 .queue {
   margin-top: 8px;
   font-size: 16px;

@@ -68,6 +68,9 @@ public class DeviceProperties {
     /** 包房级断网点单凭证有效期（分钟，G2）：网关断网、云端没有该房会话时顾客扫包房码签发 */
     private long guestRoomPassTtlMinutes = 240;
 
+    /** 员工断网凭证有效期（分钟，H2）：后台 / 技师端登录期间定期续签，断网时凭它在网关员工页操作 */
+    private long staffPassTtlMinutes = 720;
+
     /**
      * 包房服务出品单经门店网关打印（G3）：门店登记了网关时，云端出品单经设备通道下发 svc.ticket 给网关，
      * 由网关按档口打印并按点单幂等键去重（与网关离线本地打印共用一份"已打印"记录）。关掉则出品单只进档口待出品列表

@@ -3,6 +3,7 @@
  */
 import { getTech, setTech, techAuth } from './context'
 import { ApiError, newIdempotencyKey, request, type Id, type RequestOptions } from './request'
+import { clearOfflinePass, gwExtensionQr, gwFinish, gwStart, gwWorkStatus, pollMyStatus, techAction } from './staffOffline'
 
 export async function login(tenantName: string, username: string, password: string) {
   const tenantId = await request<Id | null>('/system/tenant/get-id-by-name', { query: { name: tenantName } })
@@ -65,6 +66,7 @@ export function logout() {
       () => undefined
     )
   }
+  clearOfflinePass()
   setTech(null)
 }
 
@@ -84,6 +86,7 @@ export function myStores() {
 export function chooseStore(store: StoreBrief) {
   const t = getTech()
   if (!t) return
+  clearOfflinePass()
   setTech({ ...t, storeId: store.id, storeName: store.name })
 }
 
@@ -124,20 +127,21 @@ export interface Performance {
   currency: string
 }
 
-export const myStatus = () => techRequest<MyStatus>('/clock/tech/my')
+/** 我的钟（断网时自动改走店内网关，见 staffOffline.ts） */
+export const myStatus = () => pollMyStatus(() => techRequest<MyStatus>('/clock/tech/my', { timeout: 8000 }))
 
 export const myPerformance = () =>
   techRequest<{ today: Performance; month: Performance }>('/clock/tech/performance')
 
 /** IDLE 上班 / 休息回来；RESTING 休息；OFF 下班 */
 export const setWorkStatus = (workStatus: 'IDLE' | 'RESTING' | 'OFF') =>
-  techRequest('/clock/tech/work-status', { method: 'POST', body: { workStatus } })
+  techAction<unknown>(() => techRequest('/clock/tech/work-status', { method: 'POST', body: { workStatus } }), () => gwWorkStatus(workStatus))
 
 export const reportStart = (orderId: Id) =>
-  techRequest('/clock/tech/report-start', { method: 'POST', query: { orderId } })
+  techAction<unknown>(() => techRequest('/clock/tech/report-start', { method: 'POST', query: { orderId } }), () => gwStart(orderId))
 
 export const reportFinish = (orderId: Id) =>
-  techRequest('/clock/tech/report-finish', { method: 'POST', query: { orderId } })
+  techAction<unknown>(() => techRequest('/clock/tech/report-finish', { method: 'POST', query: { orderId } }), () => gwFinish(orderId))
 
 export interface ExtensionRequest {
   extension: { id: Id; orderId: Id; units: number; status: string; expiresAtUtc?: number }
@@ -192,7 +196,10 @@ function extensionH5Url(scene: string, fromBackend?: string | null) {
  * 发起加钟并换确认码：拿一次性令牌 → 换加钟确认码（小程序码 scene ≤ 32 字符；后端同时给本包房授权过的顾客发"加钟待确认"订阅消息）。
  * 小程序里显示后端生成的小程序码图片；H5 显示确认页链接的二维码。
  */
-export async function requestExtensionQr(orderId: Id, units: number): Promise<ExtensionQr> {
+export const requestExtensionQr = (orderId: Id, units: number): Promise<ExtensionQr> =>
+  techAction(() => onlineExtensionQr(orderId, units), () => gwExtensionQr(orderId, units))
+
+async function onlineExtensionQr(orderId: Id, units: number): Promise<ExtensionQr> {
   const r = await requestExtension(orderId, units)
   if (r.applied || !r.token) return { applied: r.applied }
   const s = await extensionScene(r.token)

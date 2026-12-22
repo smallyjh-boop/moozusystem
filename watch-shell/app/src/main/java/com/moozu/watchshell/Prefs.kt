@@ -20,5 +20,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("always_on", false)
         set(v) = sp.edit().putBoolean("always_on", v).apply()
 
+    /** 断网入口（店内网关技师页，见 WatchConfig.offlineEntry）；没有网关 / 已退出登录为空 */
+    var offlineEntry: String?
+        get() = WatchConfig.offlineEntry(sp.getString("offline_entry", null))
+        set(v) = sp.edit().putString("offline_entry", WatchConfig.offlineEntry(v)).apply()
+
     fun pageUrl(): String? = url?.let { WatchConfig.pageUrl(it, round) }
 }

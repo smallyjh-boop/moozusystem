@@ -36,4 +36,7 @@ public class EdgeCommandLogDO extends StoreBaseDO {
     private Boolean amountMismatch;
     private String resultJson;
     private LocalDateTime createdAtUtc;
+    /** 操作员工（员工断网页的操作，H2）；空 = 网关登录令牌的身份 / 顾客 */
+    private Long operatorUserId;
+    private String operatorName;
 }

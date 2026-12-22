@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>店内离线营业</title>
+<link rel="stylesheet" href="/staff/style.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand"><b id="store">店内离线营业</b><span id="who"></span></div>
+    <div class="chips"><span id="net" class="chip" data-testid="net">连接中</span><span id="pend" class="chip" data-testid="pending" hidden></span></div>
+  </div>
+  <nav id="tabs" hidden></nav>
+</header>
+<div id="notice" class="notice" hidden role="status" data-testid="notice"></div>
+<main id="main"><p class="empty">正在连接店内网关…</p></main>
+<div id="mask" hidden><div id="dlg" role="dialog" aria-modal="true" data-testid="dialog"></div></div>
+<div id="toast" hidden role="status" data-testid="toast"></div>
+<noscript>请开启 JavaScript</noscript>
+<script src="/staff/crypto.js"></script>
+<script src="/staff/app.js"></script>
+</body>
+</html>

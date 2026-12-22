@@ -120,10 +120,16 @@ public class ClockOrderService {
      */
     public ClockOrderDO dispatchReplayed(Long sessionId, Long seatId, Long itemId, Long technicianId, boolean rotation,
                                          String idempotencyKey) {
+        return dispatchReplayed(sessionId, seatId, itemId, technicianId, rotation, idempotencyKey, null);
+    }
+
+    /** 同上，带操作人（员工断网页派的钟，H2） */
+    public ClockOrderDO dispatchReplayed(Long sessionId, Long seatId, Long itemId, Long technicianId, boolean rotation,
+                                         String idempotencyKey, Long operator) {
         if (technicianId == null) {
             throw new IllegalArgumentException("重放派钟必须带技师");
         }
-        return doDispatch(sessionId, seatId, itemId, technicianId, rotation, idempotencyKey, null);
+        return doDispatch(sessionId, seatId, itemId, technicianId, rotation, idempotencyKey, operator);
     }
 
     private ClockOrderDO doDispatch(Long sessionId, Long seatId, Long itemId, Long technicianId, boolean rotationType,

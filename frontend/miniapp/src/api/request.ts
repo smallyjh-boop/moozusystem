@@ -41,6 +41,8 @@ export interface RequestOptions {
   baseUrl?: string
   /** 超时毫秒（默认 uni 的 60 秒）；顾客点单用短超时，断网时尽快自动切换到店内网关 */
   timeout?: number
+  /** HTTP 4xx 时也按 { code, msg } 取错误（店内网关员工接口用 401 / 403 返回原因） */
+  errorBody?: boolean
 }
 
 /**
@@ -90,7 +92,8 @@ export function request<T>(url: string, opts: RequestOptions = {}): Promise<T> {
       ...(opts.timeout ? { timeout: opts.timeout } : {}),
       success: (res) => {
         const r = res.data as CommonResult<T>
-        if (res.statusCode >= 400 || !r || typeof r !== 'object') {
+        const readable = opts.errorBody && res.statusCode < 500 && !!r && typeof r === 'object' && typeof r.code === 'number'
+        if ((res.statusCode >= 400 && !readable) || !r || typeof r !== 'object') {
           reject(new ApiError(res.statusCode, 'HTTP ' + res.statusCode))
           return
         }

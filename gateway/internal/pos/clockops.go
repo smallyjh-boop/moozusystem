@@ -739,13 +739,14 @@ func (p *POS) ClockConfirm(token string) (any, error) {
 	}
 	hash := sha256Hex(token)
 	var ref, orderRef, status string
-	var units int
+	var units, local int
 	var expires int64
 	var cid sql.NullInt64
-	err := p.db.QueryRow(`SELECT ref, cloud_id, order_ref, units, status, expires_at_ms FROM clock_extensions WHERE token_hash=?`, hash).
-		Scan(&ref, &cid, &orderRef, &units, &status, &expires)
+	err := p.db.QueryRow(`SELECT ref, cloud_id, order_ref, units, status, expires_at_ms, offline FROM clock_extensions WHERE token_hash=?`, hash).
+		Scan(&ref, &cid, &orderRef, &units, &status, &expires, &local)
 	found := err == nil
-	if p.online() && (!found || cid.Valid) {
+	// 确认码是网关本地生成的（离线发起，云端不认识这个码）：恢复联网后也在本地确认，再重放给云端
+	if p.online() && (!found || (cid.Valid && local == 0)) {
 		data, err := p.forwardAs("", "POST", "/clock/customer/extension/confirm", map[string]any{"token": token})
 		if err == nil {
 			if o := p.findOrder(p.db, orderRef); found && o != nil {

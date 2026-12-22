@@ -265,7 +265,8 @@ export default {
       started: 'Session started',
       finished: 'Session finished',
       performance: 'My performance',
-      logout: 'Sign out'
+      logout: 'Sign out',
+      gatewayMode: 'Network down. Using the in-store network; you can keep working as usual.'
     },
     perf: {
       today: 'Today',

@@ -19,9 +19,13 @@ type Clock struct {
 	anchorMs   int64
 	anchorMono time.Time
 	anchored   bool
+	fixedMs    int64
 }
 
 func New() *Clock { return &Clock{start: time.Now()} }
+
+// At 固定在某一时刻的时钟（按报价时刻结账：应收与顾客看到的一致）；单调时钟读数照常走
+func (c *Clock) At(ms int64) *Clock { return &Clock{start: c.start, fixedMs: ms, anchored: true} }
 
 // Anchor 用云端时间锚定；rtt 为本次请求往返时间，按一半补偿。
 func (c *Clock) Anchor(serverMs int64, rtt time.Duration) {
@@ -39,6 +43,9 @@ func (c *Clock) Anchor(serverMs int64, rtt time.Duration) {
 func (c *Clock) NowMs() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.fixedMs > 0 {
+		return c.fixedMs
+	}
 	if !c.anchored {
 		return time.Now().UnixMilli()
 	}

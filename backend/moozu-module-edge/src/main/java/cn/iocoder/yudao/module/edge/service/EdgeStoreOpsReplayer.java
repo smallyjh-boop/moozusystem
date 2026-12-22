@@ -150,7 +150,7 @@ public class EdgeStoreOpsReplayer {
             case CLOCK_DISPATCH -> {
                 ClockOrderDO order = clockOrderService.dispatchReplayed(resolveSession(cmd), cmd.getSeatId(),
                         cmd.getItemId(), cmd.getTechnicianId(), ClockOrderDO.ROTATION.equals(cmd.getDispatchType()),
-                        cmd.getClockRef());
+                        cmd.getClockRef(), EdgeOperatorContext.currentOperatorId());
                 if (!Objects.equals(order.getTechnicianId(), cmd.getTechnicianId())) {
                     // 同一幂等键云端已派给了别的技师（离线前在线派过）：以云端为准，标记不一致
                     result.setAmountMismatch(true);
@@ -161,12 +161,12 @@ public class EdgeStoreOpsReplayer {
             case CLOCK_START -> result.setCloudId(clockOrderService.start(resolveOrder(cmd), null).getId());
             case CLOCK_EXTEND -> {
                 ClockOrderService.ExtensionRequest r = clockOrderService.requestExtension(resolveOrder(cmd),
-                        cmd.getUnits(), cmd.getExtensionRef(), null, null);
+                        cmd.getUnits(), cmd.getExtensionRef(), EdgeOperatorContext.currentOperatorId(), null);
                 result.setCloudId(r.getExtension().getId());
             }
             case CLOCK_CONFIRM -> result.setCloudId(clockOrderService.confirmReplayed(cmd.getExtensionRef()).extensionId());
             case CLOCK_FINISH -> {
-                ClockOrderDO order = clockOrderService.finish(resolveOrder(cmd), null, null);
+                ClockOrderDO order = clockOrderService.finish(resolveOrder(cmd), EdgeOperatorContext.currentOperatorId(), null);
                 result.setCloudId(order.getId());
                 result.setAmountDue(order.getBillAmount());
                 checkAmount(cmd, result, order.getBillAmount(), "下钟计费");
@@ -181,7 +181,7 @@ public class EdgeStoreOpsReplayer {
                 SvcOrderService.OrderView view = svcOrderService.placeReplayed(svcSession,
                         cmd.getLines().stream().map(l -> new SvcOrderService.LineInput(l.getSkuId(), l.getQuantity())).toList(),
                         cmd.getRemark(), StrUtil.blankToDefault(cmd.getChannel(), SvcOrderDO.CHANNEL_STAFF),
-                        cmd.getIdempotencyKey());
+                        cmd.getIdempotencyKey(), EdgeOperatorContext.currentOperatorId());
                 result.setCloudId(view.getOrder().getId());
                 result.setAmountDue(view.getOrder().getTotalAmount());
                 checkAmount(cmd, result, view.getOrder().getTotalAmount(), "点单总额");
@@ -191,7 +191,7 @@ public class EdgeStoreOpsReplayer {
                         StrUtil.blankToDefault(cmd.getChannel(), SvcOrderDO.CHANNEL_STAFF));
                 result.setCloudId(call.getId());
             }
-            case SVC_CALL_DONE -> result.setCloudId(svcCallService.done(resolveCall(cmd), null).getId());
+            case SVC_CALL_DONE -> result.setCloudId(svcCallService.done(resolveCall(cmd), EdgeOperatorContext.currentOperatorId()).getId());
             default -> {
                 return false;
             }

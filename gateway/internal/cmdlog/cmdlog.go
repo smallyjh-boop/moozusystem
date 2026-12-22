@@ -59,6 +59,9 @@ type Command struct {
 	Note           string `json:"note,omitempty"`
 	CallRef        string `json:"callRef,omitempty"`
 	CallID         int64  `json:"callId,omitempty"`
+	// 操作人（员工断网页，凭员工断网凭证认人）：云端重放时以该员工身份写入；空 = 网关配置的身份
+	OperatorUserID int64  `json:"operatorUserId,omitempty"`
+	OperatorName   string `json:"operatorName,omitempty"`
 }
 
 // Line 点单行

@@ -1,6 +1,7 @@
 import { store } from '@/store'
 import { defineStore } from 'pinia'
 import { getAccessToken, removeToken } from '@/utils/auth'
+import { clearOfflinePass } from '@/utils/offline/storage'
 import { CACHE_KEY, useCache, deleteUserCache } from '@/hooks/web/useCache'
 import { getInfo, loginOut } from '@/api/login'
 import { resetRouter } from '@/router'
@@ -113,6 +114,7 @@ export const useUserStore = defineStore('admin-user', {
     clearSession() {
       sessionEpoch++
       removeToken()
+      clearOfflinePass() // moozu：退出登录时清掉断网凭证
       deleteUserCache() // 删除用户缓存
       this.resetState()
       // 须在 resetState 之后：此时已非登录态，固定标签一并清空

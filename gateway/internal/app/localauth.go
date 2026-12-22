@@ -47,11 +47,19 @@ func guardLocalAPI(cfg *config.Config, staffOK func(token string) bool, next htt
 // selfAuthenticatedPath 顾客接口自带凭证，不要求本地口令或员工登录。
 // 员工接口 /admin-api/* 不在此列：必须带本地口令或云端认可的员工令牌；技师端 /admin-api/clock/tech/* 必须带令牌，
 // 在线由云端校验，断网只认网关见过的技师令牌、只能报自己的钟（pos.techOf）
+//
 //   - /local/clock/confirm：加钟确认页，凭一次性确认码（只存摘要）
+//
 //   - /local/guest/order、/local/guest/call（G3）：断网时顾客连店内 Wi-Fi 点单 / 呼叫，凭断网点单凭证（X-Guest-Pass，云端用本网关设备密钥签发，只能给自己包房的当前会话点单）
+//
 //   - /local/guest/menu、/local/guest/orders（G2）：店内点单页读菜单 / 本房已点，凭同一凭证
+//
 //   - /local/guest/pass（G2）：包房桌贴码换店内码凭证，凭桌贴码里的包房密钥（设备密钥派生），只在断网、本房在消费时签发
+//
 //   - /guest/（G2）：店内点单页（只读静态页，不含数据）
+//
+//   - /staff/、/local/staff/*（H2）：员工断网页（静态）与接口，凭员工断网凭证 + 本人 key 的请求签名，按权限逐个校验（staff.go）；
+//     逐条登记，不按前缀放行
 //
 // /local/guest/stickers（桌贴码清单，含各包房密钥）不在此列，需要本地口令
 func selfAuthenticatedPath(path string) bool {
@@ -60,5 +68,5 @@ func selfAuthenticatedPath(path string) bool {
 		"/guest", "/guest/":
 		return true
 	}
-	return false
+	return staffPublicPath(path)
 }

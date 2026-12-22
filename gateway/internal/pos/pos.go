@@ -47,7 +47,7 @@ type Options struct {
 }
 
 type POS struct {
-	mu       sync.Mutex
+	mu       *sync.Mutex // 指针：As 得到的视图共用同一把锁
 	db       *sql.DB
 	cloud    *cloud.Client
 	clock    *clock.Clock
@@ -60,6 +60,8 @@ type POS struct {
 	// 钟房 / 包房服务（ops.go）
 	ops      OpsOptions
 	printers map[string]printer.Driver
+	// op 非空 = 员工断网页（staffops.go）的视图：只走本地记账 + 命令日志，命令带操作人
+	op *Operator
 }
 
 func New(db *sql.DB, c *cloud.Client, clk *clock.Clock, l *lease.Manager, r *relay.Manager, opts Options,
@@ -68,7 +70,7 @@ func New(db *sql.DB, c *cloud.Client, clk *clock.Clock, l *lease.Manager, r *rel
 	for _, rm := range opts.Rooms {
 		rooms[rm.ID] = rm.RoomType
 	}
-	return &POS{db: db, cloud: c, clock: clk, lease: l, relays: r, opts: opts, rooms: rooms, log: log,
+	return &POS{mu: &sync.Mutex{}, db: db, cloud: c, clock: clk, lease: l, relays: r, opts: opts, rooms: rooms, log: log,
 		ops: OpsOptions{ExtensionConfirmTTL: 10 * time.Minute, RequireCustomerConfirm: true, MaxQuantity: 99}}
 }
 
@@ -187,7 +189,9 @@ func (p *POS) price(roomType string) int64 {
 func (p *POS) PendingCount() int { return cmdlog.PendingCount(p.db) }
 
 // canForward 网络通、且没有待重放的离线命令（否则必须先按序重放，保证顺序）
-func (p *POS) canForward() bool { return p.cloud.NetUp() && cmdlog.PendingCount(p.db) == 0 }
+func (p *POS) canForward() bool {
+	return p.op == nil && p.cloud.Online() && cmdlog.PendingCount(p.db) == 0
+}
 
 func (p *POS) leaseToken() (asGateway bool, token string) {
 	if p.lease == nil {
@@ -214,8 +218,12 @@ func (p *POS) offlineAllowed() error {
 }
 
 func (p *POS) newCommand(typ, key, ref string, offline bool) *cmdlog.Command {
-	return &cmdlog.Command{Type: typ, IdempotencyKey: key, SessionRef: ref, Offline: offline,
+	cmd := &cmdlog.Command{Type: typ, IdempotencyKey: key, SessionRef: ref, Offline: offline,
 		MonoMs: p.clock.MonoMs(), OccurredAtMs: p.clock.NowMs()}
+	if p.op != nil {
+		cmd.OperatorUserID, cmd.OperatorName = p.op.UserID, p.op.Name
+	}
+	return cmd
 }
 
 // commit 本地记账与命令日志同一事务。apply 可修改 cmd（如结账算出的应收），日志在 apply 之后写入
@@ -363,7 +371,9 @@ func (p *POS) SettleCash(ref string) (map[string]any, error) {
 		return nil, err
 	}
 	out := map[string]any{"sessionRef": ref}
-	if p.canForward() && s.CloudID != nil {
+	if s.Status == "SETTLING" {
+		out["settleMode"] = "ALREADY" // 应收已冻结、还没收完（上次收款前中断）：只补收款
+	} else if p.canForward() && s.CloudID != nil {
 		data, err := p.forward("POST", fmt.Sprintf("/trade/bill/start-settle?sessionId=%d", *s.CloudID), nil)
 		if err != nil && !errors.Is(err, cloud.ErrOffline) {
 			return nil, err
@@ -480,7 +490,7 @@ type SyncSummary struct {
 func (p *POS) Sync() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.lease == nil || !p.cloud.NetUp() || cmdlog.PendingCount(p.db) == 0 {
+	if p.lease == nil || !p.cloud.Online() || cmdlog.PendingCount(p.db) == 0 {
 		return false
 	}
 	if err := p.lease.Acquire(); err != nil {

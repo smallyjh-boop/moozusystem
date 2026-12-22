@@ -2,7 +2,10 @@ module moozu/gateway
 
 go 1.24.7
 
-require modernc.org/sqlite v1.38.2
+require (
+	modernc.org/sqlite v1.38.2
+	rsc.io/qr v0.2.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

@@ -32,6 +32,8 @@ import { createApp } from 'vue'
 
 import App from './App.vue'
 
+import { setupOfflineSwitch } from '@/utils/offline'
+
 import './permission'
 
 import '@/plugins/tongji' // 百度统计
@@ -78,6 +80,9 @@ const setupAll = async () => {
   app.use(print)
 
   app.mount('#app')
+
+  // moozu：断网自动切换到店内网关员工页
+  setupOfflineSwitch()
 }
 
 setupAll()
