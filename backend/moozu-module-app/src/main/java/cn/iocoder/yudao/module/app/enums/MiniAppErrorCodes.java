@@ -26,6 +26,12 @@ public interface MiniAppErrorCodes {
     ErrorCode SCENE_ROOM_NOT_EXISTS = new ErrorCode(1_114_001_004, "包房不存在");
     ErrorCode SCENE_EXTENSION_INVALID = new ErrorCode(1_114_001_005, "加钟请求不存在、不属于本门店或已处理");
 
+    // ========== 包房贴纸 1-114-006-xxx（I2） ==========
+    ErrorCode STICKER_ROOMS_INVALID = new ErrorCode(1_114_006_000, "包房不存在或不属于当前门店，请刷新页面");
+    ErrorCode STICKER_WIFI_SSID_INVALID = new ErrorCode(1_114_006_001, "Wi-Fi 名称应为 1–32 个字节（一个汉字占 3 个字节）");
+    ErrorCode STICKER_WIFI_PASSWORD_INVALID = new ErrorCode(1_114_006_002, "Wi-Fi 密码应为 8–63 位英文、数字或符号");
+    ErrorCode STICKER_WIFI_SECURITY_INVALID = new ErrorCode(1_114_006_003, "Wi-Fi 加密方式不支持：{}");
+
     // ========== 微信 1-114-002-xxx ==========
     ErrorCode WX_LOGIN_FAILED = new ErrorCode(1_114_002_000, "微信登录失败：{}");
     ErrorCode WX_PHONE_FAILED = new ErrorCode(1_114_002_001, "获取手机号失败：{}");

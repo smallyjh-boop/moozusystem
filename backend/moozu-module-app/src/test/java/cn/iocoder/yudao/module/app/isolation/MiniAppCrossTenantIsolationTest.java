@@ -45,6 +45,10 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
     @Resource
     private MiniSceneMapper sceneMapper;
     @Resource
+    private StoreGuestWifiMapper wifiMapper;
+    @Resource
+    private RoomStickerPrintMapper stickerMapper;
+    @Resource
     private MiniMemberTokenMapper memberTokenMapper;
     @Resource
     private MiniSubscribeMapper subscribeMapper;
@@ -80,6 +84,12 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
                         MiniSceneDO sc = scene();
                         sceneMapper.insert(sc);
                         put("moozu_app_scene", store, sc.getId());
+                        StoreGuestWifiDO wifi = wifi();
+                        wifiMapper.insert(wifi);
+                        put("moozu_app_guest_wifi", store, wifi.getId());
+                        RoomStickerPrintDO sticker = sticker();
+                        stickerMapper.insert(sticker);
+                        put("moozu_app_room_sticker", store, sticker.getId());
                     });
                 }
             });
@@ -113,9 +123,29 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
         s.setExpiresAtUtc(T0.plusDays(30));
         s.setRevoked(0);
         s.setUseCount(0);
+        s.setCodeCipher("cipher");
         return s;
     }
 
+    private StoreGuestWifiDO wifi() {
+        StoreGuestWifiDO w = new StoreGuestWifiDO();
+        w.setSsid("same-wifi");
+        w.setSecurity(StoreGuestWifiDO.WPA);
+        w.setPasswordCipher("cipher");
+        w.setHidden(false);
+        w.setRevision(1);
+        return w;
+    }
+
+    private RoomStickerPrintDO sticker() {
+        RoomStickerPrintDO p = new RoomStickerPrintDO();
+        p.setRoomId(1L);
+        p.setSceneId(1L);
+        p.setRoomNo("V101");
+        p.setWifiRevision(1);
+        p.setPrintedAtUtc(T0);
+        return p;
+    }
 
     private MiniMemberTokenDO memberToken() {
         MiniMemberTokenDO t = new MiniMemberTokenDO();
@@ -181,6 +211,16 @@ class MiniAppCrossTenantIsolationTest extends BaseDbUnitTest {
     void storeLevelCrudStaysInCurrentStore() {
         storeCrud("moozu_app_room_token", roomTokenMapper, this::roomToken, MiniRoomTokenDO::getId, MiniRoomTokenDO::setId);
         storeCrud("moozu_app_scene", sceneMapper, this::scene, MiniSceneDO::getId, MiniSceneDO::setId);
+        storeCrud("moozu_app_guest_wifi", wifiMapper, this::wifi, StoreGuestWifiDO::getId, StoreGuestWifiDO::setId);
+        storeCrud("moozu_app_room_sticker", stickerMapper, this::sticker, RoomStickerPrintDO::getId, RoomStickerPrintDO::setId);
+    }
+
+    @Test
+    void stickerCustomMethods() {
+        assertEquals(row("moozu_app_guest_wifi", 12L), in(T1, 12L, () -> wifiMapper.selectCurrent()).getId());
+        assertEquals(row("moozu_app_room_sticker", 22L), in(T2, 22L, () -> stickerMapper.selectByRoom(1L)).getId());
+        assertEquals(List.of(row("moozu_app_scene", 11L)), in(T1, 11L, () -> sceneMapper.selectPrintable(List.of(1L), T0))
+                .stream().map(MiniSceneDO::getId).toList(), "同包房编号：只查到本店的包房码");
     }
 
     private <T extends cn.iocoder.yudao.framework.store.core.db.StoreBaseDO> void storeCrud(

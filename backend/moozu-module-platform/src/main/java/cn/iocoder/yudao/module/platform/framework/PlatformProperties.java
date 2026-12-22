@@ -51,12 +51,12 @@ public class PlatformProperties {
         private int maxDurationMinutes = 120;
         /**
          * 代登录令牌禁止的写接口前缀（非 GET 一律拒绝）：交易（开台、加单、收款、退款、储值、迁移）、会员、支付、
-         * 平台接口（防止自我授权）、账号与权限
+         * 平台接口（防止自我授权）、账号与权限、包房贴纸（取出包房码 / 断网码 / 店内 Wi-Fi 密码，取码接口都是 POST）
          */
         private List<String> deniedWritePrefixes = new ArrayList<>(List.of(
                 "/admin-api/trade/", "/admin-api/member/", "/admin-api/pay/", "/admin-api/platform/",
                 "/admin-api/system/user/", "/admin-api/system/permission/", "/admin-api/system/role/",
-                "/admin-api/system/tenant/"));
+                "/admin-api/system/tenant/", "/admin-api/app/room-code/"));
         /** 授权方式默认值；运行时以芋道参数配置 moozu.platform.impersonation.approval-mode 为准（BRAND_ADMIN / PLATFORM_SUPERVISOR） */
         private String approvalMode = "BRAND_ADMIN";
         /** 签发令牌用的 OAuth2 客户端 */

@@ -45,6 +45,16 @@ class GuestOfflinePassCryptoTest {
     }
 
     @Test
+    void stickerKeySharedVector() throws Exception {
+        JsonNode v = vectors();
+        String secret = v.get("deviceSecret").asText();
+        assertEquals(v.get("stickerKeyRoom7").asText(), GuestOfflinePassCrypto.stickerKey(secret, 7L),
+                "断网码包房密钥与 Go guestpass.StickerKey 一致");
+        assertNotEquals(v.get("stickerKeyRoom7").asText(), GuestOfflinePassCrypto.stickerKey(secret, 8L));
+        assertThrows(IllegalArgumentException.class, () -> GuestOfflinePassCrypto.stickerKey("", 7L));
+    }
+
+    @Test
     void compactAndUrlSafe() throws Exception {
         String pass = vectors().get("cases").get(0).get("pass").asText();
         assertTrue(pass.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "base64url、不带填充，可直接放请求头");

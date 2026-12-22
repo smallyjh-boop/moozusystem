@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 /** 小程序码短码（门店级） */
@@ -24,6 +25,17 @@ public interface MiniSceneMapper extends BaseMapperX<MiniSceneDO> {
                 .eqIfPresent(MiniSceneDO::getRoomId, roomId)
                 .orderByDesc(MiniSceneDO::getId)
                 .last("LIMIT 500"));
+    }
+
+    /** 本包房可重新打印的包房码（未吊销、存了密文、在 after 之后才过期），最新的在前 */
+    default List<MiniSceneDO> selectPrintable(Collection<Long> roomIds, LocalDateTime after) {
+        return selectList(new LambdaQueryWrapperX<MiniSceneDO>()
+                .eq(MiniSceneDO::getSceneType, MiniSceneDO.TYPE_ROOM)
+                .in(MiniSceneDO::getRoomId, roomIds)
+                .eq(MiniSceneDO::getRevoked, 0)
+                .isNotNull(MiniSceneDO::getCodeCipher)
+                .gt(MiniSceneDO::getExpiresAtUtc, after)
+                .orderByDesc(MiniSceneDO::getId));
     }
 
     @Update("UPDATE moozu_app_scene SET use_count = use_count + 1, last_used_at_utc = #{now} WHERE id = #{id}")

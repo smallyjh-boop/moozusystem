@@ -51,7 +51,7 @@ jobs:
       - name: 隔离规范测试
         run: >
           mvn -B -ntp -pl moozu-framework-store,moozu-framework-rules,moozu-module-store,moozu-module-member,moozu-module-trade,moozu-module-edge,moozu-module-karaoke,moozu-module-clock,moozu-module-platform,moozu-module-device,moozu-module-audit,moozu-module-pay,moozu-module-service,moozu-module-marketing,moozu-module-app -am test
-          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest,AuditCrossTenantIsolationTest,PayCrossStoreIsolationTest,SvcCrossTenantIsolationTest,MemberBenefitCrossTenantTest,MarketingCrossTenantTest,MiniAppCrossTenantIsolationTest,ApiGapsB1StoreTest'
+          -Dtest='MapperSqlIsolationScanTest,IsolationScannerSelfTest,MigrationConventionTest,IsolationContextFailClosedTest,StoreIsolationArchTest,CrossTenantStoreIsolationTest,ClockCrossTenantIsolationTest,AuditCrossTenantIsolationTest,PayCrossStoreIsolationTest,SvcCrossTenantIsolationTest,MemberBenefitCrossTenantTest,MarketingCrossTenantTest,MiniAppCrossTenantIsolationTest,RoomStickerServiceTest,ApiGapsB1StoreTest'
           -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 门店模块及其依赖的全部测试

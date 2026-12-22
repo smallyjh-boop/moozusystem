@@ -150,6 +150,21 @@
           ><code class="break-all">{{ credential.secret }}</code></el-descriptions-item
         >
       </el-descriptions>
+      <div
+        v-if="credential.deviceType === 'GATEWAY'"
+        v-hasPermi="['app:room-code:query']"
+        class="mt-8px text-12px"
+      >
+        网关上线后，请到
+        <el-button
+          link
+          type="primary"
+          size="small"
+          @click="((secretVisible = false), $router.push('/moozu-store/room-code'))"
+          >包房二维码</el-button
+        >
+        打印带断网码的贴纸；网关密钥换过的，旧贴纸上的断网码已失效，也要重新打印。
+      </div>
     </template>
   </el-dialog>
 </template>

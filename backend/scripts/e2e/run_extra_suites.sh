@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 需要单独起实例的端到端套件一次跑完：平台运营、设备通道、防飞单报表、安全回归、断网收银、断网员工页、断网钟房点单。
+# 需要单独起实例的端到端套件一次跑完：平台运营、设备通道、防飞单报表、安全回归、断网收银、断网员工页、断网钟房点单、包房二维码。
 # 两条线并行（各同时只有一个后端实例），自己建库、自己停实例；任一套失败则退出码非 0，并打印该套日志末尾。
 # 前提：已构建 yudao-server.jar；PG / Redis 在 127.0.0.1；以 root 运行（脚本用 su postgres 建库）；装有 Go（网关套件现编译网关）。
 # 会删除并重建库 moozu_x_*（只有本脚本使用）。用法：backend/scripts/e2e/run_extra_suites.sh [日志目录]
@@ -41,6 +41,7 @@ offline_lane() {
   BASE_URL=http://127.0.0.1:48393 GW_PORT=48493 PROXY_PORT=48494 run offline_staff offline_staff_e2e.py; stop "$L/w_cashier"
   drill clock 48394 7 0
   BASE_URL=http://127.0.0.1:48394 GW_PORT=48496 run offline_clock_service offline_clock_service_e2e.py
+  BASE_URL=http://127.0.0.1:48394 GW_PORT=48497 run room_code room_code_e2e.py
   BASE_URL=http://127.0.0.1:48394 PG_DB=moozu_x_clock run security security_e2e.py; stop "$L/w_clock"
 }
 rm -f "$L/result.txt"
@@ -48,4 +49,4 @@ online_lane & offline_lane & wait
 bad=$(grep -v " rc=0 " "$L/result.txt" | cut -d' ' -f1)
 for f in "$L"/*.start; do grep -q "后端已启动" "$f" || { echo "==== 后端没起来：$(basename "$f")"; tail -5 "$f"; }; done
 for n in $bad; do echo "==== $n 失败，日志末尾"; tail -40 "$L/$n.log"; done
-[ "$(wc -l < "$L/result.txt")" = 7 ] && [ -z "$bad" ] && echo "全部通过（日志 $L）"
+[ "$(wc -l < "$L/result.txt")" = 8 ] && [ -z "$bad" ] && echo "全部通过（日志 $L）"
