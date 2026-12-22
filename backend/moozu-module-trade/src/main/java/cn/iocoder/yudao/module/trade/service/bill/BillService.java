@@ -310,7 +310,7 @@ public class BillService {
         }
         BillPaymentDO existing = paymentMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRequest(existing, billId, method, amount, svAccountId);
         }
         BillDO bill = billMapper.selectById(billId);
         if (bill == null) {
@@ -366,7 +366,7 @@ public class BillService {
         } catch (DuplicateKeyException e) {
             BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, method, amount, svAccountId);
             }
             throw exception(IDEMPOTENCY_CONFLICT);
         } catch (ServiceException e) {
@@ -374,7 +374,7 @@ public class BillService {
             // 此时按幂等键重读，返回原来那笔收款，而不是报错（客户端重试必须得到同一结果）
             BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, method, amount, svAccountId);
             }
             throw e;
         }
@@ -399,7 +399,7 @@ public class BillService {
         }
         BillPaymentDO existing = paymentMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRequest(existing, billId, method, amount, null);
         }
         BillDO bill = billMapper.selectById(billId);
         if (bill == null) {
@@ -432,14 +432,14 @@ public class BillService {
         } catch (DuplicateKeyException e) {
             BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, method, amount, null);
             }
             throw exception(IDEMPOTENCY_CONFLICT);
         } catch (ServiceException e) {
             // 同一幂等键并发重放（如通道回调与主动查询同时到达）：先到的已入账 → 后到的撞超付，按幂等键返回原收款
             BillPaymentDO winner = paymentMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, method, amount, null);
             }
             throw e;
         }
@@ -672,6 +672,15 @@ public class BillService {
         item.setCreatedAtUtc(BusinessDayUtils.utc(clock.now()));
         item.setOrigin(TradeOrigin.get());
         return item;
+    }
+
+    /** 幂等重放必须是同一笔请求：账单 / 方式 / 金额 / 储值账户任一不同即拒绝，不能把别的账单的收款当成本次成功返回 */
+    private static BillPaymentDO sameRequest(BillPaymentDO found, Long billId, String method, long amount, Long svAccountId) {
+        if (!Objects.equals(found.getBillId(), billId) || !Objects.equals(found.getMethod(), method)
+                || found.getAmount() != amount || !Objects.equals(found.getSvAccountId(), svAccountId)) {
+            throw exception(IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

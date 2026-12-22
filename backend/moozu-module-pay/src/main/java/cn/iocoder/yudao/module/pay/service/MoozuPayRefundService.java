@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.SvLedgerDO;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
 import cn.iocoder.yudao.module.trade.service.sv.StoredValueService;
+import cn.iocoder.yudao.module.trade.enums.TradeErrorCodes;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -75,7 +76,7 @@ public class MoozuPayRefundService {
         }
         MoozuPayRefundDO existing = moozuPayRefundMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRequest(existing, billId, paymentId, amount);
         }
         BillDO bill = billService.getBill(billId);
         if (bill == null || (!"SETTLING".equals(bill.getStatus()) && !"PAID".equals(bill.getStatus()))) {
@@ -153,7 +154,7 @@ public class MoozuPayRefundService {
         } catch (DuplicateKeyException e) {
             MoozuPayRefundDO winner = moozuPayRefundMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, paymentId, amount);
             }
             throw e;
         }
@@ -451,6 +452,15 @@ public class MoozuPayRefundService {
     static boolean refundableMethod(String method) {
         return MoozuPayMethods.CASH.equals(method) || MoozuPayMethods.STORED_VALUE.equals(method)
                 || MoozuPayMethods.PAY_CHANNELS.contains(method) || MoozuPayMethods.grouponPlatform(method) != null;
+    }
+
+    /** 幂等重放必须是同一笔收款的退款；amount 为空（退全部剩余）时不比金额 */
+    private static MoozuPayRefundDO sameRequest(MoozuPayRefundDO found, Long billId, Long paymentId, Long amount) {
+        if (!found.getBillId().equals(billId) || !found.getPaymentId().equals(paymentId)
+                || (amount != null && !amount.equals(found.getAmount()))) {
+            throw exception(TradeErrorCodes.IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

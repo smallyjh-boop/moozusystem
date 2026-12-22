@@ -304,7 +304,7 @@ public class CorpCreditService {
                                String idempotencyKey) {
         CorpRepaymentDO existing = corpRepaymentMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return repaymentView(existing);
+            return repaymentView(sameRepayment(existing, customerId, amount));
         }
         CorpCustomerDO c = validateCustomer(customerId);
         if (amount <= 0) {
@@ -355,7 +355,7 @@ public class CorpCreditService {
         } catch (DuplicateKeyException e) {
             CorpRepaymentDO winner = corpRepaymentMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return repaymentView(winner);
+                return repaymentView(sameRepayment(winner, customerId, amount));
             }
             throw exception(CORP_IDEMPOTENCY_CONFLICT);
         }
@@ -381,6 +381,13 @@ public class CorpCreditService {
             throw exception(CORP_NOT_EXISTS);
         }
         return c;
+    }
+
+    private static CorpRepaymentDO sameRepayment(CorpRepaymentDO found, Long customerId, long amount) {
+        if (!found.getCustomerId().equals(customerId) || found.getAmount() != amount) {
+            throw exception(CORP_IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

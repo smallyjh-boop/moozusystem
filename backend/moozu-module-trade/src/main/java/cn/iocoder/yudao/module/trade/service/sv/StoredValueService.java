@@ -69,7 +69,7 @@ public class StoredValueService {
         }
         SvLedgerDO existing = ledgerMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRecharge(existing, memberId, principal, bonus);
         }
         StoreDO store = currentStore();
         // 会员通用范围（member.scope）：仅开卡门店时，其他门店不能给该会员充值
@@ -83,7 +83,7 @@ public class StoredValueService {
                         store.getId());
             });
         } catch (DuplicateKeyException e) {
-            return ledgerMapper.selectByIdempotencyKey(idempotencyKey);
+            return sameRecharge(ledgerMapper.selectByIdempotencyKey(idempotencyKey), memberId, principal, bonus);
         }
     }
 
@@ -210,6 +210,16 @@ public class StoredValueService {
 
     private StoreDO currentStore() {
         return storeMapper.selectById(StoreContextHolder.getRequiredStoreId());
+    }
+
+    /** 充值重放必须是同一会员、同一金额，否则拒绝 */
+    private SvLedgerDO sameRecharge(SvLedgerDO found, Long memberId, long principal, long bonus) {
+        SvAccountDO account = accountMapper.selectById(found.getAccountId());
+        if (account == null || !account.getMemberId().equals(memberId) || !ENTRY_RECHARGE.equals(found.getEntryType())
+                || found.getPrincipalDelta() != principal || found.getBonusDelta() != bonus) {
+            throw exception(IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

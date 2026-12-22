@@ -229,7 +229,7 @@ def main():
     work = tempfile.mkdtemp(prefix="h1-gateway-")
     binary = os.path.join(work, "moozu-gateway")
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=os.path.join(ROOT, "gateway"),
-                   env=dict(os.environ, GOTOOLCHAIN="local"), check=True)
+                   env=dict(os.environ), check=True)
     cfg = {
         "cloud": {"baseUrl": f"http://127.0.0.1:{PROXY_PORT}", "tenantId": str(tenant), "storeId": str(store), "token": boss,
                   "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"], "edgeSharedSecret": SECRET, "timeoutMs": 10000},

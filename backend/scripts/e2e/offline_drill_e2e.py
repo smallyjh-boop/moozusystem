@@ -88,7 +88,7 @@ def build_gateway():
         return binary
     binary = os.path.join(tempfile.mkdtemp(prefix="gw-drill-"), "gateway-poc")
     subprocess.run(["go", "build", "-o", binary, "."], cwd=os.path.join(ROOT, "gateway-poc"), check=True,
-                   env={**os.environ, "GOTOOLCHAIN": "local"})
+                   env=dict(os.environ))
     return binary
 
 

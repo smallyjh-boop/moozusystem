@@ -176,6 +176,9 @@ def main():
     check("10 次并发重放全部成功", all(r[0] == 0 for r in replay6), str({(r[0], r[2]) for r in replay6}))
     check("返回同一笔收款", len({r[1]["id"] for r in replay6}) == 1)
     check("只收一次", api("GET", f"/trade/session/get?id={s6}")["bill"]["paidAmount"] == b6["amountDue"])
+    wrong = api_raw("POST", "/trade/bill/pay", {"billId": b6["id"], "method": "CASH", "amount": b6["amountDue"] - 1,
+                                                 "idempotencyKey": pk6})
+    check("同一幂等键换了金额：拒绝，不返回原收款", wrong[0] == 1_101_004_001, str(wrong))
 
     print("== 7. 储值并发扣款：余额 17000（含重放充值验证），40 笔各 500 同时扣，只能成功 34 笔，余额归零不为负")
     member = random.randint(10_000_000, 99_999_999)
@@ -186,6 +189,9 @@ def main():
     account = api("GET", f"/trade/sv/account?memberId={member}")
     check("充值幂等：重放 10 次只入账一次", account["principalBalance"] == 15000 and account["bonusBalance"] == 2000,
           str(account))
+    wrong = api_raw("POST", "/trade/sv/recharge", {"memberId": member + 1, "principal": 5000, "bonus": 0,
+                                                   "idempotencyKey": rk})
+    check("充值幂等键换了会员：拒绝", wrong[0] == 1_101_004_001, str(wrong))
     s3 = api("POST", "/trade/session/open", {"roomId": R[2], "idempotencyKey": key()})
     api("POST", "/trade/bill/add-item", {"sessionId": s3, "itemType": "PRODUCT", "name": "洋酒", "quantity": 1,
                                          "unitPrice": 50000, "idempotencyKey": key()})

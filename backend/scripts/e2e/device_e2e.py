@@ -410,7 +410,7 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
     gdir = os.path.join(ROOT, "gateway")
     work = tempfile.mkdtemp(prefix="r-gateway-")
     binary = os.path.join(work, "moozu-gateway")
-    env = dict(os.environ, GOTOOLCHAIN="local")
+    env = dict(os.environ)
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=gdir, env=env, check=True)
     local_port = 48189
     cfg = {

@@ -276,6 +276,9 @@ def main():
     again = api("POST", "/pay/order/create", {"billId": b3["id"], "channel": "ALIPAY", "payMode": "MICROPAY",
                                               "amount": 3000, "authCode": "28" + "1" * 16, "idempotencyKey": k3})
     check("同一幂等键重复下单返回原单", again["orderNo"] == o3["orderNo"])
+    wrong = api_raw("POST", "/pay/order/create", {"billId": b3["id"], "channel": "ALIPAY", "payMode": "MICROPAY",
+                                                  "amount": 2999, "authCode": "28" + "1" * 16, "idempotencyKey": k3})
+    check("同一幂等键换了金额：拒绝", wrong[0] == 1_101_004_001, str(wrong))
     api("POST", "/pay/order/create", {"billId": b3["id"], "channel": "ALIPAY", "payMode": "NATIVE",
                                       "amount": due3, "idempotencyKey": key()}, expect_code=PAY_AMOUNT_EXCEEDS)
     check("收款金额超过待付被拒", True)

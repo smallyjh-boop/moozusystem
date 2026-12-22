@@ -65,8 +65,9 @@ class DeploymentSafetyCheckerTest {
         env.setProperty("moozu.identity.blind-index-key", "zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc=");
         env.setProperty("management.endpoints.web.exposure.include", "health, *");
         env.setProperty("moozu.platform.entitlement.unsubscribed-policy", "ALLOW");
+        env.setProperty("mybatis-plus.encryptor.password", "XDV71a+xqStEA3WH");
         List<String> v = DeploymentSafetyChecker.check(env);
-        assertEquals(4, v.size(), v.toString());
+        assertEquals(5, v.size(), v.toString());
     }
 
     @Test

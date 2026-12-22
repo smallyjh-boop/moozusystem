@@ -1,7 +1,8 @@
 # moozu 门店网关：纯 Go（SQLite 用 modernc.org/sqlite），CGO_ENABLED=0 直接交叉编译
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
-export GOTOOLCHAIN ?= local
+# 本机 Go 低于 go.mod 要求时自动下载对应版本（安全补丁靠它保证）
+export GOTOOLCHAIN ?= auto
 
 .PHONY: all build test vet linux-amd64 linux-arm64 clean
 

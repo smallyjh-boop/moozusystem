@@ -32,8 +32,10 @@ jobs:
           cache-dependency-path: frontend/admin/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: node smoke/offline-detector.test.mjs
+      # 类型检查要用自动导入声明（src/types/auto-*.d.ts，不入库），构建时顺带生成
       - run: pnpm build
-      # 类型检查要用构建时生成的自动导入声明（auto-imports.d.ts），必须在 build 之后
+        env:
+          MOOZU_GEN_DTS: '1'
       - run: pnpm ts:check
 
   frontend-miniapp:

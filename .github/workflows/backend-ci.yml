@@ -113,6 +113,7 @@ jobs:
       - name: 端到端验收（门店隔离、交易并发、门店迁移、规则计价、会员档案、统一点歌层、钟房、收银、包房服务）
         working-directory: backend
         env:
+          BASE_URL: http://127.0.0.1:48080
           CLOCK_E2E_DB: moozu # 钟房排他约束一项用 psql 直接写库（PGHOST/PGUSER 见 job env）
           SERVICE_E2E_DB: moozu # 预订排他约束一项同上
         run: |
@@ -128,6 +129,10 @@ jobs:
           python3 -I scripts/e2e/marketing_e2e.py
           python3 -I scripts/e2e/app_e2e.py
           python3 -I scripts/e2e/api_gaps_b1_e2e.py
+          python3 -I scripts/e2e/api_gaps_b2_e2e.py
+          python3 -I scripts/e2e/config_cancel_e2e.py
+          python3 -I scripts/e2e/floor_map_e2e.py
+          python3 -I scripts/e2e/rule_confirm_e2e.py
 
       - name: 行级安全测试（越权读写被拒、连接池复用不泄漏）
         working-directory: backend
@@ -137,7 +142,7 @@ jobs:
           MOOZU_PG_PASSWORD: app123
           MOOZU_PG_PLATFORM_USER: moozu_platform
           MOOZU_PG_PLATFORM_PASSWORD: platform123
-        run: mvn -B -ntp -o -pl moozu-framework-store test -Dtest=TenantRlsConnectionsPgTest -Dsurefire.failIfNoSpecifiedTests=false
+        run: mvn -B -ntp -pl moozu-framework-store test -Dtest=TenantRlsConnectionsPgTest -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: 上传服务日志
         if: failure()
@@ -145,6 +150,68 @@ jobs:
         with:
           name: server-log
           path: backend/server.log
+          retention-days: 7
+
+  extra-e2e:
+    name: 断网 / 设备 / 平台 / 防飞单 / 安全端到端
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/**/pom.xml
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+
+      - name: 初始化数据库角色
+        run: psql -v ON_ERROR_STOP=1 -f backend/scripts/db/init-postgres.sql
+
+      - name: 构建
+        working-directory: backend
+        run: mvn -B -ntp -q install -DskipTests
+
+      # 建库脚本用 su postgres，需要 root；su 会保留 PGHOST / PGPASSWORD
+      - name: 跑套件
+        run: |
+          id postgres >/dev/null 2>&1 || sudo useradd postgres
+          sudo -E env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" \
+            backend/scripts/e2e/run_extra_suites.sh "$RUNNER_TEMP/extra"
+
+      - name: 打包日志
+        if: failure()
+        run: sudo chown -R "$USER" "$RUNNER_TEMP/extra" && find "$RUNNER_TEMP/extra" -name '*.jar' -delete
+
+      - name: 上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extra-e2e-log
+          path: ${{ runner.temp }}/extra
           retention-days: 7
 
   gateway:

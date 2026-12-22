@@ -46,13 +46,15 @@ public final class DeploymentSafetyChecker {
             "moozu.device.master-key",
             "moozu.audit.code-pepper",
             "moozu.pay.secret-key",
+            "mybatis-plus.encryptor.password",
             "moozu.service.mock-pay-secret");
 
     /** 仓库里公开过的开发密钥（application-local.yaml） */
     static final Set<String> KNOWN_DEV_SECRETS = Set.of(
             "cNHOf/caXuequmadgAEx4m7dGzK53XUTsqswgODdxN8=",
             "zglqHFRE/+YipKArwS1vIJfvv/KpBkn8/JgY6CBCAtc=",
-            "nnOmFnnIWWtHmiFPaiUinFpcGjzNHs0x+0eN3RKnLcQ=");
+            "nnOmFnnIWWtHmiFPaiUinFpcGjzNHs0x+0eN3RKnLcQ=",
+            "XDV71a+xqStEA3WH"); // 芋道上游公开的 encryptor 默认值
 
     private DeploymentSafetyChecker() {
     }

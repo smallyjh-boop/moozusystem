@@ -293,5 +293,13 @@ moozu:
     secret-key: ${MOOZU_PAY_SECRET_KEY} # 子商户密钥加密（AES-256，base64 32 字节）
     mock-channels-enabled: false # 真实支付通道接入前，生产不能收线上款（见 docs/DEPLOY.md 外部资料清单）
     notify-base-url: ${MOOZU_PUBLIC_BASE_URL} # 支付回调地址前缀（公网 https）
+  marketing:
+    mock-channel:
+      enabled: false # 没接真实短信 / 企微时该通道直接发送失败，不能把没发出去的记成已发送
   service:
     mock-pay-secret: ${MOOZU_SERVICE_MOCK_PAY_SECRET:} # 模拟定金支付已关闭，可留空
+
+# 芋道自带配置字段（数据源配置等）的加密密钥：仓库里的默认值是公开的，生产必须换（16 / 24 / 32 位）
+mybatis-plus:
+  encryptor:
+    password: ${MOOZU_ENCRYPTOR_PASSWORD}

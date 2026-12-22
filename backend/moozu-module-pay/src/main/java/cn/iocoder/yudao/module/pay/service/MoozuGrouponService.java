@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.pay.framework.MoozuPayMethods;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.enums.TradeErrorCodes;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -55,7 +56,7 @@ public class MoozuGrouponService {
     public MoozuPayGrouponDO redeem(Long billId, String platform, String code, String idempotencyKey) {
         MoozuPayGrouponDO existing = moozuPayGrouponMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRequest(existing, billId, platform, code);
         }
         MoozuGrouponClient client = client(platform);
         BillDO bill = billService.getBill(billId);
@@ -89,7 +90,7 @@ public class MoozuGrouponService {
         } catch (DuplicateKeyException e) {
             MoozuPayGrouponDO winner = moozuPayGrouponMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return winner;
+                return sameRequest(winner, billId, platform, code);
             }
             throw exception(GROUPON_CODE_IN_USE);
         }
@@ -184,6 +185,14 @@ public class MoozuGrouponService {
             throw exception(GROUPON_PLATFORM_INVALID, platform);
         }
         return moozuPayChannelRegistry.grouponClient(platform);
+    }
+
+    /** 幂等重放必须是同一张账单、同一平台、同一券码 */
+    private static MoozuPayGrouponDO sameRequest(MoozuPayGrouponDO found, Long billId, String platform, String code) {
+        if (!found.getBillId().equals(billId) || !found.getPlatform().equals(platform) || !found.getCouponCode().equals(code)) {
+            throw exception(TradeErrorCodes.IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

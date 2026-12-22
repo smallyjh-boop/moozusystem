@@ -200,7 +200,7 @@ def main(run_fn=None, cfg_patch=None):
     work = tempfile.mkdtemp(prefix="e3-gateway-")
     binary = os.path.join(work, "moozu-gateway")
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=os.path.join(ROOT, "gateway"),
-                   env=dict(os.environ, GOTOOLCHAIN="local"), check=True)
+                   env=dict(os.environ), check=True)
     printer_path = os.path.join(work, "printer-bar.escpos")
     cfg = {
         "cloud": {"baseUrl": CLOUD, "tenantId": str(tenant), "storeId": str(store), "token": boss,

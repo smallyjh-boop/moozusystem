@@ -18,6 +18,7 @@ import cn.iocoder.yudao.module.pay.framework.MoozuPayProperties;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillPaymentDO;
 import cn.iocoder.yudao.module.trade.service.bill.BillService;
+import cn.iocoder.yudao.module.trade.enums.TradeErrorCodes;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -76,7 +77,7 @@ public class MoozuPayOrderService {
                                   String idempotencyKey) {
         MoozuPayOrderDO existing = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
         if (existing != null) {
-            return existing;
+            return sameRequest(existing, billId, channel, payMode, amount);
         }
         if (!MODE_NATIVE.equals(payMode) && !MODE_MICROPAY.equals(payMode)) {
             throw exception(PAY_MODE_INVALID, payMode);
@@ -150,7 +151,7 @@ public class MoozuPayOrderService {
         } catch (DuplicateKeyException e) {
             MoozuPayOrderDO winner = moozuPayOrderMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
-                return new NewOrder(winner, merchant, false);
+                return new NewOrder(sameRequest(winner, billId, channel, payMode, amount), merchant, false);
             }
             throw e;
         }
@@ -479,6 +480,15 @@ public class MoozuPayOrderService {
 
     public List<MoozuPayProfitShareDO> profitShares(Long orderId) {
         return moozuPayProfitShareMapper.selectListByOrderId(orderId);
+    }
+
+    /** 幂等重放必须是同一张账单、同一通道、同一方式、同一金额 */
+    private static MoozuPayOrderDO sameRequest(MoozuPayOrderDO found, Long billId, String channel, String payMode, long amount) {
+        if (!found.getBillId().equals(billId) || !found.getChannel().equals(channel)
+                || !found.getPayMode().equals(payMode) || found.getAmount() != amount) {
+            throw exception(TradeErrorCodes.IDEMPOTENCY_CONFLICT);
+        }
+        return found;
     }
 
 }

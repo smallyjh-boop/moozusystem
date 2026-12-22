@@ -231,8 +231,7 @@
 
 ```bash
 cd gateway
-export GOTOOLCHAIN=local
-go test ./...                 # 单元测试（签名向量、哈希链、继电器、打印、设备通道、离线收银与重放、离线钟房与点单、配置）
+go test ./...                 # Go ≥ 1.26.12（go.mod 要求，低版本会自动下载）；单元测试（签名向量、哈希链、继电器、打印、设备通道、离线收银与重放、离线钟房与点单、配置）
 make linux-amd64 linux-arm64  # CGO_ENABLED=0 交叉编译到 bin/
 # 部署：见 deploy/moozu-gateway.service 顶部注释；配置见 deploy/gateway.example.json（含设备密钥，0640）
 ```

@@ -71,6 +71,7 @@ psql "host=<RDS 地址> port=5432 dbname=postgres user=<高权限账号> sslmode
 | 子商户支付密钥加密 | `MOOZU_PAY_SECRET_KEY` | 同上，不可随意更换 |
 | 设备 / 播放盒 / 网关 | `MOOZU_DEVICE_MASTER_KEY`、`MOOZU_KARAOKE_DEVICE_KEY`、`MOOZU_EDGE_SECRET` | 设备密钥由主密钥派生；更换 = 所有设备重新下发密钥 |
 | 经理授权码 | `MOOZU_AUDIT_CODE_PEPPER` | 更换后未用的授权码失效 |
+| 芋道配置字段加密 | `MOOZU_ENCRYPTOR_PASSWORD` | 更换后后台“数据源配置”里存的口令要重填 |
 | 微信 | `MOOZU_WX_APP_ID`、`MOOZU_WX_APP_SECRET`、订阅消息模板 `MOOZU_WX_TPL_*` | |
 | AI 日报 | `MOOZU_ANTHROPIC_API_KEY` + `MOOZU_AI_GENERATOR=claude` | 不设就用规则模板 |
 

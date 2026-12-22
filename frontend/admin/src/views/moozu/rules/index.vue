@@ -206,6 +206,7 @@
     <iframe
       ref="printFrame"
       class="print-frame"
+      sandbox="allow-same-origin allow-modals"
       :srcdoc="printDialog.html"
       data-testid="print-frame"
     ></iframe>
