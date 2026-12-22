@@ -31,9 +31,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/admin/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm ts:check
       - run: node smoke/offline-detector.test.mjs
       - run: pnpm build
+      # 类型检查要用构建时生成的自动导入声明（auto-imports.d.ts），必须在 build 之后
+      - run: pnpm ts:check
 
   frontend-miniapp:
     name: 顾客端 / 技师端（uni-app）构建

@@ -14,7 +14,9 @@ env:
   # 芋道测试资源里有中文文件名，必须 UTF-8
   LC_ALL: C.UTF-8
   LANG: C.UTF-8
-  MAVEN_OPTS: -Dfile.encoding=UTF-8
+  MAVEN_OPTS: -Dfile.encoding=UTF-8 -Daether.connector.http.retryHandler.count=6
+  # 中央仓库对 GitHub 共享 IP 限流（429），走镜像并重试
+  MAVEN_ARGS: -s ${{ github.workspace }}/.github/maven-settings.xml
 
 jobs:
   backend:

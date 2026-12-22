@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 只给 GitHub Actions 用：中央仓库对共享 IP 限流（429），改走 Google 托管的中央仓库镜像；
+     pom 里的国内镜像从海外机器访问很慢，一并指过去。本地开发不用这个文件。 -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <mirrorOf>central,huaweicloud,aliyunmaven</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>
