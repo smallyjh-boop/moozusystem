@@ -2,7 +2,7 @@ name: backend-ci
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'claude/**']
   pull_request:
   workflow_dispatch:
 
@@ -154,7 +154,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: gateway/go.mod
           cache-dependency-path: gateway/go.sum
 
       # 含规则引擎 Go 实现（internal/rules），共享用例的唯一权威副本在 backend/moozu-framework-rules/src/test/resources/rules-poc，

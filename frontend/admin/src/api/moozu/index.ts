@@ -94,6 +94,8 @@ export const cancelSession = (data: { sessionId: Id; reason?: string; idempotenc
 export interface BillVO {
   id: Id
   sessionId: Id
+  /** 营业日 yyyy-MM-dd */
+  businessDate?: string
   status: string
   currency: string
   amountDue: number

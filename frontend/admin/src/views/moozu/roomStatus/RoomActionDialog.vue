@@ -97,7 +97,7 @@
               v-for="r in mergeCandidates"
               :key="r.roomId"
               :label="`${r.roomNo}（会话 ${r.sessionId}）`"
-              :value="r.sessionId"
+              :value="r.sessionId!"
             />
           </el-select>
         </el-form-item>

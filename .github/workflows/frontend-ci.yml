@@ -2,7 +2,7 @@ name: frontend-ci
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'claude/**']
     paths: ['frontend/**', '.github/workflows/frontend-ci.yml']
   pull_request:
     paths: ['frontend/**', '.github/workflows/frontend-ci.yml']
@@ -31,6 +31,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/admin/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm ts:check
+      - run: node smoke/offline-detector.test.mjs
       - run: pnpm build
 
   frontend-miniapp:

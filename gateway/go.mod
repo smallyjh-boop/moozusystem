@@ -1,6 +1,6 @@
 module moozu/gateway
 
-go 1.24.7
+go 1.26.12
 
 require (
 	github.com/google/cel-go v0.30.0
