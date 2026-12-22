@@ -53,6 +53,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm i18n:check
       - run: pnpm test:watch
+      - run: pnpm test:staff-sign
       - run: pnpm type-check
       - run: pnpm build:h5
       - run: pnpm build:mp-weixin

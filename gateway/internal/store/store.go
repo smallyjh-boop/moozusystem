@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 const schema = `
 -- 收银：会话、明细、收款（本地记账，离线营业的依据）
@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS session_segments_ref ON session_segments(session_ref,
 CREATE TABLE IF NOT EXISTS session_merged(cloud_id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS session_deposits(reservation_id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL,
   amount INTEGER NOT NULL, applied INTEGER NOT NULL DEFAULT 0);
--- v6 员工断网页（H2）写操作的结果：同一幂等键重复提交返回第一次的结果
+-- v7 员工断网页（H2）写操作的结果：同一幂等键重复提交返回第一次的结果
 CREATE TABLE IF NOT EXISTS staff_requests(idem_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL, path TEXT NOT NULL,
   response TEXT NOT NULL, at_ms INTEGER NOT NULL);
 -- 目录缓存（服务项目、技师、菜单）：在线时定期从云端拉取，断网时只读

@@ -27,6 +27,8 @@
 | `internal/lease` | 租约状态机 |
 | `internal/pos` | 会话镜像（`mirror.go`）、断网计价（`pricing.go`）、应收预估（`estimate.go`）；收银：开台、加单、现金结账；离线白名单；重放与交还；开台本地合闸、结清本地分闸。钟房（`clockops.go`）与包房服务点单 / 呼叫（`svcops.go`）、目录缓存与云端镜像（`ops.go`） |
 | `internal/rules` | 房费规则引擎（CEL + 决策表，与 Java `moozu-framework-rules` 跑同一份共享用例，用例以 Java 模块里的为唯一权威） |
+| `internal/staffpass` | 员工断网凭证与请求签名（共享向量 `backend/moozu-module-device/src/test/resources/staff-offline-pass/`） |
+| `internal/app/staffpage` | 员工断网页（静态文件，编进二进制） |
 | `internal/relay`、`internal/printer` | 驱动接口、模拟实现、真实驱动（`relay.ModbusTCP`、`printer.TCP`） |
 | `internal/devicechan` | 设备通道客户端（见下） |
 | `internal/app` | 组装 + 本地接口 |
@@ -79,6 +81,7 @@
 | `POST /local/guest/order` `{"roomId","lines","remark","idempotencyKey"}` + 请求头 `X-Guest-Pass` | 断网时店内扫码点单（顾客连店内 Wi-Fi），渠道 GUEST；必须带断网点单凭证（见下「断网点单凭证」），`roomId` 可省略（按凭证里的包房） |
 | `POST /local/guest/call` `{"roomId","callType","note"}` + 请求头 `X-Guest-Pass` | 断网时顾客呼叫服务（G3，见下「出品单去重与断网呼叫」） |
 | `GET /local/clock/confirm?token=` | 离线加钟顾客确认页（店内 Wi-Fi） |
+| `GET /staff/`、`/local/staff/*` | 员工断网页与接口，见「员工断网页（H2）」 |
 | `GET /local/clock/orders`、`GET /local/ops/sync` | 运维：本地钟单；立即拉目录 / 镜像云端未结会话 |
 | `GET /local/ops/printed-tickets` | 运维：出品单打印记录（点单键 + 档口、先打的来源 LOCAL / CLOUD、被跳过次数，G3） |
 
@@ -110,7 +113,7 @@
 | 有没下钟的钟 | 预估里提示；**拒绝结账**（云端也会拒绝） |
 | 定金大于还需付金额 | 不抵扣、提示恢复后处理（云端也只能整笔抵扣） |
 | 从没同步到计价配置 / 规则不能识别 | **拒绝结账** |
-| 门店绑定了规则且并过房 | **拒绝结账**：规则引擎不接受重叠时段，云端目前同样结不了 |
+| 并过房 | 可以结账：各房各算再相加，一起收款 |
 
 **没有标记、但可能有差异的**：最后一次镜像（默认 30 秒内）到断网之间云端的改动，以及断网到云端发现（心跳新鲜窗口）之间顾客 4G 的点单——网关不知道，恢复后按下面处理。
 
@@ -126,6 +129,38 @@
 网关心跳新鲜时放行、断网后照样拒绝。
 
 端到端：`backend/scripts/e2e/offline_cashier_e2e.py`（网关监听 0.0.0.0 + 口令，断网由代理真实切断）。
+
+## 员工断网页（H2）
+
+断网时员工的后台、技师端、手表自动转到网关的 `/staff/` 页继续干活，恢复并同步完成后自动回到原页面，员工不用做任何设置。
+
+**凭证**：员工在线时，前端静默调用云端 `POST /admin-api/device/staff-offline-pass/issue`（默认 12 小时，`moozu.device.staff-pass-ttl-minutes`，在线定时续签）：
+- 子密钥 = hex(HMAC(设备密钥, `moozu-staff-offline-pass|v1`))；凭证 = b64url(载荷) + `.` + b64url(HMAC(子密钥, 载荷))；`key` = hex(HMAC(子密钥, 凭证))。
+- 载荷 `s1|租户|门店|网关|用户|技师|权限|签发|过期|姓名|返回来源`：权限是签发时该员工在本店的权限，网关逐个接口检查。
+- `key` 只在员工设备上，不发给网关；经 URL 片段（`#`）带入，页面读完立即从地址栏清掉。
+
+**每次请求都签名**：`X-Staff-Pass / X-Staff-Ts / X-Staff-Nonce / X-Staff-Sign`，签名 = hex(HMAC(key, 方法\n路径含查询\n时间\n随机数\nhex(SHA256(请求体))))。
+允许偏差 ±120 秒，随机数不可重用，网关本次启动之前签的请求拒绝。`code` 401 = 凭证 / 签名无效，4011 = 时间偏差（页面用 `GET /local/staff/time` 校时后重试一次），HTTP 403 = 没有权限。
+
+| 权限代码 | 云端权限 | 能做什么 |
+|---|---|---|
+| `open` / `view` / `settle` | `trade:session:operate` / `trade:session:query` / `trade:bill:settle` | 开台 / 看账单 / 收现金 |
+| `order` | `service:order:place` | 代客点单 |
+| `callq` / `call` | `service:call:query` / `service:call:operate` | 看 / 完成呼叫 |
+| `board` / `clock` / `ext` / `work` | `clock:board:query` / `clock:order:operate` / `clock:extension:request` / `clock:rotation:manage` | 看板 / 派钟上下钟 / 加钟码 / 上下班 |
+| `tech` | `clock:tech:self` | 只能操作自己的钟和上下班 |
+
+- 员工页的操作一律先写本地和命令日志（带操作人编号、姓名），再立即重放；不用网关自己的店长令牌代发。云端按该员工记账和写审计（`moozu_edge_command_log.operator_user_id / operator_name`）。
+- 收现金：账单按报价时刻固定，3 分钟内有效；有新点单、金额变了就拒绝，要求重新核对。同一幂等键重复提交返回第一次的结果（表 `staff_requests`，schema v7，保留 48 小时）。
+- 算不了账时显示原因、不给收款按钮；估算时逐条显示原因。
+- 自动返回的条件：当前页来源就是签发时的来源、网关在线、没有待同步命令、来源连续两次可达、没有打开的对话框。只允许跳回签发时的来源，防开放跳转。
+- 只有私网地址的网关才会被前端采用。监听 `0.0.0.0` 时加钟确认码用网关的私网地址。
+
+**什么时候切**：后台连续失败 ≥3 次且持续 ≥10 秒才切；员工设备能连云端（4G）但门店网关断了时，云端拒绝写入（错误码 1_102_000_000）也会切。没有网关的门店不切换。刚切换过 2 分钟内不再自动跳，只给按钮。
+
+**部署要求**：员工设备与顾客 Wi-Fi 分开（独立 SSID / VLAN）。网关是 http，签名能防嗅探和重放，防不了有人在同一网络里主动冒充网关、改写页面。
+
+端到端：`backend/scripts/e2e/offline_staff_e2e.py`（`STAFF_UI_SMOKE=1` 加跑浏览器冒烟，`STAFF_UI_ONLY=switch|tech` 只跑其中一个）；页面签名自测 `node --test internal/app/staffpage/crypto.test.cjs`。
 
 ## 钟房与点单离线（E3）
 

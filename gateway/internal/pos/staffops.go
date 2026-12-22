@@ -274,8 +274,14 @@ func (p *POS) StaffBill(ref string) (map[string]any, error) {
 				"amount": amount, "atMs": at})
 		}
 	}
-	_, names := p.roomNames()
-	out := map[string]any{"sessionRef": ref, "roomId": s.RoomID, "roomName": roomLabel(names, s.RoomID), "status": s.Status,
+	all, names := p.roomNames()
+	merged := []string{} // 并入的包房：房费各房各算再相加，一起结账
+	for _, r := range all {
+		if id := int64(r.ID); id != s.RoomID && p.roomSession(id, `'OPEN','SETTLING'`) == ref {
+			merged = append(merged, roomLabel(names, id))
+		}
+	}
+	out := map[string]any{"sessionRef": ref, "mergedRooms": merged, "roomId": s.RoomID, "roomName": roomLabel(names, s.RoomID), "status": s.Status,
 		"guestCount": s.GuestCount, "openedAtMs": s.OpenedAtMs, "minutes": (now - s.OpenedAtMs) / 60000,
 		"items": items, "atMs": now, "activeClocks": p.activeClocks(p.db, ref)}
 	if dueErr != nil {

@@ -479,6 +479,9 @@ func TestStaffDueErrorAndMergedRoom(t *testing.T) {
 	if bill.code != 0 || bill.data["due"] != nil || bill.data["dueError"] == nil {
 		t.Fatalf("账单：%s", bill.raw)
 	}
+	if m, _ := bill.data["mergedRooms"].([]any); len(m) != 1 {
+		t.Fatalf("账单要列出并入的包房：%s", bill.raw)
+	}
 	r := e.call(ps, "POST", "/local/staff/settle", fmt.Sprintf(`{"sessionRef":%q,"atMs":%d,"expectedDue":0,"idempotencyKey":"no-rule-settle"}`, ref, e.a.clock.NowMs()))
 	if r.code == 0 || !strings.Contains(r.msg, "没有已发布版本") {
 		t.Fatalf("结账应拒绝并说明原因：%s", r.raw)

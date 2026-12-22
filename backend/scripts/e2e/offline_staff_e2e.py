@@ -239,8 +239,13 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
     ref = ob["sessionRef"]
     o1 = waiter.post("/local/staff/order", {"sessionRef": ref, "lines": [{"skuId": str(beer_sku), "quantity": 2}]})
     check("服务员离线代客点单", o1["order"]["totalAmount"] == 3000, str(o1))
-    clk = cash.post("/local/staff/clock/dispatch", {"sessionRef": ref, "seatId": str(seats_b[0]), "itemId": str(foot["id"])})
-    check("收银员派钟（轮钟 = 001）", str(clk["technicianId"]) == str(T["001"]) and clk["dispatchType"] == "ROTATION", str(clk))
+    body = {"sessionRef": ref, "seatId": str(seats_b[0]), "itemId": str(foot["id"])}
+    if os.environ.get("STAFF_UI_SMOKE"):  # 界面冒烟已经派过钟，轮钟顺序变了：点名 001，后面的步骤才接得上
+        clk = cash.post("/local/staff/clock/dispatch", dict(body, dispatchType="DESIGNATED", technicianId=str(T["001"])))
+        check("收银员派钟（点钟 001）", str(clk["technicianId"]) == str(T["001"]), str(clk))
+    else:
+        clk = cash.post("/local/staff/clock/dispatch", body)
+        check("收银员派钟（轮钟 = 001）", str(clk["technicianId"]) == str(T["001"]) and clk["dispatchType"] == "ROTATION", str(clk))
     r = tech2.request("POST", "/local/staff/clock/start", {"orderId": clk["id"], "idempotencyKey": "other-tech-1"})
     check("002 不能上 001 的钟", r["code"] == 403, str(r))
     tech.post("/local/staff/clock/start", {"orderId": clk["id"]})

@@ -21,6 +21,8 @@
 | `.env` | 标题、端口 48097、关闭验证码 / 文档提示 / 百度统计、关闭 API 加密（后端 `yudao.api-encrypt.enable=false`） |
 | `.env.local` | `VITE_BASE_URL` 留空走同源 + `VITE_PROXY_TARGET`（开发代理目标） |
 | `vite.config.ts` | 开启 `/admin-api` 开发代理，目标取 `MOOZU_PROXY_TARGET` 环境变量或 `VITE_PROXY_TARGET` |
+| `vite.config.ts`（分包） | echarts + zrender + tslib 放同一个 chunk：原配置循环依赖，生产包首页报 `W is not a function` 并不停刷新 |
+| `src/config/axios/service.ts`、`src/main.ts`、`src/store/modules/user.ts` | 接入断网切换（H2）：上报请求成败、登录后取断网凭证、退出时清除 |
 | `package.json` | 新增 `build` 脚本（等同 build:prod）；新增依赖 `konva` |
 | `src/config/axios/service.ts` | 已登录时自动带 `store-id` 请求头（跳过 `/store/store/my-list`、`/system/auth/`；单请求可用 `headers.isStore=false` 关闭） |
 | `src/utils/auth.ts` | `getStoreId / setStoreId / removeStoreId` |
@@ -32,6 +34,7 @@
 
 ## moozu 新增
 
+- 断网自动切换（H2）：`src/utils/offline/`、`public/offline-sw.js`（Nginx 须对它禁缓存）；冒烟 `smoke/offline-switch-smoke.cjs`（由 `offline_staff_e2e.py` 拉起）、单测 `smoke/offline-detector.test.mjs`
 - `src/api/moozu/`：门店、房态、营业、楼层地图接口
 - `src/store/modules/moozuStore.ts`：当前门店（my-list + 本地保存）
 - `src/layout/components/StoreSwitch/`：顶栏门店切换

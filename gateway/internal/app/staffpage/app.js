@@ -161,7 +161,7 @@
         if (/^(ROOM_FEE|DISCOUNT|MIN_CHARGE)$/.test(i.itemType)) return; // 下面合计里显示
         body.push(h('div', { cls: 'row' }, h('span', {}, i.name + (i.quantity > 1 ? ' × ' + i.quantity : '')), h('span', {}, money(i.amount))));
       });
-      if (d) body.push(h('div', { cls: 'row' }, h('span', {}, '房费（' + dur(b.minutes) + '）'), h('span', {}, money(d.roomFee))));
+      if (d) body.push(h('div', { cls: 'row' }, h('span', {}, '房费（' + ((b.mergedRooms || []).length ? '含并入的 ' + b.mergedRooms.join('、') : dur(b.minutes)) + '）'), h('span', {}, money(d.roomFee))));
       if (!d) body.push(h('div', { cls: 'tip', 'data-testid': 'due-error' }, '现在不能结账：' + b.dueError));
       if (d && d.discount) body.push(h('div', { cls: 'row' }, h('span', {}, '优惠'), h('span', {}, money(-Math.abs(d.discount)))));
       if (d && d.minSpendTopUp) body.push(h('div', { cls: 'row' }, h('span', {}, '低消补足'), h('span', {}, money(d.minSpendTopUp))));

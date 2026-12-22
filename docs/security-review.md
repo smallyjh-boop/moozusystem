@@ -25,6 +25,7 @@
 | S14 | 中 | **G2 断网顾客点单新增暴露面**（2026-12-11 自查）：网关新增免本地口令的 `GET /guest/`（店内点单页）、`GET /local/guest/menu`、`GET /local/guest/orders`、`POST /local/guest/pass`（桌贴码换凭证）；云端在网关离线、包房无云端会话时签发**包房级凭证**（不绑定会话）；网关重放的顾客点单可使用 `g:` 幂等键 | `gateway/internal/app/ops.go`、`localauth.go`、`internal/pos/guestops.go`；`moozu-module-app` `CustomerRoomService`；`moozu-module-edge` `EdgeStoreOpsReplayer` | — | **已控制（G2）**，见二.6：点单页为不含数据的静态页（CSP 只允许同源请求、`no-store`、`no-referrer`），凭证放 URL 片段（不进服务器日志）、页面读后即从地址栏清掉；菜单 / 已点接口要求凭证；包房级凭证只对"断网期间本地开台、云端还不知道"的会话有效且签发时间不早于开台 − 2 分钟、有效期 4 小时（可配）；桌贴码只在断网、本房在消费时换凭证，凭证绑定本次本地会话、2 小时、结账即失效；网关 `g:` 键只接受渠道 GUEST、格式 `g:<会话|L>:<客户端键>` 且会话号须与命令会话一致。剩余风险：拍下桌贴码 / 包房码的人在**断网期间连上店内 Wi-Fi**可给该包房当前消费加单（出品送到该包房、账单可见，结账时可发现）——评估可接受 |
 | S15 | 中 | **G3 出品单经网关打印、断网呼叫新增暴露面**（2026-12-11 自查）：网关新增免本地口令的 `POST /local/guest/call`（顾客断网呼叫）；`GET /admin-api/service/call/active` 断网时返回网关本地未完成呼叫（与 E3 既有 `/admin-api/*` 离线处理一样不校验员工令牌）；云端经设备通道向网关下发 `svc.ticket`（出品单内容），网关上行 `svc.ticket.done` 确认 | `gateway/internal/pos/guestops.go` `GuestCall`、`tickets.go`、`internal/app/ops.go`、`localauth.go`；`moozu-module-device` `GatewaySvcTicketPrinter` | — | **已控制（G3）**，见二.7：断网呼叫凭证与点单完全相同（会话 / 包房级 / 店内码凭证，只能呼叫凭证里的包房、只在断网时受理）；同房同类型 60 秒（可配）内与未完成的呼叫合并、合并不再打印，备注截断 200 字；出品单事件只发给本门店最近在线的网关（设备通道一机一密钥签名），网关只认发给自己的事件并按消息 ID + 点单键双重幂等，确认事件只能把 `svct-` 任务号的待出品单标记已打印。剩余风险：店内网段上的人断网时可读网关的未完成呼叫列表（包房号、呼叫类型、备注），与 E3 的离线看板同级——店内 Wi-Fi 应与收银 / 设备网段隔离（同 S14）|
 | S16 | **严重** | **店内 Wi-Fi 匿名借用店长身份**（2026-12-22 复盘发现）：合并 E2 与 E3 时把网关 `/admin-api/*` 整段设为免口令，而网关对空令牌会改用自己配置的店长令牌转发——任何连上店内 Wi-Fi 的人不登录就能派钟、上下钟、代下单、完成呼叫；断网时同样不校验（S15 遗留项） | `gateway/internal/app/localauth.go`、`gateway/internal/cloud/cloud.go` `CallAs` | `staffauth_test.go` 复现 | **已修**：员工接口必须带本地口令或云端认可的员工令牌（在线核对、每 10 分钟复核，只存摘要；断网只认 24 小时内验过的），技师接口必须带令牌。遗留：断网时不区分员工之间的具体权限 |
+| S17 | 中 | **H2 员工断网页新增暴露面**（2026-12-22 自查）：网关新增免本地口令的 `GET /staff/`（静态页）、`GET /local/staff/time`，以及凭员工断网凭证的 `/local/staff/*`（开台、点单、收现金、钟房、呼叫） | `gateway/internal/app/staff.go`、`internal/staffpass/`、`localauth.go`；`moozu-module-device` `GatewayStaffPassService` | — | **已控制（H2）**，见二.9；残留：同网段主动冒充网关、停用员工的凭证最长 12 小时内断网仍可用 |
 | L1 | 低 | 幂等键重放只按键返回已有记录，不校验请求内容（同店员工误用同一键会拿到别的账单的收款记录，金额不会重复入账） | `BillService.java:294,383` 等 | — | 建议：重放时比对 billId / 金额，不一致返回 IDEMPOTENCY_CONFLICT |
 | L2 | 低 | 设备 / 播放盒签名不含查询串（只签方法 + 路径 + 请求体） | `DeviceAuthenticator.java:94`、`DeviceSignatureVerifier.java:62` | — | 建议：协议下个版本把查询串纳入签名（两端同时改） |
 | L3 | 低 | 手表 / 播放盒外壳的设置页 `exported=true`（为 adb 批量装机），同机其它应用可改服务器地址；`usesCleartextTraffic=true` | `watch-shell/app/src/main/AndroidManifest.xml:45`、`playerbox-shell/...:47` | — | 建议：设置页加 `android:permission`（只允许 shell / 同签名），量产设备走 MDM；门店内网也尽量 HTTPS |
@@ -57,6 +58,13 @@
    - 云端新增 `GET /edge/sync/snapshot`：须 `edge:gateway:sync` 权限 + 网关签名 + 当前租约令牌，受租户 / 门店隔离；返回未结会话与已发布规则，不含密钥、手机号。网关本地库因此多了会员编号与等级（无姓名手机）。
    - 网关新增 `GET /pos/estimate`：在需要本地口令的接口里，没有新增免登录路径。
    - 网关能让云端按"店内实收"改账单应收（差额写明细）：只在离线重放里、须签名与租约，差额必进每日对账与高等级异常事件；持有网关共享密钥与员工令牌的人本来就能上传现金收款命令。
+
+9. **员工断网页新增暴露面**（H2，2026-12-22 自查）：
+   - 凭证由云端用本店网关设备密钥派生的子密钥签发，限本租户 / 本店 / 本网关，只含签发时的权限；签发接口须登录且有本店权限。
+   - 签名密钥 `key` 从不发给网关，每次请求单独签名（方法、路径、时间、随机数、请求体摘要）：嗅探到凭证、原样重放、篡改请求体均拒绝（端到端已测）；顾客凭证不能冒充员工。
+   - 每个接口在网关检查权限，技师只能动自己的钟；操作不借用网关的店长令牌，命令带操作人，云端按本人记账。
+   - 页面 CSP 不允许内联脚本、`no-store`；凭证与 key 走 URL 片段并立即清除；返回地址只认签发时的来源；退出登录清除凭证。Service Worker 不缓存业务接口和业务页面。
+   - 残留风险：① 网关是 http，同一网络里主动冒充网关的人可以改写页面，员工设备必须与顾客 Wi-Fi 分开；② 断网时网关不知道员工已停用，凭证最长 12 小时后失效（可调小 `moozu.device.staff-pass-ttl-minutes`）；③ 凭证存在浏览器本地，共用电脑要退出登录。
 
 ## 三、已核对、未发现问题的部分
 
