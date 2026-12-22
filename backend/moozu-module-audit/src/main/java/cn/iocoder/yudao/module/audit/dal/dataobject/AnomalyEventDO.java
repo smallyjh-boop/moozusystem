@@ -21,6 +21,10 @@ public class AnomalyEventDO extends StoreBaseDO {
     public static final String POWER_NO_SESSION = "POWER_NO_SESSION";
     public static final String CLOCK_NOT_BILLED = "CLOCK_NOT_BILLED";
     public static final String SONG_NO_SESSION = "SONG_NO_SESSION";
+    /** 断网收银重放：店内金额与云端不一致（已按店内实收入账） */
+    public static final String OFFLINE_MISMATCH = "OFFLINE_MISMATCH";
+    /** 断网期间的操作恢复后被云端拒绝（没有入账，需人工处理） */
+    public static final String OFFLINE_REJECTED = "OFFLINE_REJECTED";
 
     public static final String LOW = "LOW";
     public static final String MEDIUM = "MEDIUM";

@@ -264,7 +264,7 @@ func (a *App) staffState(c *staffCall) (any, error) {
 	out := map[string]any{
 		"me":     map[string]any{"userId": ps.UserID, "name": ps.Name, "perms": ps.Perms, "technicianId": ps.TechnicianID, "expiresAtMs": ps.ExpiresAtMs},
 		"store":  a.pos.StoreInfo(),
-		"online": a.cloud.Online(), "pending": pending, "rejected": rejected, "leaseEnabled": a.pos.LeaseEnabled(),
+		"online": a.cloud.Reachable(), "pending": pending, "rejected": rejected, "leaseEnabled": a.pos.LeaseEnabled(),
 		"nowMs": a.clock.NowMs(), "returnOrigin": ps.ReturnOrigin,
 	}
 	money := ps.Can(staffpass.PermView) || ps.Can(staffpass.PermSettle)

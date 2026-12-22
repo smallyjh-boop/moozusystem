@@ -96,6 +96,9 @@ public class TemplateAiReportGenerator implements AiReportGenerator {
         if (types.contains(AnomalyEventDO.CLOCK_NOT_BILLED)) {
             suggestions.add("核对技师钟单与账单：已下钟但未入账（或被冲销）的钟需补录或说明原因");
         }
+        if (types.contains(AnomalyEventDO.OFFLINE_MISMATCH) || types.contains(AnomalyEventDO.OFFLINE_REJECTED)) {
+            suggestions.add("核对断网期间的收银单：店内金额与云端不一致或未能补录的，请对照现金与小票处理");
+        }
         if (types.contains(AnomalyEventDO.SONG_NO_SESSION)) {
             suggestions.add("关注有点歌却被误开台取消的包房，取消前应确认未实际使用");
         }

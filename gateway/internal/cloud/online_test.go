@@ -32,27 +32,21 @@ func TestOnlineTracksRealReachability(t *testing.T) {
 	defer srv.Close()
 	c := New(srv.URL, "1", "2", clock.New(), 50*time.Millisecond)
 	call := func() error { _, _, err := c.Call("GET", "/x", false, "", nil); return err }
-	if !c.Online() || call() != nil || !c.Online() {
+	if !c.Reachable() || call() != nil || !c.Reachable() {
 		t.Fatal("正常时在线")
 	}
 	for _, want := range []string{"502", "slow"} {
 		set(want)
-		if err := call(); !errors.Is(err, ErrOffline) || c.Online() || !c.NetUp() {
-			t.Fatalf("%s 应判为断网：%v online=%v", want, err, c.Online())
+		if err := call(); !errors.Is(err, ErrOffline) || c.Reachable() || !c.NetUp() {
+			t.Fatalf("%s 应判为断网：%v online=%v", want, err, c.Reachable())
 		}
 		set("ok")
-		if call() != nil || !c.Online() {
+		if call() != nil || !c.Reachable() {
 			t.Fatal("成功一次即恢复")
 		}
 	}
 	set("biz")
-	if err := call(); Code(err) != 403 || !c.Online() {
+	if err := call(); Code(err) != 403 || !c.Reachable() {
 		t.Fatalf("业务错误不是断网：%v", err)
-	}
-	// 断网前发出的长请求在恢复之后才超时：不把状态改回断网
-	started := int64(0)
-	_ = c.offline(started)
-	if !c.Online() {
-		t.Fatal("过时的失败不算")
 	}
 }

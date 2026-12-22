@@ -14,6 +14,7 @@ import cn.iocoder.yudao.module.device.dal.dataobject.DevicePowerIntervalDO;
 import cn.iocoder.yudao.module.device.dal.mysql.DeviceMapper;
 import cn.iocoder.yudao.module.device.enums.DeviceType;
 import cn.iocoder.yudao.module.device.service.DevicePowerService;
+import cn.iocoder.yudao.module.edge.service.EdgeSyncService;
 import cn.iocoder.yudao.module.karaoke.dal.dataobject.KaraokePlayRecordDO;
 import cn.iocoder.yudao.module.karaoke.dal.mysql.KaraokePlayRecordMapper;
 import cn.iocoder.yudao.module.store.dal.dataobject.StoreDO;
@@ -45,6 +46,7 @@ import static cn.iocoder.yudao.module.audit.enums.AuditErrorCodes.ANOMALY_STATUS
  *     <li>包房有通电无会话：通电区间中不被任何占用段覆盖的时长超过阈值</li>
  *     <li>钟单 vs 账单服务明细：已下钟的钟单没有账单明细，或明细已被冲销</li>
  *     <li>点歌记录有歌但无有效开台：会话不存在 / 已误开台取消，或点歌时间在开台前 / 关台后</li>
+ *     <li>断网收银重放：店内金额与云端不一致、离线命令被拒绝（重放后立即登记，见 {@link EdgeReplayIssueListener}）</li>
  * </ol>
  * 结果写异常事件（等级、证据、处理状态），去重键 = 类型 + 对象；重跑只更新证据，不改处理状态。
  */
@@ -72,6 +74,8 @@ public class AnomalyDetectionService {
     private ClockOrderMapper auditClockOrderMapper;
     @Resource
     private KaraokePlayRecordMapper auditPlayRecordMapper;
+    @Resource
+    private EdgeSyncService auditEdgeSyncService;
 
     /** 本次核对结果 */
     public record RunResult(LocalDate businessDate, int sessionsChecked, int powerIntervalsChecked, int clockOrdersChecked,
@@ -99,6 +103,7 @@ public class AnomalyDetectionService {
         int intervals = checkPowerWithoutSession(businessDate, noSessionMinutes, highMinutes, now, horizon);
         int orders = checkClockOrders(businessDate, now);
         int songs = checkSongs(businessDate, songGrace, now);
+        checkOfflineReplay(businessDate, now);
         return new RunResult(businessDate, sessionsChecked, intervals, orders, songs,
                 anomalyEventMapper.selectListByBusinessDate(businessDate, null, null));
     }
@@ -262,6 +267,35 @@ public class AnomalyDetectionService {
                     e.getKey(), String.format("点歌 %d 首但无有效开台：%s", bad.size(), reason), evidence, 0, 0, now);
         }
         return records.size();
+    }
+
+    // ==================== 5. 断网收银重放 ====================
+
+    /** 断网重放后需要店长核实的命令 → 异常事件（可单独调用、幂等） */
+    public void checkOfflineReplay(LocalDate businessDate) {
+        checkOfflineReplay(businessDate, auditClock.nowUtc());
+    }
+
+    private void checkOfflineReplay(LocalDate businessDate, LocalDateTime now) {
+        for (EdgeSyncService.ReplayIssue i : auditEdgeSyncService.replayIssues(businessDate)) {
+            List<RoomOccupancyDO> segments = i.sessionId() == null ? List.of()
+                    : auditOccupancyMapper.selectListBySessions(List.of(i.sessionId()));
+            Long room = segments.isEmpty() ? null : segments.get(segments.size() - 1).getRoomId();
+            long amount = i.cash() > 0 ? i.cash() : Math.abs(i.diff());
+            String title = i.cash() > 0 ? "断网时已收现金 " + i.cash() + " 未能入账"
+                    : i.rejected() ? "断网时的操作未能补录（" + i.commandType() + "）"
+                    : "断网收银金额与云端不一致（" + i.commandType() + "）";
+            Map<String, Object> evidence = new LinkedHashMap<>();
+            evidence.put("commandLogId", i.logId());
+            evidence.put("commandType", i.commandType());
+            evidence.put("occurredAtUtc", String.valueOf(i.occurredAtUtc()));
+            evidence.put("cashNotBooked", i.cash());
+            evidence.put("storeMinusCloud", i.diff());
+            evidence.put("message", i.msg());
+            upsert(businessDate, i.rejected() ? AnomalyEventDO.OFFLINE_REJECTED : AnomalyEventDO.OFFLINE_MISMATCH,
+                    i.rejected() && i.cash() == 0 ? AnomalyEventDO.MEDIUM : AnomalyEventDO.HIGH, room, i.sessionId(),
+                    "EDGE_COMMAND", i.logId(), title + "：" + i.msg(), evidence, amount, 0, now);
+        }
     }
 
     // ==================== 写入 / 处理 ====================

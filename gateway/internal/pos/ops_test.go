@@ -44,7 +44,7 @@ func TestOfflineClockAndServiceReplay(t *testing.T) {
 	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
 	l := lease.New(c, time.Second, t.Logf)
 	rm := relay.NewManager(db, nil)
-	p := New(db, c, clk, l, rm, Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}}, DefaultPerHour: 0}, t.Logf)
+	p := New(db, c, clk, l, rm, Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}}, DefaultPerHour: 0}, t.Logf)
 	bar, clockPr := &memPrinter{}, &memPrinter{}
 	p.SetOps(OpsOptions{RequireCustomerConfirm: true, TicketPrinter: "bar", ClockPrinter: "clk",
 		ConfirmURL: "http://gw/local/clock/confirm?token="}, map[string]printer.Driver{"bar": bar, "clk": clockPr})
@@ -179,7 +179,7 @@ func TestOfflineTechIdentity(t *testing.T) {
 	clk := clock.New()
 	c := cloud.New("http://127.0.0.1:1", "1", "2", clk, time.Second)
 	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
-	p := New(db, c, clk, lease.New(c, time.Second, t.Logf), relay.NewManager(db, nil), Options{Rooms: []Room{{ID: 1, RoomType: "KTV"}}}, t.Logf)
+	p := New(db, c, clk, lease.New(c, time.Second, t.Logf), relay.NewManager(db, nil), Options{AllowPlaceholder: true, Rooms: []Room{{ID: 1, RoomType: "KTV"}}}, t.Logf)
 	c.SetNetUp(false)
 	p.saveCatalog("clock.items", json.RawMessage(`[{"id":501,"name":"足疗","price":100,"durationMinutes":60,"status":0}]`))
 	_, _ = db.Exec(`INSERT INTO tech_rotation(technician_id, tech_no, work_status, queue_at_ms, skills) VALUES (21,'21','IDLE',1,'[501]'),(22,'22','IDLE',2,'[501]')`)

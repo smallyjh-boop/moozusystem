@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"moozu/gateway/internal/cloud"
@@ -107,30 +106,37 @@ func (p *POS) newOpCommand(typ, key string, offline bool, s *opSession) *cmdlog.
 
 // ==================== 会话 ====================
 
-// opSession 钟房 / 点单引用的会话：本地会话（经网关开台）或只知道云端编号的会话
+// opSession 钟房 / 点单引用的会话：本地会话（经网关开台，或从云端镜像），或只知道云端编号的会话
 type opSession struct {
-	Ref     string // 本地会话引用（= 云端开台幂等键）；只知道云端编号时为空
+	Ref     string // 本地会话引用（开台幂等键，或镜像会话的 c<云端编号>）；还没镜像、只知道云端编号时为空
 	CloudID int64
 	RoomID  int64
 	Open    bool
 }
 
-// findSession 按本地引用或云端编号找会话；都没有返回 nil
+// findSession 按本地引用或云端编号找会话（并入的会话返回主会话）；都没有返回 nil
 func (p *POS) findSession(q queryer, ref string, cloudID int64) *opSession {
+	return findSessionTx(q, ref, cloudID)
+}
+
+func findSessionTx(q queryer, ref string, cloudID int64) *opSession {
+	const cols = `SELECT ref, cloud_id, room_id, status FROM sessions WHERE `
 	var s opSession
 	var cid sql.NullInt64
 	var status string
-	var err error
-	if ref != "" {
-		err = q.QueryRow(`SELECT ref, cloud_id, room_id, status FROM sessions WHERE ref=?`, ref).Scan(&s.Ref, &cid, &s.RoomID, &status)
-	} else if cloudID != 0 {
-		err = q.QueryRow(`SELECT ref, cloud_id, room_id, status FROM sessions WHERE cloud_id=?`, cloudID).Scan(&s.Ref, &cid, &s.RoomID, &status)
-	} else {
-		return nil
+	scan := func(where string, arg any) bool {
+		return q.QueryRow(cols+where, arg).Scan(&s.Ref, &cid, &s.RoomID, &status) == nil
 	}
-	if err != nil {
+	found := false
+	switch {
+	case ref != "":
+		found = scan(`ref=?`, ref)
+	case cloudID != 0:
+		found = scan(`ref=(SELECT session_ref FROM session_merged WHERE cloud_id=?)`, cloudID) || scan(`cloud_id=?`, cloudID)
+	}
+	if !found {
 		if cloudID != 0 {
-			return &opSession{CloudID: cloudID, Open: true} // 不是经本网关开台的会话：只能在线操作（离线时云端重放按编号定位）
+			return &opSession{CloudID: cloudID, Open: true} // 还没镜像到本地的会话：只能在线操作
 		}
 		return nil
 	}
@@ -140,8 +146,8 @@ func (p *POS) findSession(q queryer, ref string, cloudID int64) *opSession {
 }
 
 func (p *POS) sessionByRoom(roomID int64) *opSession {
-	var ref string
-	if err := p.db.QueryRow(`SELECT ref FROM sessions WHERE room_id=? AND status='OPEN'`, roomID).Scan(&ref); err != nil {
+	ref := p.roomSession(roomID, `'OPEN'`)
+	if ref == "" {
 		return nil
 	}
 	return p.findSession(p.db, ref, 0)
@@ -149,15 +155,23 @@ func (p *POS) sessionByRoom(roomID int64) *opSession {
 
 // ==================== 目录缓存 ====================
 
+const upsertCatalog = `INSERT INTO catalog(kind, payload, fetched_at_ms) VALUES(?,?,?)
+	ON CONFLICT(kind) DO UPDATE SET payload=excluded.payload, fetched_at_ms=excluded.fetched_at_ms`
+
 func (p *POS) saveCatalog(kind string, payload json.RawMessage) {
-	_, _ = p.db.Exec(`INSERT INTO catalog(kind, payload, fetched_at_ms) VALUES(?,?,?)
-		ON CONFLICT(kind) DO UPDATE SET payload=excluded.payload, fetched_at_ms=excluded.fetched_at_ms`,
-		kind, string(payload), p.clock.NowMs())
+	_, _ = p.db.Exec(upsertCatalog, kind, string(payload), p.clock.NowMs())
 }
 
-func (p *POS) loadCatalog(kind string, v any) bool {
+func saveCatalogTx(tx *sql.Tx, kind string, payload json.RawMessage, atMs int64) error {
+	_, err := tx.Exec(upsertCatalog, kind, string(payload), atMs)
+	return err
+}
+
+func (p *POS) loadCatalog(kind string, v any) bool { return loadCatalogFrom(p.db, kind, v) }
+
+func loadCatalogFrom(q queryer, kind string, v any) bool {
 	var s string
-	if p.db.QueryRow(`SELECT payload FROM catalog WHERE kind=?`, kind).Scan(&s) != nil {
+	if q.QueryRow(`SELECT payload FROM catalog WHERE kind=?`, kind).Scan(&s) != nil {
 		return false
 	}
 	return json.Unmarshal([]byte(s), v) == nil
@@ -232,22 +246,38 @@ func (p *POS) sku(id int64) (*menuSku, bool) {
 }
 
 // RefreshFromCloud 在线且没有待重放命令时：拉取目录（服务项目、技师与技能、排钟看板、菜单），
-// 并把云端未结会话上不是经网关写入的明细（顾客 4G 扫码点单等）、云端已确认的加钟镜像到本地，离线结账时应收才完整。
-func (p *POS) RefreshFromCloud() {
+// 并镜像本店全部未结会话与计价配置（mirror.go）。网络一断就停下，不让后面的请求逐个等超时、占着锁。
+// 返回 false = 还没取得租约（刚启动），调用方应尽快重试，不等下一个周期。
+func (p *POS) RefreshFromCloud() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.canForward() {
-		return
+		return true
 	}
+	if p.lease != nil && !p.lease.Have() {
+		return false
+	}
+	offline := false
 	get := func(path string) json.RawMessage {
-		if !p.cloud.Online() {
-			return nil // 拉取途中断网：不再逐个等超时（持锁，会卡住收银）
+		if offline {
+			return nil
 		}
 		data, err := p.forwardAs("", "GET", path, nil)
 		if err != nil {
+			offline = errors.Is(err, cloud.ErrOffline)
 			return nil
 		}
 		return data
+	}
+	// 会话镜像放最前：断网结账最依赖它；钟单先镜像，排钟看板才能对上"正在做的钟"
+	if err := p.mirrorCloud(); err != nil {
+		if err.Error() != p.mirrorErr {
+			p.log("镜像云端会话失败：%v", err)
+		}
+		p.mirrorErr = err.Error()
+		offline = errors.Is(err, cloud.ErrOffline)
+	} else {
+		p.mirrorErr = ""
 	}
 	if d := get("/clock/item/list"); d != nil {
 		p.saveCatalog("clock.items", d)
@@ -292,87 +322,8 @@ func (p *POS) RefreshFromCloud() {
 	if d := get("/service/store-menu"); d != nil {
 		p.saveCatalog("service.menu", d)
 	}
-	p.mirrorOpenSessions(get)
 	p.mirrorPendingExtensions(get)
-}
-
-// mirrorOpenSessions 云端未结会话上本地没有的明细（按幂等键比对）补成镜像行
-func (p *POS) mirrorOpenSessions(get func(string) json.RawMessage) {
-	rows, err := p.db.Query(`SELECT ref, cloud_id FROM sessions WHERE status='OPEN' AND cloud_id IS NOT NULL`)
-	if err != nil {
-		return
-	}
-	type pair struct {
-		ref string
-		id  int64
-	}
-	var open []pair
-	for rows.Next() {
-		var x pair
-		if rows.Scan(&x.ref, &x.id) == nil {
-			open = append(open, x)
-		}
-	}
-	rows.Close()
-	for _, s := range open {
-		d := get(fmt.Sprintf("/trade/session/get?id=%d", s.id))
-		var detail struct {
-			Items []struct {
-				ID             cloud.FlexInt `json:"id"`
-				ItemType       string        `json:"itemType"`
-				Name           string        `json:"name"`
-				Quantity       int           `json:"quantity"`
-				UnitPrice      int64         `json:"unitPrice"`
-				Amount         int64         `json:"amount"`
-				IdempotencyKey string        `json:"idempotencyKey"`
-				CreatedAtUtc   int64         `json:"createdAtUtc"`
-			} `json:"items"`
-		}
-		if d == nil || json.Unmarshal(d, &detail) != nil {
-			continue
-		}
-		for _, it := range detail.Items {
-			key := it.IdempotencyKey
-			if key == "" {
-				key = "cloud:" + strconv.FormatInt(int64(it.ID), 10)
-			}
-			res, err := p.db.Exec(`INSERT OR IGNORE INTO items(key, session_ref, item_type, name, quantity, unit_price, amount, at_ms, offline)
-				VALUES(?,?,?,?,?,?,?,?,0)`, key, s.ref, it.ItemType, it.Name, it.Quantity, it.UnitPrice, it.Amount, it.CreatedAtUtc)
-			if err == nil {
-				if n, _ := res.RowsAffected(); n > 0 {
-					p.log("镜像云端明细：会话 %s %s %d（%s）", s.ref, it.Name, it.Amount, key)
-				}
-			}
-		}
-		p.mirrorSvcOrders(get, s.ref, s.id)
-	}
-}
-
-// mirrorSvcOrders 云端该会话的点单（含顾客 4G 扫码点单）按云端幂等键镜像到本地 svc_orders（G2）：
-// 顾客在线点单其实已成功（只是超时）、随后门店断网又经网关用同一幂等键下单时，网关按键识别为重复，不再记账、不再打印
-func (p *POS) mirrorSvcOrders(get func(string) json.RawMessage, ref string, cloudSession int64) {
-	d := get(fmt.Sprintf("/service/order/list-by-session?sessionId=%d", cloudSession))
-	var list []struct {
-		Order struct {
-			ID             cloud.FlexInt `json:"id"`
-			IdempotencyKey string        `json:"idempotencyKey"`
-			Channel        string        `json:"channel"`
-			TotalAmount    int64         `json:"totalAmount"`
-			RoomID         cloud.FlexInt `json:"roomId"`
-		} `json:"order"`
-		Lines json.RawMessage `json:"lines"`
-	}
-	if d == nil || json.Unmarshal(d, &list) != nil {
-		return
-	}
-	for _, o := range list {
-		if o.Order.IdempotencyKey == "" {
-			continue
-		}
-		_, _ = p.db.Exec(`INSERT OR IGNORE INTO svc_orders(key, cloud_id, session_ref, cloud_session_id, room_id, channel, total, lines, remark, at_ms, offline)
-			VALUES(?,?,?,?,?,?,?,?,NULL,?,0)`, o.Order.IdempotencyKey, int64(o.Order.ID), ref, cloudSession, nullInt(int64(o.Order.RoomID)),
-			o.Order.Channel, o.Order.TotalAmount, string(o.Lines), p.clock.NowMs())
-	}
+	return true
 }
 
 // mirrorPendingExtensions 本地待确认的加钟：顾客在线（4G）确认后云端已生效，镜像到本地钟单

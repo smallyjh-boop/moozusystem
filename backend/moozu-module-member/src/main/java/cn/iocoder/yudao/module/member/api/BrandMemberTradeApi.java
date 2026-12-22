@@ -11,6 +11,9 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.member.enums.MemberErrorCodes.*;
@@ -48,14 +51,30 @@ public class BrandMemberTradeApi {
         if (memberId == null) {
             return MemberPricing.NONE;
         }
-        BrandMemberDO member = memberService.getMember(memberId);
+        return evaluate(memberId, memberService.getMember(memberId), storeId, null);
+    }
+
+    /** {@link #pricing} 的批量版（门店网关会话快照用）：一次查会员、一次查通用范围配置。返回会员编号 → 计价身份 */
+    public Map<Long, MemberPricing> pricingAll(Collection<Long> memberIds, Long storeId) {
+        if (memberIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BrandMemberDO> found = new HashMap<>();
+        memberService.getMembers(memberIds).forEach(m -> found.put(m.getId(), m));
+        MemberScope scope = scope();
+        Map<Long, MemberPricing> result = new HashMap<>();
+        memberIds.forEach(id -> result.put(id, evaluate(id, found.get(id), storeId, scope)));
+        return result;
+    }
+
+    private MemberPricing evaluate(Long memberId, BrandMemberDO member, Long storeId, MemberScope scope) {
         if (member == null) {
             return new MemberPricing(memberId, false, "", "NOT_FOUND");
         }
         if (member.getStatus() != BrandMemberDO.STATUS_NORMAL) {
             return new MemberPricing(memberId, false, "", "DISABLED");
         }
-        if (!scope().allows(member.getHomeStoreId(), storeId)) {
+        if (!(scope != null ? scope : scope()).allows(member.getHomeStoreId(), storeId)) {
             return new MemberPricing(memberId, false, "", "OUT_OF_SCOPE");
         }
         return new MemberPricing(memberId, true, member.getLevelCode() == null ? "" : member.getLevelCode(), "OK");

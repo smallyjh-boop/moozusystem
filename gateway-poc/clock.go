@@ -65,7 +65,7 @@ func NewUUIDv7(ms int64) string {
 }
 
 // RoomFee 房费（与云端占位实现一致）：分钟向下取整，金额 = 每小时单价 × 分钟 / 60，四舍五入。
-// 正式实现：云端与网关执行同一份 CEL 规则（rules-poc/go）。
+// 正式实现：云端与网关执行同一份 CEL 规则（正式网关 gateway/internal/rules）。
 func RoomFee(perHour, startMs, endMs int64) int64 {
 	minutes := (endMs - startMs) / 60000
 	if minutes < 0 {

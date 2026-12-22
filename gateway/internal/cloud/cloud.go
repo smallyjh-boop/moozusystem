@@ -60,42 +60,41 @@ type Client struct {
 	EdgeSecret   string
 	Clock        *clock.Clock
 	HTTP         *http.Client
-	// PollHTTP 设备通道长轮询用的 HTTP 客户端（超时要长于轮询等待）；nil 用 HTTP
+	// PollHTTP 设备通道长轮询用的 HTTP 客户端（超时要长于轮询等待，否则空闲时每次都超时）；nil 用 HTTP
 	PollHTTP *http.Client
 	netUp    atomic.Bool
-	// down 最近一次请求网络不通；lastOK 最近一次请求成功的时刻（纳秒，单调时间换算）
-	down   atomic.Bool
-	lastOK atomic.Int64
-	born   time.Time
+	// failedAt 最近一次连不上云端的时刻（start 起的纳秒，0 = 最近一次请求是通的），见 Reachable
+	failedAt atomic.Int64
+	start    time.Time
+	lastOKMs atomic.Int64
 }
 
+// unreachableFor 连不上云端后，多久内收银 / 钟房操作不再先等一次超时、直接按断网处理。
+// 期间租约心跳照常探测，任何一次请求成功立即恢复；没有心跳（未启用租约）时到期后重新尝试
+const unreachableFor = 30 * time.Second
+
 func New(base, tenant, store string, clk *clock.Clock, timeout time.Duration) *Client {
-	c := &Client{Base: strings.TrimRight(base, "/"), Tenant: tenant, Store: store, Clock: clk,
-		HTTP: &http.Client{Timeout: timeout}, born: time.Now()}
+	c := &Client{Base: strings.TrimRight(base, "/"), Tenant: tenant, Store: store, Clock: clk, start: time.Now(),
+		HTTP: &http.Client{Timeout: timeout}}
 	c.netUp.Store(true)
 	return c
 }
 
 // SetNetUp 演练用：模拟断网 / 恢复
-func (c *Client) SetNetUp(up bool) {
-	c.netUp.Store(up)
-	c.down.Store(false)
-}
+func (c *Client) SetNetUp(up bool) { c.netUp.Store(up) }
+func (c *Client) NetUp() bool      { return c.netUp.Load() }
 
-// NetUp 演练开关（"网线"是否插着）；真实网络是否通用 Online
-func (c *Client) NetUp() bool { return c.netUp.Load() }
-
-// Online 能否连上云端：开关打开，且最近一次请求不是网络不通。真断网时第一次失败后立即按断网处理，
-// 不再让每个操作都等满超时；租约心跳 / 设备通道持续尝试，成功一次即恢复
-func (c *Client) Online() bool { return c.netUp.Load() && !c.down.Load() }
-
-// offline 记下网络不通；请求发出之后别的请求成功过（例如断网前发出的长轮询这时才超时），不算
-func (c *Client) offline(startedAt int64) error {
-	if c.lastOK.Load() <= startedAt {
-		c.down.Store(true)
+// Reachable 现在值不值得先试云端：真实断网时每个请求都要等到超时，柜台不能每次操作都等
+func (c *Client) Reachable() bool {
+	if !c.netUp.Load() {
+		return false
 	}
-	return ErrOffline
+	at := c.failedAt.Load()
+	return at == 0 || time.Since(c.start)-time.Duration(at) > unreachableFor
 }
+
+// LastOKMs 最近一次与云端通信成功的时间（网关估算的云端毫秒；0 = 启动后还没通过）
+func (c *Client) LastOKMs() int64 { return c.lastOKMs.Load() }
 
 // EdgeSign 与后端 GatewayAuthenticator.sign 同一算法（租约接口）
 func EdgeSign(secret, gatewayID, storeID, leaseToken string, tsMs int64, method, uri string) string {
@@ -148,7 +147,12 @@ func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken 
 		h["X-Lease-Token"] = leaseToken
 		h["X-Gateway-Sign"] = EdgeSign(c.EdgeSecret, c.DeviceCode, c.Store, leaseToken, ts, method, u.Path)
 	}
-	return c.do(c.HTTP, method, full, data, h)
+	raw, rtt, err := c.do(c.HTTP, method, full, data, h)
+	// 只看交易 / 租约请求：设备长轮询的超时不代表断网
+	if errors.Is(err, ErrOffline) && c.netUp.Load() {
+		c.failedAt.Store(int64(time.Since(c.start)) + 1)
+	}
+	return raw, rtt, err
 }
 
 // Device 设备通道接口（POST /admin-api/device/channel/{path}），一机一密钥签名
@@ -199,15 +203,19 @@ func (c *Client) do(hc *http.Client, method, full string, data []byte, headers m
 		req.Header.Set(k, v)
 	}
 	start := time.Now()
-	startedAt := int64(start.Sub(c.born))
 	resp, err := hc.Do(req)
 	rtt := time.Since(start)
 	if err != nil {
-		return nil, rtt, c.offline(startedAt)
+		return nil, rtt, ErrOffline
 	}
 	defer resp.Body.Close()
 	if !c.netUp.Load() {
 		// 请求进行中被"拔网线"：按断网处理，结果丢弃（幂等键保证重发安全）
+		return nil, rtt, ErrOffline
+	}
+	if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable ||
+		resp.StatusCode == http.StatusGatewayTimeout {
+		// 反向代理还在、后端连不上：对门店来说与断网相同（幂等键保证重发安全）
 		return nil, rtt, ErrOffline
 	}
 	var r struct {
@@ -216,11 +224,11 @@ func (c *Client) do(hc *http.Client, method, full string, data []byte, headers m
 		Msg  string          `json:"msg"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		// 不是云端的应答：代理返回的 502–504 页面、上网认证页、应答中途断线，都按网络不通处理（写操作带幂等键，重放安全）
-		return nil, rtt, c.offline(startedAt)
+		// 不是云端的应答（上网认证页、应答中途断线等）：按网络不通处理
+		return nil, rtt, ErrOffline
 	}
-	c.lastOK.Store(int64(time.Since(c.born)))
-	c.down.Store(false)
+	c.failedAt.Store(0)
+	c.lastOKMs.Store(c.Clock.NowMs())
 	if r.Code != 0 {
 		return nil, rtt, &Error{Code: r.Code, Msg: r.Msg}
 	}

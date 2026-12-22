@@ -71,7 +71,7 @@ func (p *POS) place(bearer string, s *opSession, r PlaceReq, channel string) (an
 		return nil, err
 	}
 	if s.Ref == "" {
-		return nil, perr(409, "该会话不是经本网关开台的，断网时不能点单")
+		return nil, perr(409, "该会话断网前没有同步到网关，断网时不能点单")
 	}
 	if st, err := loadSession(p.db, s.Ref); err != nil || st.Status != "OPEN" {
 		return nil, perr(409, "账单已结账，不能再点单")
@@ -250,7 +250,7 @@ func (p *POS) SvcCallCreate(bearer string, r CallReq) (any, error) {
 		return nil, err
 	}
 	if s.Ref == "" {
-		return nil, perr(409, "该会话不是经本网关开台的，断网时不能登记呼叫")
+		return nil, perr(409, "该会话断网前没有同步到网关，断网时不能登记呼叫")
 	}
 	var existing string
 	if p.db.QueryRow(`SELECT ref FROM svc_calls WHERE session_ref=? AND call_type=? AND status IN ('PENDING','ACCEPTED')`,

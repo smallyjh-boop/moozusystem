@@ -1,7 +1,7 @@
 # 交接记录（每次会话结束更新，下次新会话只读这里）
 
 ## 最后更新
-2026-12-11
+2026-12-22
 
 ## 当前状态
 - 已完成：
@@ -355,12 +355,22 @@
   - 验收（48096 / moozu_g3 / Redis 10，`DRILL_PORT=48096 DRILL_DB=moozu_g3 DRILL_REDIS_DB=10 DRILL_CUSTOMER_FRESH_MS=5000 start_offline_drill_server.sh`，`JDK_JAVA_OPTIONS=-Xmx1536m`）：`offline_clock_service_e2e.py` 86 项（+18：在线点单出品单经网关打印并确认、dup-online 只打一张、断网瞬间在线已成功的 late-online 转网关下单网关先打 → 恢复后云端重发到达被跳过（`printed_tickets` LOCAL / skipped=1）、打印机上只一张、云端只一张点单与一张出品单；断网呼叫无凭证 401 / 别房 403 / 登记 / 连按合并 / 呼叫单打印一次 / 员工经网关列表看到 / 完成 / 恢复后云端 GUEST 呼叫一条、重复上传不变）；`app_e2e.py` 87、`service_e2e.py` 69 回归通过；小程序 `i18n:check`、`type-check`、`build:h5`、`build:mp-weixin` 通过，`smoke/offline-order-smoke.cjs` 16 项（+6 呼叫）
   - 合并注意：① 设备模块 pom 新增依赖包房服务模块 ② 门店登记了网关时，云端所有新点单的出品单都会下发网关打印、确认前保持 PENDING（任务号 svct-），没网关的门店行为不变 ③ `offline_clock_service_e2e.py` 包房 3 → 4 间（D 房），离线命令 16 → 19 ④ 网关本地库 schema v3（新表 `printed_tickets`、`svc_calls.channel` 自动补列）⑤ 网关新配置 `ops.guestCallMergeSeconds`、`ops.callPrinter`（示例已加）⑥ `DeviceUplinkService.poll` 每次发布 `DevicePolledEvent`（同步、异常吞掉）
   - 遗留：断网时呼叫"接单"（accept）不支持离线（直接完成）；断网前云端已有的未完成呼叫不镜像到网关（断网列表里看不到，恢复后在云端处理）；技师手表不显示呼叫（技师呼叫类型 TECHNICIAN 也只进前台列表 / 呼叫单）；网关档口没配打印机的云端出品单留在云端档口列表（NO_PRINTER）；小程序断网呼叫同样需要顾客手机连店内 Wi-Fi（同 G2）
+- 子任务 H1（2026-12-22）：断网收银底层（无 Flyway、无菜单、无新错误码；说明见 `gateway/README.md`「断网收银（H1）」）
+  - 镜像：云端 `EdgeSnapshotService`（`GET /edge/sync/snapshot`，固定条数批量查询、可重复读只读事务）；网关 `internal/pos/mirror.go`，本地库 schema v5（占用段、并入会话、定金、会员身份）；会话引用 `c<云端会话编号>`，`EdgeSyncService.resolveSession` 按编号定位
+  - 计价：`rules-poc/go` 移到 `gateway/internal/rules`（原目录与 CI 任务删除，由网关任务跑）；`internal/pos/pricing.go`；没同步到规则拒绝结账，`pricing.allowPlaceholder` 显式放开；提前下钟计费、加钟确认、同客位多钟改用云端同步的配置
+  - `EstimateDue`（`internal/pos/estimate.go`）+ `GET /pos/estimate`；`SettleCash` 可重复调用、自动抵扣定金、有钟没下拒绝
+  - 重放：交易新增 `OfflineBillService` / `OfflineBillMapper`（差额写 ADJUST、超收现金照样入账）；edge `EdgeOfflineReconcileCheck` 进每日对账、`EdgeReplayIssueEvent` → audit `EdgeReplayIssueListener` 立即登记 `OFFLINE_MISMATCH` / `OFFLINE_REJECTED`（**audit 模块新增依赖 edge**）
+  - 顺带修：真实断网（请求无回应）时心跳 / 重放持锁等超时会卡住柜台每次操作最多 10 秒，租约改为请求期间不持状态锁、连不上后直接按断网处理；反向代理 502–504 按断网处理
+  - 新开关 `moozu.edge.staff-write-fresh-ms`（主线定为默认 25000：门店在线时后台可开台收银，断网后拒绝；0 = 一律经网关）：**现状是网关持有租约期间，收银员在云端后台开台 / 收银一律被拒**，要让后台与网关并用须设为大于心跳间隔（如 15000）——待产品 / 主线决定默认值
+  - 测试：见 `docs/PLAN.md` H1 与提交说明；`offline_cashier_e2e.py` 33 项、`offline_clock_service_e2e.py` 86 项（改为 0.0.0.0 + 口令）、`device_e2e.py` 73 项、`offline_drill_e2e.py` 44 项
+  - 发现未修：门店绑定了房费规则且并过房 → 云端结账报 `1101005002 segments overlap`（与断网无关，云端本来就有），网关断网同样拒绝；需先定两间房同时用怎么计价
+  - 待产品确认：断网少收 / 多收的差额自动写 ADJUST 并结清（而不是挂着等处理）；定金断网自动抵扣
 - 进行中：
   - T5：实时与设备原型（`realtime-poc/`，子代理压测中，未提交）
   - T1e：PostgreSQL 评估（子代理，报告写到 `docs/eval-postgresql.md`）
 - 复盘（2026-12-22）：
   - 已修 S16（严重）：店内 Wi-Fi 上不登录就能借网关的店长令牌操作 `/admin-api/*`（合并 E2 / E3 时引入）；新 `gateway/internal/pos/staffauth.go`、`staffauth_test.go`
-  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③收银后台没有断网切换网关的界面，技师端 / 手表只能手动设基址，断网收银 / 钟房只有网关接口可用；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修
+  - 待处理：①GitHub 仓库是公开的；②CI 只在 main / master 触发，默认分支是 `claude/quirky-newton-gcgd8e`，从未运行过；③收银后台没有断网切换网关的界面，技师端 / 手表只能手动设基址，断网收银 / 钟房只有网关接口可用；④顾客端没有自助预订（小程序和 app-api 都没有），`docs/business-flow.md` 及白板 / 网页 / PDF 写错了；⑤桌贴码只能调网关接口取，后台没有打印页；⑥S10 / S11 / S12 未修；⑦**绑定房费规则的门店并房后结不了账**（两间房时段重叠，规则引擎报 1101005002；云端和网关都一样，待用户定计价口径，建议各房按各自时段计价后相加）
 - 下一步：
   1. MVP 第一批已全部合入（会员 T10、点歌层 K1、钟房 T11、管理后台前端 + 楼层地图 T12）；第 2 批平台运营、网关/设备通道进行中；钟房小程序确认加钟页已由 Q 完成（H5）
   2. 业务侧：申请全民K歌开放平台测试账号（对接资料清单见 `QmkgIotProvider` 类注释）；KaraFun / 视易K米 资料；走访 2–3 家融合店签种子门店意向
@@ -523,6 +533,7 @@
 - 报表只读汇总表（日终生成、幂等重跑），不实时扫交易大表；AI 日报的数字只能来自汇总表，生成器只拼文字（为以后接大模型留"不许改数字"的边界）
 
 ## 本次改动的文件
+- H1 断网收银底层：`gateway/`（新 `internal/rules/`（自 rules-poc/go 移入）、`internal/pos/{mirror,pricing,estimate,cashier_test}.go`；改 `internal/pos/{pos,ops,clockops,svcops,guestops,staffauth}.go`、`internal/{cloud,lease,store,clock,cmdlog,config}`、`internal/app/app.go`、`deploy/gateway.example.json`、README）；`moozu-module-edge`（新 `service/{EdgeSnapshotService,EdgeOfflineReconcileCheck,EdgeReplayIssueEvent}`、`EdgeSyncService`、`EdgeStoreOpsReplayer`、`EdgeController`、`EdgeProperties`、`EdgeLeaseGuardInterceptor`、`EdgeRulesTest`）；`moozu-module-trade`（新 `service/bill/OfflineBillService`、`dal/mysql/OfflineBillMapper` + `OfflineBillServiceTest`、H2 建表）；`moozu-module-member`（`BrandMemberTradeApi.pricingAll`、`BrandMemberService.getMembers`）；`moozu-module-audit`（pom、`AnomalyDetectionService`、新 `EdgeReplayIssueListener`、AI 日报文案）；`frontend/admin/src/views/audit/anomaly/index.vue`；`backend/scripts/e2e/{offline_cashier_e2e,offline_clock_service_e2e,device_e2e}.py`、`start_offline_drill_server.sh`；CI、rules-poc/README、CLAUDE.md、PLAN.md、security-review.md
 - G3 出品单不重复打印 + 断网呼叫：`gateway/`（新 `internal/pos/{tickets.go,g3_test.go}`、`internal/pos/{guestops.go,svcops.go,ops.go}`、`internal/store/store.go`（v3）、`internal/devicechan/{devicechan.go,devicechan_test.go}`、`internal/app/{app.go,ops.go,localauth.go,guest_test.go,guestpage/index.html}`、`internal/config/config.go`、`deploy/gateway.example.json`、README）；`moozu-module-device`（pom 依赖 service、新 `service/{GatewaySvcTicketPrinter,DevicePolledEvent}`、`DeviceUplinkService.poll`、`DeviceProperties.svcTicketViaGateway`、新 `GatewaySvcTicketPrinterTest`）；`moozu-module-service`（`SvcTicketPrinter` 默认方法、`SvcOrderService` 出品单确认方法、`SvcTicketMapper`）；`frontend/miniapp`（`src/api/customer.ts`、`src/pages-customer/{service,home}.vue`、`src/locale/{zh,en}.ts`、`smoke/offline-order-smoke.cjs`）；`backend/scripts/e2e/offline_clock_service_e2e.py`；`docs/security-review.md`（S15）、PLAN.md、HANDOVER.md、CLAUDE.md
 - G2 断网顾客点单界面：`gateway/`（`internal/app/{app.go,ops.go,localauth.go,guestaddr.go,guest_test.go,guestpage/index.html}`、`internal/pos/{guestops.go,svcops.go,ops.go,guestpass_test.go}`、`internal/guestpass/{guestpass.go,guestpass_test.go}`、`internal/devicechan/{devicechan.go,devicechan_test.go}`、`internal/config/config.go`、`deploy/gateway.example.json`、README）；Flyway `V4.7.0__moozu_gateway_guest_base_url.sql`；`moozu-module-device`（`DeviceDO`、`DeviceMapper.updateGuestBaseUrl`、`DeviceProperties.guestRoomPassTtlMinutes`、新 `framework/GuestBaseUrls`、`GuestOfflinePassCrypto` 包房级凭证、`GatewayGuestPassService.issueForSession/issueRoomPass`、`DeviceRegistryService.updateGuestBaseUrl`、`DeviceUplinkService` 轮询 / 心跳字段、测试与 H2 建表、共享向量）；`moozu-module-trade` `StoreLeaseWriteGuard.isGatewayOffline`；`moozu-module-edge`（`EdgeCustomerWriteGuard`、`EdgeStoreOpsReplayer` g: 键、`EdgeRulesTest`）；`moozu-module-app` `CustomerRoomService`；`frontend/miniapp`（`src/api/{context,customer,request}.ts`、`src/pages-customer/service.vue`、`src/pages/index/index.vue`、`src/locale/{zh,en}.ts`、新 `smoke/offline-order-smoke.cjs`）；`backend/scripts/e2e/offline_clock_service_e2e.py`、`app_e2e.py`；`docs/security-review.md`（S14）、PLAN.md、HANDOVER.md、CLAUDE.md
 - G1 断网点单凭证：`gateway/`（新 `internal/guestpass/`、`internal/pos/svcops.go`、`ops.go`、新 `guestpass_test.go`、`internal/app/ops.go`、`app.go`、`localauth.go`、README）；`moozu-module-device`（新 `framework/GuestOfflinePassCrypto`、`service/GatewayGuestPassService` + 测试、共享向量 `src/test/resources/guest-offline-pass/vectors.json`）；`moozu-module-app`（pom 依赖 device、`CustomerRoomService`）；`frontend/miniapp/src/api/{context,customer,request}.ts`；`backend/scripts/e2e/offline_clock_service_e2e.py`、`app_e2e.py`；`docs/security-review.md`、PLAN.md、HANDOVER.md、CLAUDE.md

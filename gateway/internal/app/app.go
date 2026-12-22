@@ -104,11 +104,8 @@ func New(cfg *config.Config) (*App, error) {
 		rooms = append(rooms, pos.Room{ID: int64(r.ID), RoomType: r.RoomType})
 	}
 	a.pos = pos.New(db, a.cloud, a.clock, a.lease, a.relays,
-		pos.Options{Rooms: rooms, PerHour: cfg.Pricing.PerHour, DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
-	if err := a.pos.EnsureStaffTables(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("建表：%w", err)
-	}
+		pos.Options{Rooms: rooms, AllowPlaceholder: cfg.Pricing.AllowPlaceholder, PerHour: cfg.Pricing.PerHour,
+			DefaultPerHour: cfg.Pricing.DefaultPerHour}, a.event)
 	a.pos.SetOps(pos.OpsOptions{
 		ExtensionConfirmTTL:    time.Duration(cfg.Ops.ExtensionConfirmTTLMinutes) * time.Minute,
 		RequireCustomerConfirm: *cfg.Ops.RequireCustomerConfirm,
@@ -188,16 +185,19 @@ func (a *App) Run(ctx context.Context) error {
 		defer t.Stop()
 		refreshEvery := time.Duration(a.cfg.Ops.CatalogRefreshMs) * time.Millisecond
 		var lastRefresh, lastNames time.Time
-		namesEvery := 10 * refreshEvery // 包房 / 客位名称变化少，拉得稀一些
+		namesWait := time.Duration(0)
 		for {
 			a.pos.ClockTick()
 			if time.Since(lastRefresh) >= refreshEvery {
-				a.pos.RefreshFromCloud()
-				a.pos.MirrorActiveCalls()
-				lastRefresh = time.Now()
+				if a.pos.RefreshFromCloud() {
+					lastRefresh = time.Now()
+				}
 			}
-			if time.Since(lastNames) >= namesEvery {
-				a.pos.RefreshStaffCatalog()
+			if time.Since(lastNames) >= namesWait {
+				namesWait = refreshEvery // 没拉全：下一轮再试
+				if a.pos.RefreshStaffCatalog() {
+					namesWait = 10 * refreshEvery // 门店名、客位变化少，拉得稀一些
+				}
 				lastNames = time.Now()
 			}
 			select {
@@ -228,8 +228,7 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) Status() map[string]any {
 	st := a.pos.Status()
 	st["deviceCode"] = a.cfg.Cloud.DeviceCode
-	st["netUp"] = a.cloud.NetUp()
-	st["online"] = a.cloud.Online()
+	st["netUp"] = a.cloud.Reachable()
 	st["guestBaseUrl"] = a.guestBase
 	st["clockAnchored"] = a.clock.Anchored()
 	st["cloudTimeEstimateMs"] = a.clock.NowMs()
@@ -290,6 +289,15 @@ func (a *App) Handler() http.Handler {
 		}
 		out, err := a.pos.SettleCash(req.SessionRef)
 		reply(w, out, err)
+	})
+	// 到此刻的应收（不落库，与断网结账同一算法）：ref = 会话引用或云端会话编号
+	mux.HandleFunc("GET /pos/estimate", func(w http.ResponseWriter, r *http.Request) {
+		v, err := a.pos.EstimateDue(r.URL.Query().Get("ref"))
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		writeJSON(w, 200, v)
 	})
 	a.registerOps(mux)
 	a.registerStaff(mux)

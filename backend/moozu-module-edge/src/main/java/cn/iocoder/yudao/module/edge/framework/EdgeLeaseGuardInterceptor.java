@@ -19,7 +19,8 @@ import static cn.iocoder.yudao.module.edge.enums.EdgeErrorCodes.STORE_LEASE_HELD
  * 作用于 {@link EdgeProperties#getGuardedPathPrefixes()} 下的 POST 请求（开台、加单、转房、并房、结账、收款……），
  * 必须排在门店上下文拦截器之后（门店已校验）：
  * <ul>
- *   <li>非网关来源（收银台直连云端、顾客 4G 扫码）：租约在网关且未过期 → 拒绝（门店离线营业中，请到前台）</li>
+ *   <li>非网关来源（收银台直连云端、顾客 4G 扫码）：租约在网关且未过期 → 拒绝（门店离线营业中，请到前台）；
+ *       配置 {@link EdgeProperties#getStaffWriteFreshMs()} 大于 0 时，网关心跳新鲜（门店在线）则放行</li>
  *   <li>网关来源（带 X-Gateway-* 请求头）：校验签名，并要求带当前 fencing token；旧令牌拒绝（防旧网关脑裂）。
  *       通过后把写入来源标记为 GATEWAY</li>
  * </ul>
@@ -46,7 +47,8 @@ public class EdgeLeaseGuardInterceptor implements HandlerInterceptor {
             return true; // 非门店级写命令（门店级接口缺 store-id 已被门店拦截器拒绝）
         }
         if (!GatewayAuthenticator.isGatewayRequest(request)) {
-            if (leaseService.isGatewayActive()) {
+            long fresh = properties.getStaffWriteFreshMs();
+            if (fresh > 0 ? leaseService.isGatewayOffline(fresh) : leaseService.isGatewayActive()) {
                 throw exception(STORE_LEASE_HELD_BY_GATEWAY);
             }
             return true;

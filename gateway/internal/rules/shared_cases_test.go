@@ -26,7 +26,7 @@ func pocRoot() string {
 	if r := os.Getenv("RULES_POC_ROOT"); r != "" {
 		return r
 	}
-	// go/rules -> 仓库根 -> 后端规则模块的共享用例
+	// gateway/internal/rules -> 仓库根 -> 后端规则模块的共享用例
 	return filepath.Join("..", "..", "..", "backend", "moozu-framework-rules", "src", "test", "resources", "rules-poc")
 }
 

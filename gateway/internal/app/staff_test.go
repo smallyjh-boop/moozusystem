@@ -36,7 +36,7 @@ func newStaffEnv(t *testing.T) *staffEnv {
 			DeviceSecret: staffSecret, EdgeSharedSecret: "e"},
 		Lease: config.Lease{Enabled: true}, Rooms: []config.Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}},
 		DataDir: filepath.Join(t.TempDir(), "d"), Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-local",
-		Ops: config.Ops{GuestBaseURL: "http://192.168.1.2:8090"},
+		Ops: config.Ops{GuestBaseURL: "http://192.168.1.2:8090"}, Pricing: config.Pricing{AllowPlaceholder: true},
 	}
 	cfg.ApplyDefaults()
 	a, err := New(cfg)
@@ -454,6 +454,34 @@ func TestOfflineExtensionConfirmedAfterRecovery(t *testing.T) {
 	}
 	if cmdlog.PendingCount(e.a.db) != 1 {
 		t.Fatal("确认命令应待重放")
+	}
+}
+
+// 没同步到计价规则：包房列表与账单给出原因、不给金额，结账拒绝；并入的包房指向主会话
+func TestStaffDueErrorAndMergedRoom(t *testing.T) {
+	e := newStaffEnv(t)
+	ps := e.pass(nil)
+	ref := e.post(ps, "/local/staff/open", map[string]any{"roomId": "100", "guestCount": 1}).data["sessionRef"].(string)
+	if _, err := e.a.db.Exec(`INSERT INTO session_segments(session_ref, room_id, room_type, start_us) VALUES(?,200,'KTV',1)`, ref); err != nil {
+		t.Fatal(err)
+	}
+	e.a.pos.SeedCatalog("pricing", `{"mode":"RULE","ruleId":"r1","ruleSets":[]}`)
+	st := e.call(ps, "GET", "/local/staff/state", "")
+	rooms := st.data["rooms"].([]any)
+	a, b := rooms[0].(map[string]any), rooms[1].(map[string]any)
+	if a["due"] != nil || !strings.Contains(fmt.Sprint(a["dueError"]), "没有已发布版本") {
+		t.Fatalf("算不了时要说明原因：%v", a)
+	}
+	if b["mergedInto"] != "A01" || b["sessionRef"] != ref || b["due"] != nil {
+		t.Fatalf("并入的包房：%v", b)
+	}
+	bill := e.call(ps, "GET", "/local/staff/bill?ref="+ref, "")
+	if bill.code != 0 || bill.data["due"] != nil || bill.data["dueError"] == nil {
+		t.Fatalf("账单：%s", bill.raw)
+	}
+	r := e.call(ps, "POST", "/local/staff/settle", fmt.Sprintf(`{"sessionRef":%q,"atMs":%d,"expectedDue":0,"idempotencyKey":"no-rule-settle"}`, ref, e.a.clock.NowMs()))
+	if r.code == 0 || !strings.Contains(r.msg, "没有已发布版本") {
+		t.Fatalf("结账应拒绝并说明原因：%s", r.raw)
 	}
 }
 

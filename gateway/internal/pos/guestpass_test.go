@@ -31,7 +31,7 @@ func TestGuestPlaceRequiresOfflinePass(t *testing.T) {
 	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
 	l := lease.New(c, time.Second, t.Logf)
 	p := New(db, c, clk, l, relay.NewManager(db, nil),
-		Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
+		Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
 	const secret = "device-secret-of-gw"
 	p.SetOps(OpsOptions{TicketPrinter: "bar", GuestPass: GuestPassIdentity{TenantID: "1", StoreID: "2", DeviceCode: "gw",
 		DeviceSecret: secret}}, map[string]printer.Driver{"bar": &memPrinter{}})
@@ -126,7 +126,7 @@ func TestGuestPlaceRoomPass(t *testing.T) {
 	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
 	l := lease.New(c, time.Second, t.Logf)
 	p := New(db, c, clk, l, relay.NewManager(db, nil),
-		Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
+		Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
 	const secret = "device-secret-of-gw"
 	p.SetOps(OpsOptions{TicketPrinter: "bar", GuestPass: GuestPassIdentity{TenantID: "1", StoreID: "2", DeviceCode: "gw",
 		DeviceSecret: secret}}, map[string]printer.Driver{"bar": &memPrinter{}})

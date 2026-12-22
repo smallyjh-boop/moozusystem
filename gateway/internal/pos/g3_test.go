@@ -33,7 +33,7 @@ func g3Fixture(t *testing.T, ops OpsOptions) (*POS, *fakeEdge, *cloud.Client, ma
 	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
 	l := lease.New(c, time.Second, t.Logf)
 	p := New(db, c, clk, l, relay.NewManager(db, nil),
-		Options{Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
+		Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)
 	prs := map[string]*memPrinter{"bar": {}, "kitchen": {}, "desk": {}}
 	ops.TicketPrinter = "bar"
 	ops.StationPrinters = map[string]string{"KITCHEN": "kitchen"}

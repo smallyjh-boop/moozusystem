@@ -59,8 +59,8 @@ func TestGuestPageAndOrderOverHTTP(t *testing.T) {
 	cfg := &config.Config{
 		Cloud: config.Cloud{BaseURL: cloudSrv.URL, TenantID: "1", StoreID: "2", Token: "t", DeviceCode: "gw",
 			DeviceSecret: "dev-secret", EdgeSharedSecret: "e"},
-		Lease:         config.Lease{Enabled: true},
-		Rooms:         []config.Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}},
+		Lease:   config.Lease{Enabled: true},
+		Pricing: config.Pricing{AllowPlaceholder: true}, Rooms: []config.Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}},
 		DataDir:       filepath.Join(t.TempDir(), "d"),
 		Listen:        "0.0.0.0:8090",
 		LocalAPIToken: token,

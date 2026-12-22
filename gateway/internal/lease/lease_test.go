@@ -38,7 +38,7 @@ func TestStateReadableWhileHeartbeatHangs(t *testing.T) {
 		t.Fatalf("心跳卡住时读状态被阻塞 %v", time.Since(start))
 	}
 	<-done
-	if !m.Have() || c.Online() {
+	if !m.Have() || c.Reachable() {
 		t.Fatal("心跳超时：仍持有租约，网络判为中断")
 	}
 }

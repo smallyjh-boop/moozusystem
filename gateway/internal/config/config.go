@@ -144,9 +144,12 @@ type Ops struct {
 	CallPrinter string `json:"callPrinter"`
 }
 
+// Pricing 房费正式按云端同步的已发布规则计算（internal/pos/pricing.go）；下面的单价只在 allowPlaceholder 时用
 type Pricing struct {
-	DefaultPerHour int64            `json:"defaultPerHour"`
-	PerHour        map[string]int64 `json:"perHour"`
+	// AllowPlaceholder 没有同步到规则时允许用本地单价估算收款（演练 / 旧配置）。默认 false：断网结账报错并说明原因
+	AllowPlaceholder bool             `json:"allowPlaceholder"`
+	DefaultPerHour   int64            `json:"defaultPerHour"`
+	PerHour          map[string]int64 `json:"perHour"`
 }
 
 // Load 读取并补默认值、校验

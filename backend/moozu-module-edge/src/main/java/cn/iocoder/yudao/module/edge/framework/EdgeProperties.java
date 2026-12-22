@@ -43,4 +43,14 @@ public class EdgeProperties {
      */
     private long customerWriteFreshMs = 15_000;
 
+    /**
+     * 员工直连云端写入（收银后台开台、点单、结账等，见 {@link #guardedPathPrefixes}）的守卫：
+     * 0 = 网关持有租约期间一律拒绝，员工操作必须经网关；
+     * 大于 0 = 网关最近一次心跳在该毫秒数以内（门店在线）时放行，网关断网后照样拒绝。
+     * 默认 25 秒：网关每 10 秒心跳一次，容忍丢一次；应小于租约有效期。
+     * 网关已定期镜像全部未结会话（/edge/sync/snapshot），放行后云端后台开的台断网也能结账；
+     * 断网到云端发现之间写入的内容网关不知道，重放时按店内实收入账并登记差异。应大于网关心跳间隔。
+     */
+    private long staffWriteFreshMs = 25_000;
+
 }

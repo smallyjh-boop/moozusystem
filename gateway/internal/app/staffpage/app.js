@@ -131,13 +131,14 @@
       return h('button', { cls: 'room ' + r.status, on: function () { roomDialog(r); }, 'data-testid': 'room-' + r.name },
         h('b', {}, r.name), h('span', { cls: 'st' }, ROOM[r.status]),
         r.sessionRef && h('span', { cls: 'soft' }, dur(r.minutes) + ' · ' + r.guestCount + ' 人'),
+        r.mergedInto && h('span', { cls: 'soft' }, '并入 ' + r.mergedInto + ' 结账'),
+        r.dueError && h('span', { cls: 'over' }, '暂不能算账'),
         r.due && h('span', { cls: 'amt' }, money(r.due.remaining)));
     }));
   }
   function roomDialog(r) {
     if (r.status === 'IDLE') {
       if (!can('open')) return toast('空闲，没有开台权限');
-      if (!r.canOpen) return toast('这间房没有登记到网关，断网时不能开台');
       var guests = 2, key = newKey('so');
       return dialog(r.name + ' 开台', [h('label', {}, '人数'), stepper(2, 1, 99, function (v) { guests = v; }, 'guest-inc')], [
         { text: '取消', cls: 'line' },
@@ -149,7 +150,7 @@
     if (r.status === 'OPEN' && can('order')) acts.push(['点单', 'act-order', function () { return orderDialog(r); }]);
     if (r.status === 'OPEN' && can('clock')) acts.push(['派钟', 'act-dispatch', function () { return dispatchDialog(r); }]);
     if (can('view') || can('settle')) acts.push(['账单 / 结账', 'act-bill', function () { return billDialog(r); }]);
-    dialog(r.name, [h('p', { cls: 'soft' }, ROOM[r.status] + ' · ' + dur(r.minutes)),
+    dialog(r.name, [h('p', { cls: 'soft' }, ROOM[r.status] + ' · ' + dur(r.minutes) + (r.mergedInto ? '，已并入 ' + r.mergedInto + '，一起结账' : '')),
       h('div', { cls: 'menu' }, acts.map(function (a) { return h('button', { cls: 'btn line', 'data-testid': a[1], on: function () {
         Promise.resolve().then(a[2]).catch(function (e) { toast(e.message); }); } }, a[0]); }))]);
   }
@@ -157,18 +158,20 @@
     return api('GET', '/local/staff/bill?ref=' + encodeURIComponent(r.sessionRef)).then(function (b) {
       var d = b.due, body = [];
       b.items.forEach(function (i) {
-        if (i.itemType === 'ROOM_FEE' && b.status === 'OPEN') return;
+        if (/^(ROOM_FEE|DISCOUNT|MIN_CHARGE)$/.test(i.itemType)) return; // 下面合计里显示
         body.push(h('div', { cls: 'row' }, h('span', {}, i.name + (i.quantity > 1 ? ' × ' + i.quantity : '')), h('span', {}, money(i.amount))));
       });
-      if (b.status === 'OPEN') body.push(h('div', { cls: 'row' }, h('span', {}, '房费（' + dur(b.minutes) + '）'), h('span', {}, money(d.roomFee))));
-      if (d.discount) body.push(h('div', { cls: 'row' }, h('span', {}, '优惠'), h('span', {}, money(-Math.abs(d.discount)))));
-      if (d.minSpendTopUp) body.push(h('div', { cls: 'row' }, h('span', {}, '低消补足'), h('span', {}, money(d.minSpendTopUp))));
-      if (d.paid) body.push(h('div', { cls: 'row' }, h('span', {}, '已收'), h('span', {}, money(-d.paid))));
-      body.push(h('div', { cls: 'row sum' }, h('span', {}, '应收'), h('span', { 'data-testid': 'bill-due' }, money(d.remaining))));
-      if (d.estimated) body.push(h('div', { cls: 'tip', 'data-testid': 'estimated' }, '断网估算金额：' + ((d.reasons || []).join('；') || '以恢复联网后云端核对为准')));
+      if (d) body.push(h('div', { cls: 'row' }, h('span', {}, '房费（' + dur(b.minutes) + '）'), h('span', {}, money(d.roomFee))));
+      if (!d) body.push(h('div', { cls: 'tip', 'data-testid': 'due-error' }, '现在不能结账：' + b.dueError));
+      if (d && d.discount) body.push(h('div', { cls: 'row' }, h('span', {}, '优惠'), h('span', {}, money(-Math.abs(d.discount)))));
+      if (d && d.minSpendTopUp) body.push(h('div', { cls: 'row' }, h('span', {}, '低消补足'), h('span', {}, money(d.minSpendTopUp))));
+      if (d && d.deposit) body.push(h('div', { cls: 'row' }, h('span', {}, '定金抵扣'), h('span', {}, money(-d.deposit))));
+      if (d && d.paid - (d.deposit || 0) > 0) body.push(h('div', { cls: 'row' }, h('span', {}, '已收'), h('span', {}, money(-(d.paid - (d.deposit || 0))))));
+      if (d) body.push(h('div', { cls: 'row sum' }, h('span', {}, '应收现金'), h('span', { 'data-testid': 'bill-due' }, money(d.remaining))));
+      if (d && d.estimated) body.push(h('div', { cls: 'tip', 'data-testid': 'estimated' }, '断网估算，联网后以云端为准：' + ((d.reasons || []).join('；') || '网关数据可能不是最新')));
       if (b.activeClocks) body.push(h('div', { cls: 'tip' }, '还有 ' + b.activeClocks + ' 个钟没下钟，下钟后才能结账'));
       var btns = [{ text: '关闭', cls: 'line' }];
-      if (can('settle') && !b.activeClocks) btns.push({ text: '收现金 ' + money(d.remaining), id: 'pay-cash', run: function () { cashDialog(r, b); } });
+      if (can('settle') && d && !b.activeClocks) btns.push({ text: '收现金 ' + money(d.remaining), id: 'pay-cash', run: function () { cashDialog(r, b); } });
       dialog(b.roomName + ' 账单', body, btns);
     });
   }
@@ -179,7 +182,13 @@
       { text: '返回', cls: 'line', run: function () { return billDialog(r); } },
       { text: '已收到现金', id: 'confirm-cash', run: function () {
         return api('POST', '/local/staff/settle', { sessionRef: r.sessionRef, atMs: b.atMs, expectedDue: b.due.remaining, idempotencyKey: key })
-          .then(function (o) { return done(b.roomName + ' 已结清，实收 ' + money(o.paid))(); }, function (e) {
+          .then(function (o) {
+            var cash = o.cash || 0, ok = done(b.roomName + ' 已结清，实收现金 ' + money(cash));
+            if (cash === b.due.remaining) return ok();
+            // 确认期间云端 / 别的员工已结清：没有再记收款，要把钱退回去
+            dialog('请核对收款', [h('p', {}, (o.note || '这张账单已经结清') + '。本次记账现金 ' + money(cash) + '，页面显示应收 ' + money(b.due.remaining) + '，多收的请退给顾客。')]);
+            return refresh();
+          }, function (e) {
             if (e.code !== 409) throw e; // 网络问题：再点一次用同一幂等键，不会重复收款
             return billDialog(r).then(function () { $('dlg').querySelector('.err').textContent = e.message; $('dlg').querySelector('.err').hidden = false; });
           });

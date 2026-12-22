@@ -462,6 +462,7 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
                                            "payload": {"title": "结账单", "lines": ["房费 60.00", "啤酒 x2 30.00"]}})
         wait_until("打印事件经网关写出 ESC/POS", lambda: _printed(cfg["printers"][0]["path"], "print-" + SUFFIX), timeout=15)
 
+        wait_until("网关已同步断网计价配置与会话", lambda: "ageMs" in lget("/status")["mirror"], timeout=10)
         lpost("/debug/network", {"up": False})
         wait_until("网关断网后云端判定网关离线", lambda: not view(gw["id"])["online"], timeout=OFFLINE_AFTER_S + 10)
         check("代管的继电器同时显示离线", not view(r2["id"])["online"])

@@ -40,6 +40,8 @@ type Command struct {
 	ExpectedAmountDue *int64 `json:"expectedAmountDue,omitempty"`
 	Method            string `json:"method,omitempty"`
 	Amount            *int64 `json:"amount,omitempty"`
+	// 定金抵扣（method = RSV_DEPOSIT）
+	ReservationID int64 `json:"reservationId,omitempty"`
 	// 钟房 / 包房服务（后端 EdgeStoreOpsReplayer）
 	SessionID      int64  `json:"sessionId,omitempty"`
 	ClockRef       string `json:"clockRef,omitempty"`

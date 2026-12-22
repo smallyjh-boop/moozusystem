@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.store.core.aop.StoreRequired;
 import cn.iocoder.yudao.framework.store.core.context.StoreContextHolder;
 import cn.iocoder.yudao.module.edge.framework.GatewayAuthenticator;
+import cn.iocoder.yudao.module.edge.service.EdgeSnapshotService;
 import cn.iocoder.yudao.module.edge.service.EdgeSyncService;
 import cn.iocoder.yudao.module.edge.service.StoreLeaseService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,6 +36,8 @@ public class EdgeController {
     private StoreLeaseService leaseService;
     @Resource
     private EdgeSyncService syncService;
+    @Resource
+    private EdgeSnapshotService edgeSnapshotService;
     @Resource
     private GatewayAuthenticator authenticator;
 
@@ -76,6 +79,15 @@ public class EdgeController {
                                                            @Valid @RequestBody EdgeSyncService.UploadReq req) {
         GatewayAuthenticator.GatewayCall call = authenticate(request);
         return success(syncService.upload(call.gatewayId(), requireToken(call), req));
+    }
+
+    @GetMapping("/sync/snapshot")
+    @Operation(summary = "网关拉取本店全部未结会话与断网计价配置（须持有租约；断网收银的依据）")
+    @PreAuthorize("@ss.hasPermission('edge:gateway:sync')")
+    public CommonResult<EdgeSnapshotService.Snapshot> snapshot(HttpServletRequest request) {
+        GatewayAuthenticator.GatewayCall call = authenticate(request);
+        leaseService.checkGatewayToken(call.gatewayId(), requireToken(call));
+        return success(edgeSnapshotService.snapshot());
     }
 
     @GetMapping("/offline-report")

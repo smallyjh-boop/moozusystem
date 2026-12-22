@@ -88,7 +88,8 @@ func (p *POS) guestSession(gp *guestpass.Pass) (*opSession, error) {
 	}
 	switch gp.Kind {
 	case guestpass.KindSession:
-		if s.CloudID == 0 || s.CloudID != gp.SessionID {
+		// 并房后原包房的顾客沿用原凭证：凭证会话已并入本房当前会话也认
+		if cur := p.findSession(p.db, "", gp.SessionID); s.CloudID == 0 || cur == nil || cur.Ref != s.Ref {
 			return nil, perr(403, "断网点单凭证对应的消费已结束或不是本包房当前消费，请重新扫包房码")
 		}
 	case guestpass.KindRoom:
@@ -142,7 +143,9 @@ func (p *POS) GuestPlace(pass string, r PlaceReq) (any, error) {
 		return nil, perr(400, "幂等键只能是 1–40 位字母、数字、- 或 _")
 	}
 	scope := "L"
-	if s.CloudID != 0 {
+	if gp.Kind == guestpass.KindSession {
+		scope = strconv.FormatInt(gp.SessionID, 10) // 与顾客在线点单的键一致（并房后仍是原会话编号）
+	} else if s.CloudID != 0 {
 		scope = strconv.FormatInt(s.CloudID, 10)
 	}
 	r.IdempotencyKey = "g:" + scope + ":" + client

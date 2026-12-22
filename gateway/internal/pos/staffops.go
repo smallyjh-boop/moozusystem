@@ -28,23 +28,20 @@ const QuoteTTL = 3 * time.Minute
 
 // As 以某员工的身份操作：共用同一份数据与锁，只走本地记账，命令带操作人
 func (p *POS) As(op Operator) *POS {
+	p.mu.Lock()
 	c := *p
+	p.mu.Unlock()
 	c.op = &op
 	return &c
 }
 
 // at 时间固定在某一刻的视图
 func (p *POS) at(ms int64) *POS {
+	p.mu.Lock()
 	c := *p
+	p.mu.Unlock()
 	c.clock = p.clock.At(ms)
 	return &c
-}
-
-// EnsureStaffTables 员工断网页的幂等结果表（同一幂等键重复提交返回第一次的结果）
-func (p *POS) EnsureStaffTables() error {
-	_, err := p.db.Exec(`CREATE TABLE IF NOT EXISTS staff_requests(idem_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
-		path TEXT NOT NULL, response TEXT NOT NULL, at_ms INTEGER NOT NULL)`)
-	return err
 }
 
 // StaffReplay 该幂等键已成功过：返回第一次的结果
@@ -71,13 +68,6 @@ func (p *POS) StaffRemember(key string, userID int64, path string, resp any) {
 
 // ==================== 名称目录（包房号、客位、门店币种）====================
 
-type cachedRoom struct {
-	ID       cloud.FlexInt `json:"id"`
-	RoomNo   string        `json:"roomNo"`
-	Name     string        `json:"name"`
-	RoomType string        `json:"roomType"`
-}
-
 type cachedSeat struct {
 	ID     cloud.FlexInt `json:"id"`
 	RoomID cloud.FlexInt `json:"roomId"`
@@ -90,11 +80,11 @@ type cachedStore struct {
 	Currency string `json:"currency"`
 }
 
-// RefreshStaffCatalog 在线时拉取员工断网页要显示的名称：门店、包房、客位、云端未完成的呼叫。
-// 客位逐房查询，不在持锁期间请求云端
-func (p *POS) RefreshStaffCatalog() {
+// RefreshStaffCatalog 在线时拉取员工断网页要显示的名称：门店、客位（包房与呼叫随会话快照镜像，见 mirror.go）。
+// 客位逐房查询，不在持锁期间请求云端。没拉全（刚启动还没同步到包房、途中断网）返回 false，稍后重试
+func (p *POS) RefreshStaffCatalog() bool {
 	if p.op != nil || !p.canForward() {
-		return
+		return false
 	}
 	get := func(path string) json.RawMessage {
 		if !p.canForward() {
@@ -109,86 +99,27 @@ func (p *POS) RefreshStaffCatalog() {
 	if d := get("/store/store/get?id=" + p.cloud.Store); d != nil && string(d) != "null" {
 		p.saveCatalog("store.info", d)
 	}
-	var rooms []cachedRoom
-	d := get("/store/room/list")
-	if d == nil || json.Unmarshal(d, &rooms) != nil {
-		return
+	var rooms []snapRoom
+	if !p.loadCatalog(catalogRooms, &rooms) {
+		return false
 	}
-	p.saveCatalog("store.rooms", d)
 	var seats []cachedSeat
 	for _, r := range rooms {
 		var list []cachedSeat
 		sd := get(fmt.Sprintf("/store/room/seat-list?roomId=%d", int64(r.ID)))
 		if sd == nil || json.Unmarshal(sd, &list) != nil {
-			return // 半途断网：保留旧的
+			return false // 半途断网：保留旧的
 		}
 		seats = append(seats, list...)
 	}
 	b, _ := json.Marshal(seats)
 	p.saveCatalog("store.seats", b)
+	return true
 }
 
-// MirrorActiveCalls 在线时镜像云端未完成的呼叫，断网那一刻已有的呼叫员工页也能看到并完成
-func (p *POS) MirrorActiveCalls() {
-	if p.op != nil || !p.canForward() {
-		return
-	}
-	data, err := p.forwardAs("", "GET", "/service/call/active", nil)
-	if err != nil {
-		return
-	}
-	var list []struct {
-		ID           cloud.FlexInt `json:"id"`
-		SessionID    cloud.FlexInt `json:"sessionId"`
-		RoomID       cloud.FlexInt `json:"roomId"`
-		CallType     string        `json:"callType"`
-		Note         string        `json:"note"`
-		Channel      string        `json:"channel"`
-		Status       string        `json:"status"`
-		CreatedAtUtc int64         `json:"createdAtUtc"`
-	}
-	if json.Unmarshal(data, &list) != nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.canForward() {
-		return // 请求期间有了离线命令：云端结果已旧
-	}
-	active := map[int64]bool{}
-	for _, c := range list {
-		id := int64(c.ID)
-		active[id] = true
-		if ref, _, _ := p.findCall(strconv.FormatInt(id, 10)); ref != "" {
-			continue
-		}
-		var sref string
-		_ = p.db.QueryRow(`SELECT ref FROM sessions WHERE cloud_id=?`, int64(c.SessionID)).Scan(&sref)
-		_, _ = p.db.Exec(`INSERT OR IGNORE INTO svc_calls(ref, cloud_id, session_ref, cloud_session_id, room_id, call_type, note, status, at_ms, offline, channel)
-			VALUES(?,?,?,?,?,?,?,?,?,0,?)`, fmt.Sprintf("cloud:%d", id), id, sref, nullInt(int64(c.SessionID)), nullInt(int64(c.RoomID)),
-			c.CallType, c.Note, c.Status, c.CreatedAtUtc, c.Channel)
-	}
-	rows, err := p.db.Query(`SELECT ref, cloud_id FROM svc_calls WHERE status IN ('PENDING','ACCEPTED') AND cloud_id IS NOT NULL`)
-	if err != nil {
-		return
-	}
-	var gone []string
-	for rows.Next() {
-		var ref string
-		var id int64
-		if rows.Scan(&ref, &id) == nil && !active[id] {
-			gone = append(gone, ref)
-		}
-	}
-	rows.Close()
-	for _, ref := range gone {
-		_, _ = p.db.Exec(`UPDATE svc_calls SET status='DONE', done_at_ms=? WHERE ref=?`, p.clock.NowMs(), ref)
-	}
-}
-
-func (p *POS) roomNames() ([]cachedRoom, map[int64]string) {
-	var rooms []cachedRoom
-	p.loadCatalog("store.rooms", &rooms)
+func (p *POS) roomNames() ([]snapRoom, map[int64]string) {
+	var rooms []snapRoom
+	p.loadCatalog(catalogRooms, &rooms)
 	names := map[int64]string{}
 	for _, r := range rooms {
 		n := r.Name
@@ -251,65 +182,51 @@ func (p *POS) StaffCatalog(order, clockMgr bool) map[string]any {
 
 // ==================== 收银 ====================
 
-// StaffRooms 包房列表：空闲 / 消费中 / 结账中、已消费时长；money = 是否带金额
+// StaffRooms 包房列表：空闲 / 消费中 / 结账中、已消费时长；money = 是否带金额。
+// 并房：并入的包房显示主会话（mergedInto = 主包房名），账单在主会话上
 func (p *POS) StaffRooms(money bool) []map[string]any {
 	rooms, names := p.roomNames()
-	type sess struct {
-		sessionRow
-	}
-	open := map[int64]*sess{}
-	p.mu.Lock()
-	rows, err := p.db.Query(`SELECT ref FROM sessions WHERE status IN ('OPEN','SETTLING')`)
-	var refs []string
-	if err == nil {
-		for rows.Next() {
-			var r string
-			if rows.Scan(&r) == nil {
-				refs = append(refs, r)
-			}
-		}
-		rows.Close()
-	}
-	for _, r := range refs {
-		if s, err := loadSession(p.db, r); err == nil {
-			open[s.RoomID] = &sess{*s}
+	if len(rooms) == 0 {
+		for _, r := range p.opts.Rooms { // 还没同步过：用配置里的
+			rooms = append(rooms, snapRoom{ID: cloud.FlexInt(r.ID), RoomType: r.RoomType})
 		}
 	}
-	p.mu.Unlock()
 	now := p.clock.NowMs()
 	out := []map[string]any{}
-	seen := map[int64]bool{}
-	add := func(id int64, typ string) {
-		if seen[id] {
-			return
+	dues := map[string]map[string]any{}
+	for _, r := range rooms {
+		id := int64(r.ID)
+		p.mu.Lock()
+		var s *sessionRow
+		if ref := p.roomSession(id, `'OPEN','SETTLING'`); ref != "" {
+			s, _ = loadSession(p.db, ref)
 		}
-		seen[id] = true
-		_, can := p.rooms[id]
-		m := map[string]any{"roomId": id, "name": roomLabel(names, id), "roomType": typ, "status": "IDLE", "canOpen": can}
-		if s := open[id]; s != nil {
-			m["status"] = s.Status
-			m["sessionRef"] = s.Ref
-			m["guestCount"] = s.GuestCount
-			m["openedAtMs"] = s.OpenedAtMs
-			m["minutes"] = (now - s.OpenedAtMs) / 60000
-			if money {
-				if due, err := p.EstimateDue(s.Ref); err == nil {
-					m["due"] = due
+		p.mu.Unlock()
+		if s == nil && r.Status != 0 {
+			continue // 停用的包房
+		}
+		m := map[string]any{"roomId": id, "name": roomLabel(names, id), "roomType": r.RoomType, "status": "IDLE"}
+		if s != nil {
+			m["status"], m["sessionRef"], m["guestCount"] = s.Status, s.Ref, s.GuestCount
+			m["openedAtMs"], m["minutes"] = s.OpenedAtMs, max(0, (now-s.OpenedAtMs)/60000)
+			switch {
+			case s.RoomID != id:
+				m["mergedInto"] = roomLabel(names, s.RoomID)
+			case money:
+				if dues[s.Ref] == nil {
+					dues[s.Ref] = map[string]any{}
+					if due, err := p.EstimateDue(s.Ref); err == nil {
+						dues[s.Ref]["due"] = due
+					} else {
+						dues[s.Ref]["dueError"] = err.Error()
+					}
+				}
+				for k, v := range dues[s.Ref] {
+					m[k] = v
 				}
 			}
 		}
 		out = append(out, m)
-	}
-	for _, r := range rooms {
-		if _, cfg := p.rooms[int64(r.ID)]; cfg || open[int64(r.ID)] != nil {
-			add(int64(r.ID), r.RoomType)
-		}
-	}
-	for _, r := range p.opts.Rooms {
-		add(r.ID, r.RoomType)
-	}
-	for id, s := range open {
-		add(id, s.RoomType)
 	}
 	return out
 }
@@ -318,10 +235,7 @@ func (p *POS) StaffRooms(money bool) []map[string]any {
 func (p *POS) StaffBill(ref string) (map[string]any, error) {
 	now := p.clock.NowMs()
 	v := p.at(now)
-	due, err := v.EstimateDue(ref)
-	if err != nil {
-		return nil, err
-	}
+	due, dueErr := v.EstimateDue(ref) // 算不了（没同步到计价规则等）：明细照样给看，附上原因，不能结账
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s, err := loadSession(p.db, ref)
@@ -361,18 +275,18 @@ func (p *POS) StaffBill(ref string) (map[string]any, error) {
 		}
 	}
 	_, names := p.roomNames()
-	return map[string]any{"sessionRef": ref, "roomId": s.RoomID, "roomName": roomLabel(names, s.RoomID), "status": s.Status,
+	out := map[string]any{"sessionRef": ref, "roomId": s.RoomID, "roomName": roomLabel(names, s.RoomID), "status": s.Status,
 		"guestCount": s.GuestCount, "openedAtMs": s.OpenedAtMs, "minutes": (now - s.OpenedAtMs) / 60000,
-		"items": items, "due": due, "atMs": now, "activeClocks": p.activeClocks(ref)}, nil
+		"items": items, "atMs": now, "activeClocks": p.activeClocks(p.db, ref)}
+	if dueErr != nil {
+		out["dueError"] = dueErr.Error()
+	} else {
+		out["due"] = due
+	}
+	return out, nil
 }
 
 var techIDRe = regexp.MustCompile(`技师 \d+`)
-
-func (p *POS) activeClocks(ref string) int {
-	var n int
-	_ = p.db.QueryRow(`SELECT COUNT(*) FROM clock_orders WHERE session_ref=? AND status IN ('DISPATCHED','IN_SERVICE')`, ref).Scan(&n)
-	return n
-}
 
 // StaffSettle 收现金结账：按报价时刻结账，金额变了（有新点单、报价过期）就拒绝并要求重新核对
 func (p *POS) StaffSettle(ref string, atMs, expected int64) (map[string]any, error) {
@@ -380,7 +294,7 @@ func (p *POS) StaffSettle(ref string, atMs, expected int64) (map[string]any, err
 	if atMs <= 0 || atMs > now+1000 || now-atMs > QuoteTTL.Milliseconds() {
 		return nil, perr(409, "金额已过期，请按最新金额重新核对")
 	}
-	if n := p.activeClocks(ref); n > 0 {
+	if n := p.activeClocks(p.db, ref); n > 0 {
 		return nil, perr(409, "还有 %d 个未下钟的钟，请先下钟再结账", n)
 	}
 	v := p.at(atMs)

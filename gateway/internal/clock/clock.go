@@ -25,7 +25,9 @@ type Clock struct {
 func New() *Clock { return &Clock{start: time.Now()} }
 
 // At 固定在某一时刻的时钟（按报价时刻结账：应收与顾客看到的一致）；单调时钟读数照常走
-func (c *Clock) At(ms int64) *Clock { return &Clock{start: c.start, fixedMs: ms, anchored: true} }
+func (c *Clock) At(ms int64) *Clock {
+	return &Clock{start: c.start, fixedMs: ms, anchored: c.Anchored()}
+}
 
 // Anchor 用云端时间锚定；rtt 为本次请求往返时间，按一半补偿。
 func (c *Clock) Anchor(serverMs int64, rtt time.Duration) {
@@ -74,10 +76,9 @@ func NewUUIDv7(ms int64) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// RoomFee 房费（与云端占位实现一致）：分钟向下取整，金额 = 每小时单价 × 分钟 / 60，四舍五入。
-// 正式实现：云端与网关执行同一份 CEL 规则（rules-poc/go），见 README「下一步」。
-func RoomFee(perHour, startMs, endMs int64) int64 {
-	minutes := RoomMinutes(startMs, endMs)
+// RoomFee 按小时计价（门店没绑定房费规则时用，与云端 RoomFeeCalculator 一致）：金额 = 每小时单价 × 分钟 / 60，四舍五入。
+// 绑定了规则的门店用 internal/rules。
+func RoomFee(perHour, minutes int64) int64 {
 	q := perHour * minutes / 60
 	if (perHour*minutes%60)*2 >= 60 {
 		q++
@@ -85,8 +86,9 @@ func RoomFee(perHour, startMs, endMs int64) int64 {
 	return q
 }
 
-func RoomMinutes(startMs, endMs int64) int64 {
-	m := (endMs - startMs) / 60000
+// RoomMinutes 分钟向下取整（微秒时间）
+func RoomMinutes(startUs, endUs int64) int64 {
+	m := (endUs - startUs) / 60_000_000
 	if m < 0 {
 		return 0
 	}

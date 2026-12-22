@@ -82,7 +82,9 @@ public class ClaudeAiReportGenerator implements AiReportGenerator {
             AnomalyEventDO.SESSION_POWER_MISMATCH, "开台与通电时长不符",
             AnomalyEventDO.POWER_NO_SESSION, "通电无开台",
             AnomalyEventDO.CLOCK_NOT_BILLED, "钟单未入账",
-            AnomalyEventDO.SONG_NO_SESSION, "点歌无有效开台");
+            AnomalyEventDO.SONG_NO_SESSION, "点歌无有效开台",
+            AnomalyEventDO.OFFLINE_MISMATCH, "断网收银金额不一致",
+            AnomalyEventDO.OFFLINE_REJECTED, "断网操作未能补录");
     private static final Map<String, String> PAY = Map.of("CASH", "现金", "STORED_VALUE", "储值", "WECHAT", "微信",
             "ALIPAY", "支付宝", "GROUPON", "团购");
 
