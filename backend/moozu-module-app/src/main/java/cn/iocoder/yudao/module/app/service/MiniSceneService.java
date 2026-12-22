@@ -12,6 +12,7 @@ import cn.iocoder.yudao.module.app.framework.MiniAppProperties;
 import cn.iocoder.yudao.module.app.framework.MiniCodes;
 import cn.iocoder.yudao.module.app.wechat.WxMiniClient;
 import cn.iocoder.yudao.module.clock.service.ClockOrderService;
+import cn.iocoder.yudao.module.pay.framework.MoozuPaySecretCrypto;
 import cn.iocoder.yudao.module.store.dal.dataobject.RoomDO;
 import cn.iocoder.yudao.module.store.dal.mysql.RoomMapper;
 import jakarta.annotation.Resource;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +58,8 @@ public class MiniSceneService {
     private MiniTokenService miniTokenService;
     @Resource
     private MiniMessageService miniMessageService;
+    @Resource
+    private MoozuPaySecretCrypto moozuPaySecretCrypto;
 
     @Data
     public static class SceneView {
@@ -92,6 +96,65 @@ public class MiniSceneService {
             throw exception(SCENE_ROOM_NOT_EXISTS);
         }
         int days = ttlDays == null || ttlDays <= 0 ? miniAppProperties.getRoomSceneTtlDays() : Math.min(ttlDays, 3650);
+        PrintScene ps = insertRoomScene(roomId, days, remark);
+        MiniSceneDO s = ps.row();
+        String scene = ps.scene();
+        SceneView v = view(s, room.getRoomNo());
+        fillCodes(v, scene);
+        return v;
+    }
+
+    /** 贴纸用的包房码：库里的行 + scene 明文 */
+    public record PrintScene(MiniSceneDO row, String scene) {
+    }
+
+    /** 贴纸上的包房码有效期（天）：贴在墙上的码不能到期自己失效，换码靠"更换包房码" */
+    static final int STICKER_TTL_DAYS = 3650;
+    /** 剩余有效期不足这么多天的码不再印到新贴纸上，另生成长期码（旧码到期前照常可用） */
+    static final int STICKER_MIN_REMAINING_DAYS = 366;
+
+    /**
+     * 打印贴纸用的包房码（可重复调用）：本包房已有可重新打印的长期码就返回同一个，没有才生成，
+     * 所以打开打印页、重打贴纸不会产生新码，已贴的贴纸不受影响。锁包房行，两人同时打开也只生成一个。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PrintScene ensureStickerScene(Long roomId) {
+        if (roomMapper.selectByIdForUpdate(roomId) == null) {
+            throw exception(SCENE_ROOM_NOT_EXISTS);
+        }
+        for (MiniSceneDO s : miniSceneMapper.selectPrintable(List.of(roomId), stickerValidAfter())) {
+            String scene = openScene(s);
+            if (scene != null) {
+                return new PrintScene(s, scene);
+            }
+        }
+        return insertRoomScene(roomId, STICKER_TTL_DAYS, "贴纸");
+    }
+
+    /** 各包房当前印在贴纸上的包房码（不生成、不返回明文），用来判断贴纸是否需要重打：包房 → 码编号 */
+    public Map<Long, Long> currentStickerScenes(Collection<Long> roomIds) {
+        Map<Long, Long> out = new LinkedHashMap<>();
+        if (!roomIds.isEmpty()) {
+            miniSceneMapper.selectPrintable(roomIds, stickerValidAfter()).forEach(s -> out.putIfAbsent(s.getRoomId(), s.getId()));
+        }
+        return out;
+    }
+
+    /** 作废本包房所有包房码和已扫旧码的顾客令牌（换码的前半步；新码由 {@link #ensureStickerScene} 生成，不依赖微信接口可用） */
+    @Transactional(rollbackFor = Exception.class)
+    public void revokeRoomCodes(Long roomId) {
+        if (roomMapper.selectByIdForUpdate(roomId) == null) {
+            throw exception(SCENE_ROOM_NOT_EXISTS);
+        }
+        miniSceneMapper.revokeRoomScenes(roomId, miniTokenService.nowUtc());
+        miniRoomTokenMapper.revokeByRoom(roomId);
+    }
+
+    private LocalDateTime stickerValidAfter() {
+        return miniTokenService.nowUtc().plusDays(STICKER_MIN_REMAINING_DAYS);
+    }
+
+    private PrintScene insertRoomScene(Long roomId, int days, String remark) {
         String scene = MiniCodes.newScene(TenantContextHolder.getRequiredTenantId(), StoreContextHolder.getRequiredStoreId());
         MiniSceneDO s = new MiniSceneDO();
         s.setCodeHash(MiniCodes.sha256(scene));
@@ -101,10 +164,24 @@ public class MiniSceneService {
         s.setRevoked(0);
         s.setUseCount(0);
         s.setRemark(StrUtil.maxLength(remark, 250));
+        s.setCodeCipher(moozuPaySecretCrypto.encrypt(scene, sceneAad(roomId)));
         miniSceneMapper.insert(s);
-        SceneView v = view(s, room.getRoomNo());
-        fillCodes(v, scene);
-        return v;
+        return new PrintScene(s, scene);
+    }
+
+    /** 解出 scene 明文；密钥换过 / 密文不对返回 null（当作没有可重打的码，另生成） */
+    private String openScene(MiniSceneDO s) {
+        try {
+            String scene = moozuPaySecretCrypto.decrypt(s.getCodeCipher(), sceneAad(s.getRoomId()));
+            return MiniCodes.sha256(scene).equals(s.getCodeHash()) ? scene : null;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String sceneAad(Long roomId) {
+        return "app-room-scene|" + TenantContextHolder.getRequiredTenantId() + "|" + StoreContextHolder.getRequiredStoreId()
+                + "|" + roomId;
     }
 
     /**
@@ -216,16 +293,19 @@ public class MiniSceneService {
 
     // ==================== 内部 ====================
 
+    /** H5 入口链接；没配 moozu.app.h5-entry-url 返回 null */
+    String h5Url(String scene) {
+        String h5 = miniAppProperties.getH5EntryUrl();
+        return StrUtil.isBlank(h5) ? null : h5 + (h5.contains("?") ? "&" : "?") + "scene=" + scene;
+    }
+
     private String entryPage(String scene) {
         return miniAppProperties.getWechat().getEntryPage() + "?scene=" + scene;
     }
 
     private void fillCodes(SceneView v, String scene) {
         v.setScene(scene);
-        String h5 = miniAppProperties.getH5EntryUrl();
-        if (StrUtil.isNotBlank(h5)) {
-            v.setH5Url(h5 + (h5.contains("?") ? "&" : "?") + "scene=" + scene);
-        }
+        v.setH5Url(h5Url(scene));
         byte[] png = miniWxClient.getUnlimitedQrCode(scene, miniAppProperties.getWechat().getEntryPage(), 430);
         v.setWxacodeBase64(Base64.getEncoder().encodeToString(png));
     }

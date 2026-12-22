@@ -27,6 +27,8 @@ public class MiniSceneDO extends StoreBaseDO {
     private Long refId;
     /** 随码秘密的 AES-GCM 密文（密钥由 scene 明文派生） */
     private String secretCipher;
+    /** 包房码 scene 明文的密文（AES-GCM，密钥只在配置里，附加数据 = 租户|门店|包房）：重新打印贴纸时能印出同一个码；加钟确认码为空 */
+    private String codeCipher;
     private LocalDateTime expiresAtUtc;
     private Integer revoked;
     private LocalDateTime revokedAtUtc;

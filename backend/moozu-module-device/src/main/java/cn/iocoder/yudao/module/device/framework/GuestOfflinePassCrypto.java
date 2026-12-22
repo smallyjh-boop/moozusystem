@@ -65,6 +65,17 @@ public final class GuestOfflinePassCrypto {
         return DeviceCrypto.hmacHex(deviceSecret, DERIVE_LABEL);
     }
 
+    /**
+     * 包房桌贴码（断网码）的包房密钥：hex(HMAC(子密钥, "room-sticker|包房"))[:20]，与 Go 端 guestpass.StickerKey 一致。
+     * 网关设备密钥轮换后随之改变，旧贴纸失效。
+     */
+    public static String stickerKey(String deviceSecret, long roomId) {
+        if (deviceSecret == null || deviceSecret.isEmpty()) {
+            throw new IllegalArgumentException("网关设备密钥为空");
+        }
+        return DeviceCrypto.hmacHex(deriveKey(deviceSecret), "room-sticker|" + roomId).substring(0, 20);
+    }
+
     public static String payload(Pass p) {
         return String.join("|", VERSION, String.valueOf(p.tenantId()), String.valueOf(p.storeId()), p.gatewayCode(),
                 String.valueOf(p.sessionId()), String.valueOf(p.roomId()), String.valueOf(p.expiresAtMs()));

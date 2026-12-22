@@ -27,6 +27,10 @@ IMPERSONATION_DENIED = 1_130_003_004
 BRAND_PLATFORM_MENUS = {900770, 900771, 900772}
 
 
+# 门店与包房二维码（I2 代登录用例要真实门店）
+STORE_MENUS = [900000, 900001, 900002, 900010, 900011, 900013, 900020, 901980, 901981, 901982]
+
+
 def raw(method, full_path, token=None, tenant=None, store=None, body=None):
     headers = {"Content-Type": "application/json"}
     if token:
@@ -71,7 +75,8 @@ def main():
 
     base_menus = plat("GET", "/system/tenant-package/get?id=111")["menuIds"]
     package_id = plat("POST", "/system/tenant-package/create", {
-        "name": f"安全测试-{SUFFIX}", "status": 0, "menuIds": sorted(set(base_menus) | BRAND_PLATFORM_MENUS)})
+        "name": f"安全测试-{SUFFIX}", "status": 0, "menuIds": sorted(set(base_menus) | BRAND_PLATFORM_MENUS
+                                                                       | set(STORE_MENUS))})
     brands = {}
     for b in ("A", "B"):
         tid = plat("POST", "/system/tenant/create", {
@@ -95,6 +100,11 @@ def main():
     print("== 2. 代登录：编码路径不能绕过写接口前缀黑名单")
     imp = plat("POST", "/platform/impersonation/request", {"brandTenantId": A, "reason": "安全回归"})
     call("POST", "/platform/brand/impersonation/approve", bossA, A, None, {"id": imp["id"], "approve": True})
+    entity = call("POST", "/store/legal-entity/save", bossA, A, None, {"name": "安全公司", "entityType": 1})
+    store = call("POST", "/store/store/setup", bossA, A, None, {
+        "legalEntityId": entity, "code": "SEC", "name": "安全店", "timezone": "Asia/Shanghai", "currency": "CNY",
+        "floors": [{"floorNo": 1, "roomGroups": [{"roomType": "KTV_SPA", "count": 1}]}]})
+    room = call("GET", "/store/room/list", bossA, A, store)[0]["id"]
     IT = plat("POST", f"/platform/impersonation/start?id={imp['id']}")["accessToken"]
     try:
         body = {"username": f"imp{SUFFIX}", "nickname": "x", "password": "Pass@123456"}
@@ -102,6 +112,11 @@ def main():
                      "/admin-api/system/%75ser/create"):
             code, _, msg = raw("POST", path, IT, A, None, body)
             check(f"代登录写 {path} 被拒", code == IMPERSONATION_DENIED, f"{code} {msg}")
+        # I2：平台人员代登录取不到包房码 / 断网码 / 店内 Wi-Fi 密码；品牌自己能取
+        for path in ("/admin-api/app/room-code/sheet", "/admin-api/app/%72oom-code/sheet"):
+            code, data, msg = raw("POST", path, IT, A, store, {"roomIds": [room]})
+            check(f"代登录取包房贴纸 {path} 被拒", code == IMPERSONATION_DENIED and not data, f"{code} {msg}")
+        check("品牌老板自己能取", raw("POST", "/admin-api/app/room-code/sheet", bossA, A, store, {"roomIds": [room]})[0] == 0)
         cnt = psql(f"SELECT count(*) FROM system_users WHERE username = 'imp{SUFFIX}';")
         check("没有建出账号", cnt == "0", cnt)
         code, _, msg = raw("POST", "/admin-api/%6Dember/level/save", IT, A, None,

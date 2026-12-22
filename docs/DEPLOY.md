@@ -166,8 +166,9 @@ scrape_configs:
 2. 云端先在管理后台"设备"里注册网关设备（类型 GATEWAY），记下一次性返回的设备密钥；继电器、打印机注册时上级选这个网关
 3. 按 `gateway/deploy/gateway.example.json` 写 `/etc/moozu-gateway/gateway.json`：`cloud.baseUrl` 填 **公网接口域名**（`https://<域名>`，经 Nginx 到任一后端实例——事件队列在 Redis，连哪个实例都行）、租户 / 门店 / 设备编号与密钥、`edgeSharedSecret` = 云端 `MOOZU_EDGE_SECRET`；文件权限 0640（含密钥）
 4. 安装 systemd 单元：见 `gateway/deploy/moozu-gateway.service` 顶部注释（专用用户 `moozu-gw`、`ProtectSystem=strict`、只可写 `/var/lib/moozu-gateway`）
-5. 网关本地接口只监听店内网段，用防火墙限制来源；离线收银数据在 SQLite（`dataDir`），按门店规定定期拷出
-6. 网关升级走云端"升级批次"（晚高峰禁止）；网关与云端的时间差、离线重放见 `gateway/README.md`
+5. 给网关固定店内 IP（路由器里绑定）；网关上线后，店长在后台"门店管理 → 包房二维码"填好顾客 Wi-Fi，打印贴纸贴到各包房（一张贴纸含包房码、连 Wi-Fi 码、断网码）。网关密钥轮换、网关 IP 变、Wi-Fi 改名改密后，该页会提示重新打印。正式张贴前页面不能有"测试地址"红字（需配好 `MOOZU_WX_APP_ID` / `MOOZU_APP_H5_ENTRY`）
+6. 网关本地接口只监听店内网段，用防火墙限制来源；离线收银数据在 SQLite（`dataDir`），按门店规定定期拷出
+7. 网关升级走云端"升级批次"（晚高峰禁止）；网关与云端的时间差、离线重放见 `gateway/README.md`
 
 ## 4. 需要用户提供的外部资料
 

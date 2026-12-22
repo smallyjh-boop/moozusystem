@@ -57,6 +57,12 @@
           </el-select>
           <span class="text-12px text-gray-500">共 {{ shownRooms.length }} 间，已选 {{ selected.length }} 间</span>
           <div class="ml-auto flex gap-8px">
+            <el-button
+              v-hasPermi="['app:room-code:query']"
+              data-testid="room-code-link"
+              @click="$router.push('/moozu-store/room-code')"
+              >打印包房二维码</el-button
+            >
             <el-button v-hasPermi="['store:room:update']" :disabled="!selected.length" @click="batchStatus(0)">批量启用</el-button>
             <el-button v-hasPermi="['store:room:update']" :disabled="!selected.length" @click="batchStatus(1)">批量停用</el-button>
             <el-button v-hasPermi="['store:room:create']" @click="openForm()">新增包房</el-button>
