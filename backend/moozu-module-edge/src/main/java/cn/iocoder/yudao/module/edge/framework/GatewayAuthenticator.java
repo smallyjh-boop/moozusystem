@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.edge.framework;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.store.core.web.GatewayIdentity;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
@@ -16,17 +17,16 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 import static cn.iocoder.yudao.module.edge.enums.EdgeErrorCodes.GATEWAY_AUTH_FAILED;
 
 /**
- * 网关身份（POC 简化方案）：请求头 + 共享密钥 HMAC-SHA256 签名。
+ * 网关身份：请求已由设备模块按一机一密钥验签（{@link GatewayIdentity}，签名含请求体与一次性 nonce，吊销即失效），
+ * 这里核对网关编号、门店并取出租约令牌。
  *
  * <pre>
- * X-Gateway-Id     网关编号
- * X-Gateway-Ts     时间戳（毫秒，网关按云端锚点 + 单调时钟估算）
+ * X-Gateway-Id     网关编号（= 设备编号）
  * X-Lease-Token    租约 fencing token（获取租约时可为空）
- * X-Gateway-Sign   hex(HMAC-SHA256(secret, gatewayId \n storeId \n leaseToken \n ts \n METHOD \n URI))
  * </pre>
  *
- * 已知不足：不签请求体、无 nonce 防重放（仅靠时间窗）、所有网关共用一个密钥。
- * 正式方案：一机一证 + mTLS（证书可吊销，证书里绑定租户、门店、网关编号），请求体签名与 nonce。
+ * 旧的共享密钥签名（X-Gateway-Ts / X-Gateway-Sign）只为离线演练原型保留：配置了 moozu.edge.shared-secret 才认，
+ * 生产不配置（启动安全闸拒绝）。
  */
 @Component
 public class GatewayAuthenticator {
@@ -52,9 +52,20 @@ public class GatewayAuthenticator {
         String gatewayId = request.getHeader(HEADER_GATEWAY_ID);
         String ts = request.getHeader(HEADER_TS);
         String token = StrUtil.nullToEmpty(request.getHeader(HEADER_LEASE_TOKEN));
+        GatewayIdentity identity = GatewayIdentity.of(request);
+        if (identity != null) {
+            if (!identity.deviceCode().equals(gatewayId) || !identity.storeId().equals(storeId)) {
+                throw exception(GATEWAY_AUTH_FAILED, "网关编号或门店与设备签名不一致");
+            }
+            try {
+                return new GatewayCall(gatewayId, token.isEmpty() ? null : Long.valueOf(token));
+            } catch (NumberFormatException e) {
+                throw exception(GATEWAY_AUTH_FAILED, "租约令牌格式不正确");
+            }
+        }
         String sign = request.getHeader(HEADER_SIGN);
         if (StrUtil.isBlank(properties.getSharedSecret())) {
-            throw exception(GATEWAY_AUTH_FAILED, "云端未配置网关密钥");
+            throw exception(GATEWAY_AUTH_FAILED, "缺少设备签名");
         }
         if (StrUtil.isBlank(gatewayId) || gatewayId.length() > 64 || StrUtil.isBlank(ts) || StrUtil.isBlank(sign)) {
             throw exception(GATEWAY_AUTH_FAILED, "缺少网关请求头");

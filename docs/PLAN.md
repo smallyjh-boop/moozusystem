@@ -41,7 +41,7 @@
   - 剩余：钟房、点歌、营销、自助等模块加 `@RequireFeature`（或配 path-features）；资金类新接口标 `@FundOperation`；定时任务 platformBillingJob 在"定时任务"里登记；品牌自助在线续费（模拟支付通道接 M）；代理商"登记设备"（等 R 的设备注册）；看板改读控制面汇总表（拆单元时）
 
 - [x] R：云端设备通道 + 继电器通电控制 + Go 门店网关正式版 + 播放盒核心｜`backend/moozu-module-device`（V3.1.0–V3.1.1，菜单 900800–900808）、交易 `RoomSessionEvent`、`gateway/`、`playerbox/`、`docs/device-protocol.md`｜验收：`backend/scripts/e2e/device_e2e.py` 72 项（48089 / moozu_r / Redis 13）
-  - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；~~Android App 外壳~~（C4 已做 `playerbox-shell/`，待样机验证）；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
+  - 剩余：mTLS 一机一证与 NATS auth callout（Broker 侧按设备认证与主题 ACL）；~~租约接口改用设备身份（去掉共享密钥与下发到网关的员工令牌）~~（2026-12-22 已做）；Go 网关 MQTT 通道；真实继电器 / 打印驱动；点歌层设备注册并入 `moozu_device`、点歌指令走设备通道（见 device-protocol.md 第 3 节）；~~Android App 外壳~~（C4 已做 `playerbox-shell/`，待样机验证）；多节点下长轮询事件队列改 Redis；全量修正按租户扫全部门店，门店多了要改成只扫有继电器的门店
 - [x] C4：播放盒 Android 外壳｜`playerbox-shell/`（复用 `playerbox/` 核心源码）｜验收：`./gradlew testDebugUnitTest assembleDebug` 11 项单元测试（含内存云端全链路）+ `BackendE2eTest` 连真实后端（48088 / moozu_c4 / Redis 12）点两首、云端切歌、重唱、本地唱完切歌回报
 - [x] D1：播放盒收尾｜曲目 mediaUrl / durationSec（适配器可选方法）、停用 / 密钥失效终止类错误码与外壳停止同步提示重新绑定、登记二维码（后台“点歌 → 播放盒”页）、外壳重启同步竞态｜验收：karaoke 单测 + 隔离 / ArchUnit、karaoke_e2e 63 项、playerbox mvn test、playerbox-shell testDebugUnitTest assembleDebug + BackendE2eTest、后台 pnpm build
   - 剩余：样机验证（见 HANDOVER）；点歌协议加媒体地址 / 时长（目前靠本机"媒体地址模板"，模拟曲库用占位画面）；真实点歌源 SDK 播放；打分（麦克风）；OTA 升级；吊销后停止同步并提示重新绑定（目前只显示云端拒绝原因并退避重试）；登记二维码由后台生成（目前手工拼）

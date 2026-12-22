@@ -32,8 +32,8 @@ type staffEnv struct {
 func newStaffEnv(t *testing.T) *staffEnv {
 	t.Helper()
 	cfg := &config.Config{
-		Cloud: config.Cloud{BaseURL: "http://127.0.0.1:1", TenantID: "1", StoreID: "2", Token: "manager-token", DeviceCode: "gw",
-			DeviceSecret: staffSecret, EdgeSharedSecret: "e"},
+		Cloud: config.Cloud{BaseURL: "http://127.0.0.1:1", TenantID: "1", StoreID: "2", DeviceCode: "gw",
+			DeviceSecret: staffSecret},
 		Lease: config.Lease{Enabled: true}, Rooms: []config.Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}},
 		DataDir: filepath.Join(t.TempDir(), "d"), Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-local",
 		Ops: config.Ops{GuestBaseURL: "http://192.168.1.2:8090"}, Pricing: config.Pricing{AllowPlaceholder: true},

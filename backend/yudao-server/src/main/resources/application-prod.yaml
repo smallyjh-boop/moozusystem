@@ -249,7 +249,7 @@ moozu:
     blind-index-key: ${MOOZU_IDENTITY_BLIND_INDEX_KEY}
   edge:
     lease-ttl-ms: 30000
-    shared-secret: ${MOOZU_EDGE_SECRET}
+    shared-secret: "" # 不用共享密钥：网关按设备密钥逐请求签名
   app:
     h5-entry-url: ${MOOZU_APP_H5_ENTRY} # 例 https://h5.example.com/#/pages/index/index
     wechat:

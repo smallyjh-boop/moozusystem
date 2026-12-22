@@ -69,7 +69,7 @@ psql "host=<RDS 地址> port=5432 dbname=postgres user=<高权限账号> sslmode
 | Redis 口令 | `SPRING_DATA_REDIS_PASSWORD` | 无口令时整行注释掉（空值也会发 AUTH） |
 | 手机号加密 / 盲索引 | `MOOZU_IDENTITY_MOBILE_AES_KEY`、`MOOZU_IDENTITY_BLIND_INDEX_KEY` | `openssl rand -base64 32`；**上线后不可更换**（换了旧数据解不开、查不到），必须离线备份两份 |
 | 子商户支付密钥加密 | `MOOZU_PAY_SECRET_KEY` | 同上，不可随意更换 |
-| 设备 / 播放盒 / 网关 | `MOOZU_DEVICE_MASTER_KEY`、`MOOZU_KARAOKE_DEVICE_KEY`、`MOOZU_EDGE_SECRET` | 设备密钥由主密钥派生；更换 = 所有设备重新下发密钥 |
+| 设备 / 播放盒 / 网关 | `MOOZU_DEVICE_MASTER_KEY`、`MOOZU_KARAOKE_DEVICE_KEY` | 设备密钥（含门店网关）由主密钥派生；更换 = 所有设备重新下发密钥 |
 | 经理授权码 | `MOOZU_AUDIT_CODE_PEPPER` | 更换后未用的授权码失效 |
 | 芋道配置字段加密 | `MOOZU_ENCRYPTOR_PASSWORD` | 更换后后台“数据源配置”里存的口令要重填 |
 | 微信 | `MOOZU_WX_APP_ID`、`MOOZU_WX_APP_SECRET`、订阅消息模板 `MOOZU_WX_TPL_*` | |
@@ -165,7 +165,7 @@ scrape_configs:
 
 1. 编译：`cd gateway && make linux-arm64`（或 `linux-amd64`），产物 `bin/moozu-gateway-linux-*`
 2. 云端先在管理后台"设备"里注册网关设备（类型 GATEWAY），记下一次性返回的设备密钥；继电器、打印机注册时上级选这个网关
-3. 按 `gateway/deploy/gateway.example.json` 写 `/etc/moozu-gateway/gateway.json`：`cloud.baseUrl` 填 **公网接口域名**（`https://<域名>`，经 Nginx 到任一后端实例——事件队列在 Redis，连哪个实例都行）、租户 / 门店 / 设备编号与密钥、`edgeSharedSecret` = 云端 `MOOZU_EDGE_SECRET`；文件权限 0640（含密钥）
+3. 按 `gateway/deploy/gateway.example.json` 写 `/etc/moozu-gateway/gateway.json`：`cloud.baseUrl` 填 **公网接口域名**（`https://<域名>`，经 Nginx 到任一后端实例——事件队列在 Redis，连哪个实例都行）、租户 / 门店 / 设备编号与密钥；不需要填员工令牌，之后也没有要定期更换的东西；文件权限 0640（含密钥）
 4. 安装 systemd 单元：见 `gateway/deploy/moozu-gateway.service` 顶部注释（专用用户 `moozu-gw`、`ProtectSystem=strict`、只可写 `/var/lib/moozu-gateway`）
 5. 网关本地接口只监听店内网段，用防火墙限制来源；离线收银数据在 SQLite（`dataDir`），按门店规定定期拷出
 6. 网关升级走云端"升级批次"（晚高峰禁止）；网关与云端的时间差、离线重放见 `gateway/README.md`

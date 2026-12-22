@@ -54,10 +54,8 @@ type Client struct {
 	Base         string // http://host:port（不含 /admin-api）
 	Tenant       string
 	Store        string
-	Token        string
 	DeviceCode   string
 	DeviceSecret string
-	EdgeSecret   string
 	Clock        *clock.Clock
 	HTTP         *http.Client
 	// PollHTTP 设备通道长轮询用的 HTTP 客户端（超时要长于轮询等待，否则空闲时每次都超时）；nil 用 HTTP
@@ -96,13 +94,6 @@ func (c *Client) Reachable() bool {
 // LastOKMs 最近一次与云端通信成功的时间（网关估算的云端毫秒；0 = 启动后还没通过）
 func (c *Client) LastOKMs() int64 { return c.lastOKMs.Load() }
 
-// EdgeSign 与后端 GatewayAuthenticator.sign 同一算法（租约接口）
-func EdgeSign(secret, gatewayID, storeID, leaseToken string, tsMs int64, method, uri string) string {
-	text := gatewayID + "\n" + storeID + "\n" + leaseToken + "\n" + strconv.FormatInt(tsMs, 10) + "\n" +
-		strings.ToUpper(method) + "\n" + uri
-	return hmacHex(secret, text)
-}
-
 // DeviceSign 与后端 DeviceCrypto.sign 同一算法（设备通道）
 func DeviceSign(secret, deviceCode, storeID string, tsMs int64, nonce, method, uri string, body []byte) string {
 	sum := sha256.Sum256(body)
@@ -123,29 +114,32 @@ func nonce() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Call 交易 / 租约接口：员工令牌 + 门店头；asGateway=true 时带网关签名和租约令牌（可为空）
+// Call 交易 / 租约接口：以网关身份（设备密钥逐请求签名，没有会过期的令牌）；asGateway=true 时带租约令牌（可为空）
 func (c *Client) Call(method, path string, asGateway bool, leaseToken string, body any) (json.RawMessage, time.Duration, error) {
 	return c.CallAs("", method, path, asGateway, leaseToken, body)
 }
 
-// CallAs 同 Call，但用调用方（员工 / 技师）自己的登录令牌转发（云端按本人鉴权、记操作人）；bearer 为空时用网关配置的令牌
+// CallAs 同 Call，但用调用方（员工 / 技师）自己的登录令牌转发（云端按本人鉴权、记操作人）；bearer 为空时以网关身份
 func (c *Client) CallAs(bearer, method, path string, asGateway bool, leaseToken string, body any) (json.RawMessage, time.Duration, error) {
 	data, err := marshal(body)
 	if err != nil {
 		return nil, 0, err
 	}
-	if bearer == "" {
-		bearer = c.Token
-	}
 	full := c.Base + "/admin-api" + path
-	h := map[string]string{"Authorization": "Bearer " + bearer, "store-id": c.Store}
+	h := map[string]string{"store-id": c.Store}
+	if bearer != "" {
+		h["Authorization"] = "Bearer " + bearer
+	}
 	if asGateway {
-		u, _ := url.Parse(full)
-		ts := c.Clock.NowMs()
 		h["X-Gateway-Id"] = c.DeviceCode
-		h["X-Gateway-Ts"] = strconv.FormatInt(ts, 10)
 		h["X-Lease-Token"] = leaseToken
-		h["X-Gateway-Sign"] = EdgeSign(c.EdgeSecret, c.DeviceCode, c.Store, leaseToken, ts, method, u.Path)
+	}
+	if asGateway || bearer == "" {
+		u, err := url.Parse(full)
+		if err != nil {
+			return nil, 0, err
+		}
+		c.signDevice(h, method, u.Path, data)
 	}
 	raw, rtt, err := c.do(c.HTTP, method, full, data, h)
 	// 只看交易 / 租约请求：设备长轮询的超时不代表断网
@@ -165,17 +159,21 @@ func (c *Client) Device(path string, body any) (json.RawMessage, time.Duration, 
 		data = []byte("{}")
 	}
 	uri := "/admin-api/device/channel/" + path
-	ts := c.Clock.NowMs()
-	n := nonce()
-	h := map[string]string{
-		"X-Device-Store": c.Store, "X-Device-Id": c.DeviceCode, "X-Device-Ts": strconv.FormatInt(ts, 10),
-		"X-Device-Nonce": n, "X-Device-Sign": DeviceSign(c.DeviceSecret, c.DeviceCode, c.Store, ts, n, "POST", uri, data),
-	}
+	h := map[string]string{}
+	c.signDevice(h, "POST", uri, data)
 	hc := c.HTTP
 	if path == "poll" && c.PollHTTP != nil {
 		hc = c.PollHTTP
 	}
 	return c.do(hc, "POST", c.Base+uri, data, h)
+}
+
+// signDevice 加设备签名头（时间戳 + 一次性 nonce + 请求体摘要）；uri 不含查询串
+func (c *Client) signDevice(h map[string]string, method, uri string, body []byte) {
+	ts, n := c.Clock.NowMs(), nonce()
+	h["X-Device-Store"], h["X-Device-Id"], h["X-Device-Ts"] = c.Store, c.DeviceCode, strconv.FormatInt(ts, 10)
+	h["X-Device-Nonce"] = n
+	h["X-Device-Sign"] = DeviceSign(c.DeviceSecret, c.DeviceCode, c.Store, ts, n, method, uri, body)
 }
 
 func marshal(body any) ([]byte, error) {

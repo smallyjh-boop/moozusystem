@@ -28,8 +28,8 @@ func TestStaffPathsRejectAnonymousOnLan(t *testing.T) {
 	}))
 	defer cloudSrv.Close()
 	cfg := &config.Config{
-		Cloud: config.Cloud{BaseURL: cloudSrv.URL, TenantID: "1", StoreID: "2", Token: "manager-token", DeviceCode: "gw",
-			DeviceSecret: "dev-secret", EdgeSharedSecret: "e"},
+		Cloud: config.Cloud{BaseURL: cloudSrv.URL, TenantID: "1", StoreID: "2", DeviceCode: "gw",
+			DeviceSecret: "dev-secret"},
 		Lease: config.Lease{Enabled: true}, Rooms: []config.Room{{ID: 100, RoomType: "KTV"}},
 		DataDir: filepath.Join(t.TempDir(), "d"), Listen: "0.0.0.0:8090", LocalAPIToken: "0123456789abcdef-local",
 	}

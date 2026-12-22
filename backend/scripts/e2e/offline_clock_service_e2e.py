@@ -203,8 +203,8 @@ def main(run_fn=None, cfg_patch=None):
                    env=dict(os.environ), check=True)
     printer_path = os.path.join(work, "printer-bar.escpos")
     cfg = {
-        "cloud": {"baseUrl": CLOUD, "tenantId": str(tenant), "storeId": str(store), "token": boss,
-                  "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"], "edgeSharedSecret": SECRET,
+        "cloud": {"baseUrl": CLOUD, "tenantId": str(tenant), "storeId": str(store),
+                  "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"],
                   "timeoutMs": 10000},
         "lease": {"enabled": True, "heartbeatMs": 2000, "reacquireDelayMs": 3000},
         "channel": {"pollWaitMs": 2000, "heartbeatMs": 2000},
@@ -490,7 +490,7 @@ def run(api, call, tenant, store, boss, T, TOK, foot, rooms, room_a, room_b, sea
 
     print("== 4. 恢复：按序重放，云端与网关一致")
     lpost("/debug/network", {"up": True})
-    wait_until("离线命令全部重放", lambda: lget("/status")["pending"] == 0, timeout=60)
+    wait_until("离线命令全部重放", lambda: lget("/status")["pending"] == 0 and lget("/status")["lastSync"], timeout=60)
     st = lget("/status")
     sync = st["lastSync"]
     check("重放结果全部 OK、无拒绝、无应收 / 金额不一致", sync["rejected"] == 0 and sync["notProcessed"] == 0

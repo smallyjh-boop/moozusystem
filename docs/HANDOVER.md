@@ -5,6 +5,11 @@
 
 ## 当前状态
 - 已完成：
+  - 自动测试 + 组件升级 + 网关身份（2026-12-22）：
+    - GitHub Actions 首次真正跑通（触发分支加 `claude/**`）：后端单元与隔离、16 套主线端到端 + RLS、7 套附加端到端（`run_extra_suites.sh`）、网关、播放盒、前端类型检查与构建。中央仓库对 GitHub 共享 IP 限流，走 `.github/maven-settings.xml` 镜像；后台类型声明要 `MOOZU_GEN_DTS=1 pnpm build` 才生成，`pnpm ts:check` 现在 0 报错
+    - 网关 Go 1.26.12（`GOTOOLCHAIN=auto` 自动下载）；后台 axios / dompurify / vue-i18n / vite 等升级
+    - 收款类幂等键重放校验账单 / 金额 / 对象，不一致返回幂等冲突
+    - 网关去掉员工令牌（会过期、要人换）与共享密钥，改为设备密钥逐请求签名，云端 `GatewayIdentityFilter`；此类写入的操作人是网关设备编号
   - D2 多实例就绪 + 部署套件（2026-12-10，详见 `docs/DEPLOY.md`）：
     - 定时任务锁 `moozu-framework-store` `core/lock/MoozuJobLock`（bean `moozuJobLock`，Redis SET NX PX + 每 1/3 租期续期 + Lua 比对 token 释放；`tryRun/tryCall` 拿不到即跳过，`lockAtLeast` 保证同周期只一个实例执行；`callExclusive` 等锁，超时 423；无 Redis 退化进程内锁）。接入：`DayEndService`（全局 `audit:day-end` + 单店单营业日锁，手工重跑也串行）、`DeviceReconcileService`（门店锁，手动 reconcileStore 等锁；全量修正 `device:power-sweep`）、`MarketingDailyJob`（按品牌 `marketing:daily:租户`，手动 /marketing/job/run 等锁）、`PlatformBillingJob`（`platform:billing`）。预订超时是惰性条件更新、点歌拉取查库，无需改
     - 设备长轮询：`PollingDeviceChannel` 事件队列抽成 `DeviceEventStore`（`InMemoryDeviceEventStore` / `RedisDeviceEventStore`，键 `moozu:device:ev:<设备>:z|h|seq`，Lua 原子，单节点 / 主备 Redis），`RedisDeviceWakeBus` 跨实例唤醒（频道 `moozu:device:wake`）；配置 `moozu.device.polling-store`（默认 redis）、`event-ttl-ms`；接口与原测试不变

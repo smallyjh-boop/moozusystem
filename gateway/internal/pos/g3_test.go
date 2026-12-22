@@ -30,7 +30,7 @@ func g3Fixture(t *testing.T, ops OpsOptions) (*POS, *fakeEdge, *cloud.Client, ma
 	t.Cleanup(func() { db.Close() })
 	clk := clock.New()
 	c := cloud.New(srv.URL, "1", "2", clk, time.Second)
-	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	c.DeviceCode, c.DeviceSecret = "gw", "e"
 	l := lease.New(c, time.Second, t.Logf)
 	p := New(db, c, clk, l, relay.NewManager(db, nil),
 		Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}}}, t.Logf)

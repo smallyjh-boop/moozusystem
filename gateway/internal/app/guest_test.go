@@ -57,8 +57,8 @@ func TestGuestPageAndOrderOverHTTP(t *testing.T) {
 	defer cloudSrv.Close()
 	const token = "0123456789abcdef-local"
 	cfg := &config.Config{
-		Cloud: config.Cloud{BaseURL: cloudSrv.URL, TenantID: "1", StoreID: "2", Token: "t", DeviceCode: "gw",
-			DeviceSecret: "dev-secret", EdgeSharedSecret: "e"},
+		Cloud: config.Cloud{BaseURL: cloudSrv.URL, TenantID: "1", StoreID: "2", DeviceCode: "gw",
+			DeviceSecret: "dev-secret"},
 		Lease:   config.Lease{Enabled: true},
 		Pricing: config.Pricing{AllowPlaceholder: true}, Rooms: []config.Room{{ID: 100, RoomType: "KTV"}, {ID: 200, RoomType: "KTV"}},
 		DataDir:       filepath.Join(t.TempDir(), "d"),

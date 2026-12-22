@@ -41,7 +41,7 @@ func TestOfflineClockAndServiceReplay(t *testing.T) {
 	defer db.Close()
 	clk := clock.New()
 	c := cloud.New(srv.URL, "1", "2", clk, time.Second)
-	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	c.DeviceCode, c.DeviceSecret = "gw", "e"
 	l := lease.New(c, time.Second, t.Logf)
 	rm := relay.NewManager(db, nil)
 	p := New(db, c, clk, l, rm, Options{AllowPlaceholder: true, Rooms: []Room{{ID: 100, RoomType: "KTV"}}, DefaultPerHour: 0}, t.Logf)
@@ -178,7 +178,7 @@ func TestOfflineTechIdentity(t *testing.T) {
 	defer db.Close()
 	clk := clock.New()
 	c := cloud.New("http://127.0.0.1:1", "1", "2", clk, time.Second)
-	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	c.DeviceCode, c.DeviceSecret = "gw", "e"
 	p := New(db, c, clk, lease.New(c, time.Second, t.Logf), relay.NewManager(db, nil), Options{AllowPlaceholder: true, Rooms: []Room{{ID: 1, RoomType: "KTV"}}}, t.Logf)
 	c.SetNetUp(false)
 	p.saveCatalog("clock.items", json.RawMessage(`[{"id":501,"name":"足疗","price":100,"durationMinutes":60,"status":0}]`))

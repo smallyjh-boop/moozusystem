@@ -55,14 +55,10 @@ type Cloud struct {
 	BaseURL  string `json:"baseUrl"`
 	TenantID string `json:"tenantId"`
 	StoreID  string `json:"storeId"`
-	// Token 员工登录令牌：收银转发交易接口用（正式方案：网关设备凭证换取短期令牌，不再下发店长令牌）
-	Token string `json:"token"`
-	// DeviceCode / DeviceSecret 网关的一机一密钥（云端注册设备时返回）
+	// DeviceCode / DeviceSecret 网关的一机一密钥（云端注册设备时返回）：设备通道、租约、交易转发都用它逐请求签名
 	DeviceCode   string `json:"deviceCode"`
 	DeviceSecret string `json:"deviceSecret"`
-	// EdgeSharedSecret 租约接口的网关签名密钥（edge 模块 POC 共享密钥，正式方案改为设备证书）
-	EdgeSharedSecret string `json:"edgeSharedSecret"`
-	TimeoutMs        int    `json:"timeoutMs"`
+	TimeoutMs    int    `json:"timeoutMs"`
 }
 
 type Lease struct {
@@ -222,9 +218,6 @@ func (c *Config) Validate() error {
 	}
 	if c.Cloud.DeviceCode == "" || c.Cloud.DeviceSecret == "" {
 		errs = append(errs, errors.New("cloud.deviceCode / deviceSecret 必填（云端注册网关设备时返回）"))
-	}
-	if c.Lease.Enabled && (c.Cloud.EdgeSharedSecret == "" || c.Cloud.Token == "") {
-		errs = append(errs, errors.New("启用租约时 cloud.edgeSharedSecret 与 cloud.token 必填"))
 	}
 	if !ListenIsLoopback(c.Listen) && len(strings.TrimSpace(c.LocalAPIToken)) < 16 {
 		errs = append(errs, fmt.Errorf("listen=%s 不是本机地址：必须配置 localApiToken（至少 16 位随机串）", c.Listen))

@@ -136,7 +136,7 @@ func newRig(t *testing.T, opts Options) *rig {
 	t.Cleanup(func() { db.Close() })
 	clk := clock.New()
 	c := cloud.New(srv.URL, "1", "2", clk, 400*time.Millisecond)
-	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	c.DeviceCode, c.DeviceSecret = "gw", "e"
 	l := lease.New(c, 0, t.Logf)
 	rm := relay.NewManager(db, nil)
 	r := &rig{f: f, c: c, l: l, sim: map[int64]*relay.Sim{100: relay.NewSim(0), 101: relay.NewSim(0)}}

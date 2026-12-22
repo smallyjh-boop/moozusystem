@@ -63,7 +63,7 @@ func TestOfflineSettleCutsPowerAndReplays(t *testing.T) {
 	defer db.Close()
 	clk := clock.New()
 	c := cloud.New(srv.URL, "1", "2", clk, time.Second)
-	c.DeviceCode, c.EdgeSecret, c.Token = "gw", "e", "t"
+	c.DeviceCode, c.DeviceSecret = "gw", "e"
 	l := lease.New(c, time.Second, t.Logf)
 	var changes []relay.Change
 	rm := relay.NewManager(db, func(ch relay.Change) { changes = append(changes, ch) })

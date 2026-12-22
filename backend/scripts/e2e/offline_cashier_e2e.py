@@ -231,8 +231,8 @@ def main():
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=os.path.join(ROOT, "gateway"),
                    env=dict(os.environ), check=True)
     cfg = {
-        "cloud": {"baseUrl": f"http://127.0.0.1:{PROXY_PORT}", "tenantId": str(tenant), "storeId": str(store), "token": boss,
-                  "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"], "edgeSharedSecret": SECRET, "timeoutMs": 10000},
+        "cloud": {"baseUrl": f"http://127.0.0.1:{PROXY_PORT}", "tenantId": str(tenant), "storeId": str(store),
+                  "deviceCode": gw_dev["deviceCode"], "deviceSecret": gw_dev["secret"], "timeoutMs": 10000},
         "lease": {"enabled": True, "heartbeatMs": 1500, "reacquireDelayMs": 2000},
         "channel": {"pollWaitMs": 2000, "heartbeatMs": 2000},
         "printers": [{"deviceCode": "printer-bar", "driver": "sim-file"}],

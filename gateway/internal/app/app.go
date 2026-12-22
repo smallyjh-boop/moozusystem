@@ -54,9 +54,7 @@ func New(cfg *config.Config) (*App, error) {
 		time.Duration(cfg.Cloud.TimeoutMs)*time.Millisecond)
 	// 长轮询的超时要长于轮询等待，否则空闲时每次都"超时"、会被当成断网
 	a.cloud.PollHTTP = &http.Client{Timeout: time.Duration(cfg.Channel.PollWaitMs+cfg.Cloud.TimeoutMs) * time.Millisecond}
-	a.cloud.Token = cfg.Cloud.Token
 	a.cloud.DeviceCode, a.cloud.DeviceSecret = cfg.Cloud.DeviceCode, cfg.Cloud.DeviceSecret
-	a.cloud.EdgeSecret = cfg.Cloud.EdgeSharedSecret
 	if cfg.Lease.Enabled {
 		a.lease = lease.New(a.cloud, time.Duration(cfg.Lease.ReacquireDelayMs)*time.Millisecond, a.event)
 	}

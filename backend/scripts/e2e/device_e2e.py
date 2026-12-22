@@ -43,7 +43,6 @@ BASE = BASE_URL + "/admin-api"
 DEVICE_BASE_URL = os.environ.get("DEVICE_BASE_URL", BASE_URL)
 DEVICE_BASE = DEVICE_BASE_URL + "/admin-api"
 CLOCK_BASES = [BASE] + [u.strip() + "/admin-api" for u in os.environ.get("CLOCK_EXTRA_BASE_URLS", "").split(",") if u.strip()]
-EDGE_SECRET = os.environ.get("MOOZU_EDGE_SECRET", "dev-only-edge-secret")
 SUFFIX = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
 PASSED = []
 
@@ -259,6 +258,41 @@ def main():
     check("轮换后旧密钥被拒", code == DEVICE_AUTH_FAILED)
     pr = rot
 
+    print("== 1b. 网关身份：设备签名直接访问本店接口，不需要员工令牌")
+    gw2 = api("POST", "/device/register", {"deviceCode": f"gw2-{SUFFIX}", "deviceType": "GATEWAY", "name": "备用网关"})
+
+    def as_gateway(method, path, cred=gw2, body=None, header_store=store, sign_body=None, nonce=None, bearer=None, tenant_id=tenant):
+        data = json.dumps(body).encode() if body is not None else b""
+        ts, n = int(time.time() * 1000), nonce or secrets.token_hex(12)
+        uri = "/admin-api" + path.split("?")[0]
+        h = {"X-Device-Store": str(store), "X-Device-Id": cred["deviceCode"], "X-Device-Ts": str(ts), "X-Device-Nonce": n,
+             "X-Device-Sign": device_sign(cred["secret"], cred["deviceCode"], store, ts, n, method, uri,
+                                          sign_body if sign_body is not None else data)}
+        return raw(method, path, bearer, tenant_id, header_store, headers=h, data=data or None)
+
+    check("无签名无令牌：未登录", raw("GET", "/clock/board", tenant=tenant, store=store)[0] == 401)
+    check("网关签名读排钟看板", as_gateway("GET", "/clock/board")[0] == 0)
+    got = as_gateway("GET", f"/store/store/get?id={store}")
+    check("网关签名读本店资料", got[0] == 0 and str(got[1]["id"]) == str(store), str(got))
+    opened = as_gateway("POST", "/trade/session/open", body={"roomId": rooms[3], "guestCount": 2, "idempotencyKey": key()})
+    check("网关签名开台", opened[0] == 0, str(opened))
+    call("POST", "/trade/session/cancel", boss, tenant, store, {"sessionId": opened[1], "reason": "验证网关身份",
+                                                                "idempotencyKey": key()})
+    for m, path in (("GET", "/member/page?pageNo=1&pageSize=10"), ("GET", "/system/user/page?pageNo=1&pageSize=10"),
+                    ("GET", "/device/list"), ("GET", "/clock/board/"), ("GET", "/edge/../member/page")):
+        r = as_gateway(m, path)
+        check(f"白名单外拒绝：{path}", r[0] != 0, str(r)[:200])
+    check("换门店头拒绝", as_gateway("GET", "/clock/board", header_store=store2)[0] != 0)
+    check("继电器密钥不能当网关", as_gateway("GET", "/clock/board", cred=r2)[0] != 0)
+    check("改请求体拒绝", as_gateway("POST", "/trade/session/open", body={"roomId": rooms[3], "idempotencyKey": key()},
+                                 sign_body=b"{}")[0] != 0)
+    used = secrets.token_hex(12)
+    check("同一 nonce 第一次通过", as_gateway("GET", "/clock/board", nonce=used)[0] == 0)
+    check("同一 nonce 重放拒绝", as_gateway("GET", "/clock/board", nonce=used)[0] != 0)
+    check("带无效员工令牌不会退回网关身份", as_gateway("GET", "/clock/board", bearer="bad-token")[0] == 401)
+    api("POST", "/device/revoke", {"id": gw2["id"], "reason": "验证吊销"})
+    check("吊销后立即拒绝", as_gateway("GET", "/clock/board")[0] != 0)
+
     print("== 2. 开台 → 通电 → 结账 → 断电，通电区间")
     relay.poll(0)  # 设备启动：取全量（此时没有期望）
     sid = api("POST", "/trade/session/open", {"roomId": room_a, "guestCount": 2, "idempotencyKey": key()})
@@ -393,7 +427,7 @@ def main():
     board = call("GET", "/device/brand/online-summary", boss, tenant)
     by_store = {str(s["storeId"]): s for s in board}
     check("看板覆盖两家门店", str(store) in by_store and str(store2) in by_store)
-    check("本店吊销 1 台", by_store[str(store)]["revoked"] == 1)
+    check("本店吊销 2 台（播放盒、备用网关）", by_store[str(store)]["revoked"] == 2)
 
     print(f"\n全部通过：{len(PASSED)} 项")
 
@@ -414,8 +448,8 @@ def gateway_phase(api, view, tenant, store, boss, gw, r2, pr, room_b, biz_date):
     subprocess.run(["go", "build", "-o", binary, "./cmd/moozu-gateway"], cwd=gdir, env=env, check=True)
     local_port = 48189
     cfg = {
-        "cloud": {"baseUrl": DEVICE_BASE_URL, "tenantId": str(tenant), "storeId": str(store), "token": boss,
-                  "deviceCode": gw["deviceCode"], "deviceSecret": gw["secret"], "edgeSharedSecret": EDGE_SECRET,
+        "cloud": {"baseUrl": DEVICE_BASE_URL, "tenantId": str(tenant), "storeId": str(store),
+                  "deviceCode": gw["deviceCode"], "deviceSecret": gw["secret"],
                   "timeoutMs": 10000},
         "lease": {"enabled": True, "heartbeatMs": 3000, "reacquireDelayMs": 4000},
         "channel": {"pollWaitMs": 2000, "heartbeatMs": 2000},

@@ -41,7 +41,6 @@ public final class DeploymentSafetyChecker {
     static final List<String> SECRET_KEYS = List.of(
             "moozu.identity.mobile-aes-key",
             "moozu.identity.blind-index-key",
-            "moozu.edge.shared-secret",
             "moozu.karaoke.device-master-key",
             "moozu.device.master-key",
             "moozu.audit.code-pepper",
@@ -95,6 +94,9 @@ public final class DeploymentSafetyChecker {
         }
         if (!env.getProperty("moozu.rls.enable", Boolean.class, false)) {
             violations.add("moozu.rls.enable 不是 true（PostgreSQL 行级安全必须开启）");
+        }
+        if (!isBlank(env.getProperty("moozu.edge.shared-secret"))) {
+            violations.add("moozu.edge.shared-secret 必须为空（所有网关共用的旧密钥，生产只认设备签名）");
         }
         for (String key : SECRET_KEYS) {
             String v = env.getProperty(key);
