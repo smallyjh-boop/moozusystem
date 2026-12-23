@@ -55,7 +55,7 @@
                 开始结账
               </el-button>
               <el-button
-                v-if="bill.status === 'SETTLING' && bill.paidAmount === 0"
+                v-if="bill.status === 'SETTLING' && nothingCollected"
                 :loading="busy"
                 data-testid="cancel-settle"
                 @click="doCancelSettle"
@@ -168,7 +168,7 @@
           <!-- 收款（结账中，可多笔） -->
           <div v-if="bill.status === 'SETTLING'" class="mt-16px">
             <BenefitPanel
-              v-if="bill.paidAmount === 0"
+              v-if="nothingCollected"
               :session-id="String(detail.session.id)"
               :items="detail.items"
               :voided-ids="voidedIds"
@@ -353,6 +353,13 @@ const voidedIds = computed(
 )
 const itemsTotal = computed(() => (detail.value?.items || []).reduce((sum, i) => sum + i.amount, 0))
 const remaining = computed(() => (detail.value ? bill.value.amountDue - bill.value.paidAmount : 0))
+/** 还没真正收款：只有系统自动抵上的预订定金不算（用券、取消结账时后端会自动撤回再重抵） */
+const nothingCollected = computed(
+  () =>
+    (detail.value?.payments || [])
+      .filter((p) => p.method !== 'RSV_DEPOSIT')
+      .reduce((sum, p) => sum + p.amount, 0) === 0
+)
 const billStatusLabel = computed(
   () =>
     ({ OPEN: '消费中', SETTLING: '结账中', PAID: '已结清', MERGED: '已并房', CANCELLED: '已取消' })[
@@ -370,7 +377,7 @@ const billStatusType = computed(() =>
 const BENEFIT_TYPES = ['CARD', 'COUPON', 'POINTS']
 const canRevokeBenefit = (row: BillItemVO) =>
   bill.value.status === 'SETTLING' &&
-  bill.value.paidAmount === 0 &&
+  nothingCollected.value &&
   BENEFIT_TYPES.includes(row.itemType) &&
   !voidedIds.value.has(String(row.id))
 

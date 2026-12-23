@@ -4,7 +4,9 @@
 2026-12-22
 
 ## 当前状态
+- 待处理（2026-12-23）：①GitHub 仓库是公开的，要用户在 Settings 改私有；②用户的功能 / 流程调整清单还没收到，收到后先归类、标出与现有规则的冲突再改；③美团 / 抖音团购只有模拟实现，要平台账号和接口文档；④真机、真打印机、真断网、真实微信支付未验证，开店前要实地演练；⑤`.claude/worktrees` 旧工作树约 13 GB 未清理
 - 已完成：
+  - 付定金后用券（2026-12-23）：自动抵定金会让账单变成"已收款"，次卡 / 券 / 积分和取消结账都被拦。交易 `BillSettleHook.beforeUnpaidChange` + `BillService.undoAutoPayments / applyAutoPayments`（先锁账单行，撤回定金 → 算权益 → 重抵），收银台按钮同步放开；`app_reservation_e2e.py` 61 项含并发用券
   - 自动测试 + 组件升级 + 网关身份（2026-12-22）：
     - GitHub Actions 首次真正跑通（触发分支加 `claude/**`）：后端单元与隔离、16 套主线端到端 + RLS、7 套附加端到端（`run_extra_suites.sh`）、网关、播放盒、前端类型检查与构建。中央仓库对 GitHub 共享 IP 限流，走 `.github/maven-settings.xml` 镜像；后台类型声明要 `MOOZU_GEN_DTS=1 pnpm build` 才生成，`pnpm ts:check` 现在 0 报错
     - 网关 Go 1.26.12（`GOTOOLCHAIN=auto` 自动下载）；后台 axios / dompurify / vue-i18n / vite 等升级

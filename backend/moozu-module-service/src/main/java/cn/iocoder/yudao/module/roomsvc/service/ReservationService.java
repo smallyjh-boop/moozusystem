@@ -635,9 +635,9 @@ public class ReservationService implements BillSettleHook {
         }
     }
 
-    /** 取消结账：账单上只有自动抵扣的定金时先撤回（定金恢复为已收，下次结账再抵），否则不动（照旧提示已有收款） */
+    /** 取消结账、用券 / 次卡 / 积分或撤销：账单上只有自动抵扣的定金时先撤回（定金恢复为已收，随后再抵），否则不动（照旧提示已有收款） */
     @Override
-    public void beforeCancelSettle(BillDO bill) {
+    public void beforeUnpaidChange(BillDO bill) {
         List<BillPaymentDO> payments = billService.getPayments(bill.getId());
         if (payments.stream().filter(p -> !PAY_METHOD_DEPOSIT.equals(p.getMethod())).mapToLong(BillPaymentDO::getAmount).sum() != 0) {
             return;

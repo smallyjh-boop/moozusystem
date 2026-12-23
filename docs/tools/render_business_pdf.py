@@ -38,7 +38,7 @@ def page(sel, title, sub):
     out.append('</div></div></section>')
     return ''.join(out)
 desc = E['e2']['text']
-p1 = page(lambda e: e.get('y', 0) < 850 and e.get('x', 0) < 950 and e['type'] in ('shape', 'arrow'), '一、业务全流程', fmt(desc).replace('上半部分', '本页').replace('，下半部分是各岗位每天要做的操作', '；下一页是各岗位每天要做的操作'))
+p1 = page(lambda e: e.get('y', 0) < 850 and e.get('x', 0) < 950 and e['type'] in ('shape', 'arrow'), '一、业务全流程', fmt(desc).replace('有修改意见请直接在对应方块上留评论，我会按评论修改。', '有修改意见请写在最后一页。').replace('上半部分', '本页').replace('，下半部分是各岗位每天要做的操作', '；下一页是各岗位每天要做的操作'))
 p2 = page(lambda e: e['type'] == 'arrow' or e.get('y', 0) >= 900, '二、各岗位操作流程', '每排一个岗位，从左到右是当天操作的先后顺序。<b>黄色 = 可按品牌 / 门店调整的规则</b>，其余是系统固定流程。')
 qs = re.search(r'## 待确认事项\n(.*)', md, re.S).group(1).strip().split('\n')
 rows = ''.join(f'<tr><td>{k+1}</td><td>{html.escape(q.split("｜")[0][2:].strip())}</td><td>{html.escape(q.split("｜")[1].strip())}</td><td class="blank"></td></tr>' for k, q in enumerate(qs) if q.startswith('- '))

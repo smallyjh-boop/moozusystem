@@ -7,6 +7,7 @@ import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.trade.dal.dataobject.BillDO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
@@ -43,6 +44,10 @@ public interface BillMapper extends BaseMapperX<BillDO> {
                 .inIfPresent(BillDO::getSessionId, sessionIds)
                 .orderByDesc(BillDO::getId));
     }
+
+    /** 只锁账单行，不改内容（事务内） */
+    @Select("SELECT id FROM moozu_bill WHERE id = #{id} FOR UPDATE")
+    Long lockRow(@Param("id") Long id);
 
     /** 加明细前占号：只在 OPEN 时成功，与结账互斥（同一行锁） */
     @Update("UPDATE moozu_bill SET item_seq = item_seq + 1 WHERE id = #{id} AND status = 'OPEN'")

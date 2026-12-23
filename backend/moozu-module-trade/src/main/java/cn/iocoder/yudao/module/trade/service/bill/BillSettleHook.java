@@ -16,8 +16,11 @@ public interface BillSettleHook {
      */
     void afterSettleStarted(BillDO bill, List<Long> sessionIds);
 
-    /** 取消结账事务内、检查"已有收款不能取消"之前调用 */
-    default void beforeCancelSettle(BillDO bill) {
+    /**
+     * 取消结账、抵扣 / 撤销权益（次卡、券、积分）的事务内、检查"已有收款"之前调用，已持有账单行锁：
+     * 把自动记上的收款（如预订定金）先撤回。权益变动提交后会再调一次 {@link #afterSettleStarted} 重新抵上。
+     */
+    default void beforeUnpaidChange(BillDO bill) {
     }
 
 }

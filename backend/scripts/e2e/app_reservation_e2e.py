@@ -358,6 +358,28 @@ def run(adm, advance, clock, admin, T):
     check("取消结账：抵扣自动退回，定金恢复已收", carol.get(f"/get?id={c1['id']}")["depositStatus"] == "PAID")
     b = adm("POST", f"/trade/bill/start-settle?sessionId={sid}", store=store)
     check("再次结账：重新抵扣一次", b["paidAmount"] == 5000 and carol.get(f"/get?id={c1['id']}")["depositStatus"] == "APPLIED")
+    # 定金已自动抵上，仍然可以用券、撤券、取消结账：系统先撤回定金、算完权益再抵上
+    mid = psql(f"SELECT member_id FROM moozu_svc_reservation WHERE id={c1['id']}")
+    tpl = adm("POST", "/marketing/coupon-template/save", {"code": "R" + SUFFIX, "name": "满 50 减 10", "couponType": "CASH", "faceValue": 1000,
+                                                          "minSpend": 5000, "currency": "CNY", "validDays": 7, "perMemberLimit": 1,
+                                                          "claimable": True})
+    cpn = adm("POST", "/marketing/coupon/claim", {"templateId": tpl["id"], "memberId": mid, "idempotencyKey": key()})
+    bill = lambda: adm("GET", f"/trade/session/get?id={sid}", store=store)["bill"]
+    due0 = b["amountDue"]
+    used = adm("POST", "/member/benefit/redeem-coupon", {"sessionId": sid, "couponId": cpn["id"], "idempotencyKey": key()}, store=store)
+    b = bill()
+    check("抵过定金仍能用券：应收减 10 元，定金重新抵上", b["amountDue"] == due0 - 1000 and b["paidAmount"] == 5000, str(b))
+    adm("POST", "/member/benefit/revoke", {"benefitItemId": used["id"]}, store=store)
+    b = bill()
+    check("撤券：应收恢复，定金仍抵着", b["amountDue"] == due0 and b["paidAmount"] == 5000, str(b))
+    ks = [key() for _ in range(6)]
+    with ThreadPoolExecutor(6) as ex:
+        rs = list(ex.map(lambda k: raw("POST", "/admin-api/member/benefit/redeem-coupon", admin, T, store,
+                                       {"sessionId": sid, "couponId": cpn["id"], "idempotencyKey": k})[0], ks))
+    b = bill()
+    check("6 人同时用同一张券：只减一次，定金只抵一次", b["amountDue"] == due0 - 1000 and b["paidAmount"] == 5000, f"{b} {rs}")
+    check("定金状态与收款流水一致", carol.get(f"/get?id={c1['id']}")["depositStatus"] == "APPLIED"
+          and psql(f"SELECT sum(amount) FROM moozu_bill_payment WHERE bill_id={b['id']} AND method='RSV_DEPOSIT'") == "5000")
     adm("POST", "/trade/bill/pay", {"billId": b["id"], "method": "CASH", "amount": b["amountDue"] - 5000, "idempotencyKey": key()}, store=store)
     pays = psql(f"SELECT sum(amount) FROM moozu_bill_payment WHERE bill_id={b['id']}")
     check("余款现金结清，收款合计 = 应收", int(pays) == b["amountDue"])

@@ -104,7 +104,8 @@ public class BillBenefitService {
             throw exception(BILL_NOT_EXISTS);
         }
         try {
-            return transactionTemplate.execute(status -> {
+            BillItemDO applied = transactionTemplate.execute(status -> {
+                billService.undoAutoPayments(bill); // 自动抵上的预订定金先撤回：先算权益、再抵定金
                 if (billBenefitMapper.lockForBenefit(bill.getId()) != 1) {
                     throw exception(BILL_NOT_SETTLING);
                 }
@@ -118,6 +119,8 @@ public class BillBenefitService {
                 billService.completeIfFullyPaidInTransaction(bill.getId(), ctx.nowUtc());
                 return item;
             });
+            billService.applyAutoPayments(billMapper.selectById(bill.getId()));
+            return applied;
         } catch (DuplicateKeyException e) {
             BillItemDO winner = itemMapper.selectByIdempotencyKey(idempotencyKey);
             if (winner != null) {
@@ -142,7 +145,8 @@ public class BillBenefitService {
             return existing;
         }
         try {
-            return transactionTemplate.execute(status -> {
+            BillItemDO revoked = transactionTemplate.execute(status -> {
+                billService.undoAutoPayments(billMapper.selectById(item.getBillId()));
                 if (billBenefitMapper.lockForBenefit(item.getBillId()) != 1) {
                     throw exception(BILL_NOT_SETTLING);
                 }
@@ -156,6 +160,8 @@ public class BillBenefitService {
                 releaseInTransaction(item);
                 return voidItem;
             });
+            billService.applyAutoPayments(billMapper.selectById(item.getBillId()));
+            return revoked;
         } catch (DuplicateKeyException e) {
             BillItemDO byKey = itemMapper.selectByIdempotencyKey(key);
             if (byKey != null) {

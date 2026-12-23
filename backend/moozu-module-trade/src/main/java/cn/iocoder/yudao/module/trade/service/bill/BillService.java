@@ -245,17 +245,29 @@ public class BillService {
             }
         });
         BillDO settling = billMapper.selectById(bill.getId());
-        if ("SETTLING".equals(settling.getStatus()) && settleHooks != null) {
-            for (BillSettleHook hook : settleHooks.orderedStream().toList()) {
-                try {
-                    hook.afterSettleStarted(settling, sessionGroup(sessionId));
-                } catch (RuntimeException e) {
-                    log.warn("[trade] 账单 {} 开始结账后的扩展处理失败（可人工处理）", bill.getId(), e);
-                }
-            }
-            return billMapper.selectById(bill.getId());
+        return applyAutoPayments(settling);
+    }
+
+    /** 结账中的账单记上自动收款（预订定金）；失败只记日志，返回最新账单 */
+    BillDO applyAutoPayments(BillDO bill) {
+        if (!"SETTLING".equals(bill.getStatus()) || settleHooks == null) {
+            return bill;
         }
-        return settling;
+        for (BillSettleHook hook : settleHooks.orderedStream().toList()) {
+            try {
+                hook.afterSettleStarted(bill, sessionGroup(bill.getSessionId()));
+            } catch (RuntimeException e) {
+                log.warn("[trade] 账单 {} 自动抵扣定金等扩展处理失败（可人工处理）", bill.getId(), e);
+            }
+        }
+        return billMapper.selectById(bill.getId());
+    }
+
+    /** 事务内：锁账单行，撤回自动记上的收款；有其他收款时不动（后续检查照旧拒绝） */
+    void undoAutoPayments(BillDO bill) {
+        if (settleHooks != null && billMapper.lockRow(bill.getId()) != null) {
+            settleHooks.orderedStream().forEach(h -> h.beforeUnpaidChange(bill));
+        }
     }
 
     /** 取消结账：未收款时回到消费中；本次追加的房费写冲销行 */
@@ -265,9 +277,7 @@ public class BillService {
             throw exception(BILL_NOT_EXISTS);
         }
         transactionTemplate.executeWithoutResult(status -> {
-            if (settleHooks != null) {
-                settleHooks.orderedStream().forEach(h -> h.beforeCancelSettle(bill));
-            }
+            undoAutoPayments(bill);
             if (billMapper.cancelSettle(billId) != 1) {
                 throw exception(billMapper.selectById(billId).getPaidAmount() > 0 ? BILL_HAS_PAYMENT : BILL_NOT_SETTLING);
             }

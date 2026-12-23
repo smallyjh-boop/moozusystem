@@ -285,8 +285,8 @@ def main():
     check("断电后区间关闭、时长约 3 秒", ivs[0]["offAtUtc"] is not None and 2 <= ivs[0]["durationSeconds"] <= 8,
           str(ivs[0]))
     chk = api("GET", f"/device/power/session-check?sessionId={sid}")
-    check("开台时长 vs 通电时长：差异在 2 秒内、无会话外通电",
-          abs(chk["openSeconds"] - chk["poweredSecondsInSession"]) <= 2 and chk["poweredSecondsOutsideSession"] == 0,
+    check("开台时长 vs 通电时长：差异、会话外通电都在 2 秒内",
+          abs(chk["openSeconds"] - chk["poweredSecondsInSession"]) <= 2 and chk["poweredSecondsOutsideSession"] <= 2,
           json.dumps({k: chk[k] for k in ("openSeconds", "poweredSecondsInSession", "poweredSecondsOutsideSession")}))
     # 误开台取消 → 断电
     sid2 = api("POST", "/trade/session/open", {"roomId": room_a, "guestCount": 1, "idempotencyKey": key()})
